@@ -45,37 +45,39 @@ def build_decision_plan_request(
     if (user_instruction is None) == (resume is None):
         raise ValueError("specify exactly one of user_instruction and resume")
     elif user_instruction is not None:
+        original_user_instruction = SDTagBlock(
+            "original_user_instruction",
+            SDHeader(
+                "ユーザー指示",
+                user_instruction,
+            ),
+        )
         path_context = AgentCallPathContext(agent_call_cwd=resolve_repo_root())
         complete_prompt = build_complete_prompt(
-            task="""
-            - <cmoc_ref target="original_user_instruction"/> でユーザーの要求が述べられているはずです
-            - このユーザー要求を実現するには、decision, reference をどのように編集するのが良いか、プランを提案して下さい
+            task=f"""
+            - {original_user_instruction.ref_tag} で述べられているユーザー要求を実現するのに必要な decision, reference の編集プランを提案すること
             """,
             scope="""
-            - decision, reference をどのように編集するべきか？　の手順がレポートに必要です
-            - それによって spec がどうなるか？　の説明がレポートに必要です
+            - あなたの担当は編集プランの提案までであり、編集プランの実行は人間の担当である
             """,
             completion_criteria="""
-            - 実際に decision, reference を編集するのは人間ですから、人間が理解するのにかかる認知コストが安く済むようなプランが望ましいです
-            - 人間がインタラクティブに質問する形で問題点・疑問点を導けるように、質問の出発点となる全体像を把握できるようなプランが望ましいです
-            - 第一原理思考に基づて既存の前提を問い直し、decision, reference をよりシンプルに保てるプランが望ましいです
+            - 第一原理思考に基づいて既存の前提を問い直し、decision, reference をよりシンプルに保てる編集プランであること
+            - decision, reference のうち、ユーザー要求を満たすために編集が必要な箇所と、その編集後の状態を示すこと (どちらも編集不要であれば、その理由を示すこと)
+            - 提案した編集によって spec に変更が見込まれる場合は、何がどう変わるかを示すこと (変更が見込まれない場合は、その旨を示すこと)
+            - 人間にとって解釈しやすい編集プランの文言になっていること
+            - 既存の委任に基づいて reference の変更を spec に反映する場合、または既存の委任自体を変更する場合は、委任元の decision の ID と、委任先の reference の該当箇所を示すこと
+            - reference への委任を新規に追加する場合、追加・改定する decision の案と、reference のどの箇所に何を委ねるかを示すこと
+            - decision の追加・改定が必要な場合、人間が判断するべき内容が編集プランに含まれていること
+            - 編集プランと両立しない既存の decision がある場合、その ID、推奨する扱い、そうするべき根拠が編集プランに含まれていること
             """,
             non_goals="""
-            - プランに関する全ての詳細を網羅的にユーザーに伝える事はプランの目的ではありません
-            - 既存の decision, reference, spec を保守的に維持することはプランの目的ではありません
+            - 全ての詳細を網羅的にユーザーに伝える事は編集プランの目的ではない
+            - 既存の decision, reference, spec を保守的に維持することは編集プランの目的ではない
             """,
             file_access_mode=FileAccessMode.DECISION_PLAN,
             path_context=path_context,
             enable_document_search_mcp=True,
-            aux_dynamic_prompt=[
-                SDTagBlock(
-                    "original_user_instruction",
-                    SDHeader(
-                        "ユーザー指示",
-                        user_instruction,
-                    ),
-                )
-            ],
+            aux_dynamic_prompt=[original_user_instruction],
             cmoc_basic_instruction=True,
             reference_policy=True,
             routing_policy=True,
