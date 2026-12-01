@@ -97,7 +97,8 @@ def build_file_access_policy(
                 prohibit=(
                     # NOTE
                     #   Codex の repo-write サンドボックスのアクセス制限をここで明言
-                    "`{{work-root}}` ツリー外は書き込み禁止",
+                    #   一時ディレクトリ系の規則を exception に書くのは、制限の迂回に使えてしまうのでダメ
+                    "`{{work-root}}`, `/tmp`, `$TMPDIR` いずれのツリー内でもない領域は書き込み禁止",
                     "`{{work-root}}/.git` ツリー内は書き込み禁止",
                     "Git metadata は配置先によらず変更禁止",
                     "`{{work-root}}/.agents` ツリー内は書き込み禁止",
@@ -112,7 +113,6 @@ def build_file_access_policy(
                 ),
                 allow=(),
                 exception=(
-                    "`/tmp`, `%TMPDIR` ツリー内は読み書きして良い（一時作業領域として使って良い）",
                     "MCP 経由の外部ツールによるファイル書き込みは、この policy の書き込み制限の対象外とする",
                     "Structured Output を受け取った外部ツールによるファイル書き込みは、この policy の書き込み制限の対象外とする",
                 ),
