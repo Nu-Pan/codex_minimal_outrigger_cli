@@ -190,9 +190,10 @@ def _build_decision_apply_request_impl(
         - {apply_to} すべてが修正対象である
         - 「{apply_from} の今回の変更箇所」と直接対応しない {apply_to} も、同期に必要であれば修正してよい
         - reference の差分のうち decision から委ねられていない箇所は {apply_to} に反映する対象ではない
+        - Git の履歴・差分を読む際も file access policy の読み取り制限を優先し、閲覧が許される範囲で差分を確認していること
         """,
         completion_criteria=f"""
-        - {decision_apply_change.ref_tag} が示す始点と終点の commit を Git で比較し、どちらかの時点で {apply_from} に属していたファイルの差分を確認していること
+        - {decision_apply_change.ref_tag} が示す始点と終点の commit を Git で比較し、どちらかの時点で {apply_from}に属するファイルを対象に、パスと内容の差分を確認していること
         - 反映対象とした範囲内について、終点の {apply_from} と作業結果の {apply_to} との間に齟齬がないこと
         - 変更への追従によって発生する周辺への影響についても整合性が取れていること
         - 差分を取得できない場合は失敗として報告し、正常に取得できた空差分とは区別すること
