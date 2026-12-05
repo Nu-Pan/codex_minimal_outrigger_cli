@@ -1,27 +1,27 @@
-"""dicision の形式検証 MCP tool の公開定義。
+"""decision の形式検証 MCP tool の公開定義。
 
 検証処理と stdio server は、この定義を直接利用する realization として実装する。
 cmoc の事前検証と MCP からの再検証では、同じ検証処理を使用する。
 """
 
-VALIDATION_MCP_SERVER = "cmoc_dicision_validation"
+VALIDATION_MCP_SERVER = "cmoc_decision_validation"
 VALIDATION_TOOL_NAME = "validate"
 
 VALIDATION_TOOL_DESCRIPTION = r"""
-この call の work-root 内にある dicision file 全体を、保存済みの最新内容で検証する。
+この call の work-root 内にある decision file 全体を、保存済みの最新内容で検証する。
 ファイルは変更せず、検証対象を絞り込む引数も受け付けない。
 
 検査規則は以下の通り
 
 - GitHub Flavored Markdown の見出しと本文を検査する
 - 見出しの先頭には正規表現 `\[DEC-\d{6}\]` に一致する ID が必要
-- ID は dicision 全体で一意とする
+- ID は decision 全体で一意とする
 - ID の欠番は許容する
-- 本文中の decsion ID への参照は、実在する見出しの ID に一意に解決できること
+- 本文中の decision ID への参照は、実在する見出しの ID に一意に解決できること
 - コードブロック・inline code 内は検査の対象外とする
-- dicision ファイルは 0 件でもよい
-- dicision ファイルは空白だけでもよい
-- dicision ファイルに空白以外の内容がある場合、コードブロック外に Markdown 見出しが少なくとも 1 件必要
+- decision ファイルは 0 件でもよい
+- decision ファイルは空白だけでもよい
+- decision ファイルに空白以外の内容がある場合、コードブロック外に Markdown 見出しが少なくとも 1 件必要
 - 本文中では、`\[DEC-\d{6}\]` に一致する ID を decision への参照とする
 - 本文中の ID 参照は、実在する見出の ID を一意に解決できること
 - 決定内容の意味の妥当性、SPC 参照、外部リンクは検査しない
@@ -38,7 +38,7 @@ VALIDATION_TOOL_INPUT_SCHEMA: dict[str, object] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
     "description": (
-        "引数なし。work-root は call の起動時に固定され、検証対象は dicision file 全体。"
+        "引数なし。work-root は call の起動時に固定され、検証対象は decision file 全体。"
         "不正な引数は JSON-RPC の入力エラー（code: -32602）となる。"
     ),
     "additionalProperties": False,
@@ -76,7 +76,7 @@ VALIDATION_TOOL_OUTPUT_SCHEMA: dict[str, object] = {
                             "path": {
                                 "type": "string",
                                 "minLength": 1,
-                                "description": "問題がある dicision file の work-root 相対の POSIX path。",
+                                "description": "問題がある decision file の work-root 相対の POSIX path。",
                             },
                             "line": {
                                 "type": "integer",

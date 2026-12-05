@@ -33,4 +33,4 @@ cmoc が agent に渡す指示文は以下の要件を満たすこと
 - 現在、oracle, realization --> decision, reference , spec, realization の仕様変更を進めている
 - この仕様変更作業に関係するファイルを `{{work-root}}/transition` ツリー内に配置している
 - `{{work-root}}/transition/README.md` には仕様変更に伴うマイグレーション作業の手順が記述されている
-- 現在存在する oracle, decisino, reference, spec, realization を根拠に　`{{work-root}}/transition` に変更を加えてはいけない
+- 現在存在する oracle, decision, reference, spec, realization を根拠に　`{{work-root}}/transition` に変更を加えてはいけない

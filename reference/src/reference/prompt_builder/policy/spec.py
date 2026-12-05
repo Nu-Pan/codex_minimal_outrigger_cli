@@ -25,7 +25,7 @@ def build_spec_policy() -> tuple[PlaceholderMap, SDHeader]:
                     "spec から、実装差を許容する・しないの境界が読み取れる事",
                     "実装差を許容する余地を最大限尊重する事",
                     # NOTE 参照を書かせて、関係情報の取りこぼしを予防したい
-                    "併せて読む必要がある decisition, reference, spec への参照を書く事",
+                    "併せて読む必要がある decision, reference, spec への参照を書く事",
                     # NOTE 用語を統一してキーワード検索の有効性を担保したい
                     "ある概念が複数個所で繰り返し登場する場合、リポジトリ全体で統一的な専用の用語を与える事",
                 ),
