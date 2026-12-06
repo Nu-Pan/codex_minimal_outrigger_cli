@@ -93,7 +93,13 @@ def build_file_access_policy(
             f"file access policy ({mode.value})",
             SDPolicy(
                 what_is_this="エージェントによる直接ファイルアクセスが満たすべき規定を以下に示す",
-                require=(),
+                require=(
+                    # NOTE
+                    #   読み取り禁止区分 (e.g. `SPEC_WRITE`` なら realization は読み取り禁止) が明示しているのは `{{work-root}}` の中だけなので、
+                    #   `{{work-root}}` 外の経路を使えば読み取り禁止を迂回できてしまう。
+                    #   迂回を防ぐために、`{{work-root}}` 外の経路も読み取り禁止にする。
+                    "`{{work-root}}` と対応するリポジトリのファイルは、取得経路を問わず、「参照先のツリー上での区分」に従って読み取り可否を判定すること",
+                ),
                 prohibit=(
                     # NOTE
                     #   Codex の repo-write サンドボックスのアクセス制限をここで明言
@@ -109,6 +115,8 @@ def build_file_access_policy(
                     #   memo は agent 不可視のユーザーワークスペースとするので読み書き禁止で固定
                     "`{{work-root}}/memo` は読み書き禁止",
                     "一時作業領域を禁止・制限事項の迂回に使ってはいけない",
+                    # NOTE
+                    #   モードごとのアクセス規則
                     *mode_prohibit,
                 ),
                 allow=(),
