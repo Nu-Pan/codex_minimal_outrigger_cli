@@ -192,7 +192,7 @@ def _build_decision_apply_request_impl(
         - reference の差分のうち decision から委ねられていない箇所は {apply_to} に反映する対象ではない
         """,
         completion_criteria=f"""
-        - {decision_apply_change.ref_tag} が示す始点と終点の commit を Git で比較し、どちらかの時点で {apply_from}に属するファイルを対象に、パスと内容の差分を確認していること
+        - {decision_apply_change.ref_tag} が示す始点と終点の commit で、その時点の {apply_from} に属するファイルに範囲を絞り、両者のパスと内容の差分を Git で確認していること
         - 反映対象とした範囲内について、終点の {apply_from} と作業結果の {apply_to} との間に齟齬がないこと
         - 変更への追従によって発生する周辺への影響についても整合性が取れていること
         - 差分を取得できない場合は失敗として報告し、正常に取得できた空差分とは区別すること
