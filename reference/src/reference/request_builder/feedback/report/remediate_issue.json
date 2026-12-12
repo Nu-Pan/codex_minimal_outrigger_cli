@@ -19,7 +19,10 @@
           "$ref": "#/$defs/not_actionable_result"
         },
         {
-          "$ref": "#/$defs/human_required_result"
+          "$ref": "#/$defs/human_required_with_changes"
+        },
+        {
+          "$ref": "#/$defs/human_required_without_changes"
         },
         {
           "$ref": "#/$defs/inconclusive_result"
@@ -57,14 +60,6 @@
         "$ref": "#/$defs/changed_path"
       },
       "description": "spec file・realization file の net 差分がないことを表す空配列。"
-    },
-    "changed_paths_optional": {
-      "type": "array",
-      "maxItems": 64,
-      "items": {
-        "$ref": "#/$defs/changed_path"
-      },
-      "description": "安全で独立して検証済みの部分修正による net 差分。"
     },
     "current_evidence": {
       "type": "object",
@@ -322,9 +317,9 @@
         }
       }
     },
-    "human_required_result": {
+    "human_required_with_changes": {
       "type": "object",
-      "description": "spec file・realization file の編集だけでは満たせない対応が必要な結果。",
+      "description": "人間の対応が必要な問題について、独立して安全に確定できる部分修正を残す結果。",
       "additionalProperties": false,
       "required": [
         "issue_id",
@@ -346,7 +341,47 @@
           ]
         },
         "changed_paths": {
-          "$ref": "#/$defs/changed_paths_optional"
+          "$ref": "#/$defs/changed_paths_required"
+        },
+        "current_evidence": {
+          "$ref": "#/$defs/current_evidence_required"
+        },
+        "verification": {
+          "$ref": "#/$defs/successful_verifications"
+        },
+        "reason": {
+          "$ref": "#/$defs/reason"
+        },
+        "human_action": {
+          "$ref": "#/$defs/human_action"
+        }
+      }
+    },
+    "human_required_without_changes": {
+      "type": "object",
+      "description": "人間の対応が必要な問題について、差分を残さない結果。",
+      "additionalProperties": false,
+      "required": [
+        "issue_id",
+        "status",
+        "changed_paths",
+        "current_evidence",
+        "verification",
+        "reason",
+        "human_action"
+      ],
+      "properties": {
+        "issue_id": {
+          "$ref": "#/$defs/issue_id"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "human_required"
+          ]
+        },
+        "changed_paths": {
+          "$ref": "#/$defs/changed_paths_empty"
         },
         "current_evidence": {
           "$ref": "#/$defs/current_evidence_required"

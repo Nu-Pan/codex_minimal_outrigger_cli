@@ -1010,10 +1010,16 @@ def test_feedback_remediate_builder_disables_reporting(
     assert (
         "修正範囲外の具体的な対応が必要だと確認できた場合は `human_required`" in prompt
     )
-    assert "安全で独立して検証済みの部分修正だけ" in prompt
+    assert "人間の対応を待たずに独立して安全に確定できる部分修正だけ" in prompt
+    assert (
+        "人間の対応が必要だと判断した根拠を `result.current_evidence` と `result.reason`"
+        in prompt
+    )
     assert "作業失敗を issue の判定結果に変換してはいけない" in prompt
     assert "必要な確認を行っても許可された情報だけでは判定できない場合" in prompt
-    assert "最後の修正後に実際に成功した検証だけを記録する" in prompt
+    assert "差分全体に必要な検証を最後の修正後に実行し、すべてに合格" in prompt
+    assert "差分を残す場合は、`result.verification` にその検証だけを記録する" in prompt
+    assert "差分を残さない場合は、`result.verification` に判定の根拠" in prompt
 
 
 def test_feedback_remediation_schema_separates_failure_from_verdict() -> None:
@@ -1050,6 +1056,30 @@ def test_feedback_remediation_schema_separates_failure_from_verdict() -> None:
     assert validate(fixed, schema)
     fixed["result"]["verification"] = [failed]
     assert not validate(fixed, schema)
+
+
+def test_feedback_remediation_schema_checks_partial_fix_verification() -> None:
+    """human_required で部分修正を残すには、すべての検証に合格する必要がある。"""
+    schema = oracle_schema_path("feedback", "report", "remediate_issue.json")
+    validate = feedback_report_module._structured_output_matches_schema
+    output = _remediation_output("fbi_" + "a" * 26, "human_required")
+    result = output["result"]
+    (passed,) = result["verification"]
+    failed = {"method": "接続確認", "status": "failed", "summary": "接続できない"}
+    not_run = {"method": "pytest", "status": "not_run", "summary": "起動できない"}
+
+    for checks, accept_changes in (
+        ([passed], True),
+        ([failed], False),
+        ([not_run], False),
+        ([failed, passed], False),
+        ([passed, not_run], False),
+    ):
+        result["verification"] = checks
+        result["changed_paths"] = []
+        assert validate(output, schema), checks
+        result["changed_paths"] = ["README.md"]
+        assert validate(output, schema) is accept_changes, checks
 
 
 def test_feedback_processing_versions_hash_canonical_builders() -> None:

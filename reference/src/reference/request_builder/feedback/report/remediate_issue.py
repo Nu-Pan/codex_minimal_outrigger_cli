@@ -64,7 +64,15 @@ def build_feedback_issue_remediation_request(
                     - 修正範囲内の変更で問題を解消し、必要な検証にすべて合格した場合は `fixed` とする
                     - 問題が現在も存在し、解消には修正範囲外の具体的な対応が必要だと確認できた場合は `human_required` とする
                     - 必要な確認を行っても許可された情報だけでは判定できない場合、または再確認・再修正が同じ状態を往復して収束できないことを確認した場合は `inconclusive` とし、`human_required` へ変換しない
-                    - `result.verification` には判定の根拠となった command または inspection とその成否を記録する。`fixed` では最後の修正後に実際に成功した検証だけを記録する
+                    """,
+                ),
+                SDHeader(
+                    "判定結果に添える検証記録",
+                    """
+                    - 差分全体に必要な検証を最後の修正後に実行し、すべてに合格した場合だけ差分を残す
+                    - 差分を残す場合は、`result.verification` にその検証だけを記録する
+                    - 差分を残さない場合は、`result.verification` に判定の根拠となった command または inspection とその成否を記録する
+                    - `human_required` では、人間の対応が必要だと判断した根拠を `result.current_evidence` と `result.reason` に記録する
                     """,
                 ),
             ),
@@ -80,7 +88,7 @@ def build_feedback_issue_remediation_request(
                     - `result.changed_paths` に重複を含めず、実際の変更 path 集合と一致させる
                     - path は正規化済みの `{{work-root}}` 相対 path とする。追加と変更は終了時点、削除は開始時点、rename は rename 前後の path で表す
                     - `already_resolved | not_actionable | inconclusive` では、実際の spec file・realization file の net 差分を残さない
-                    - `human_required` で差分を残す場合は、安全で独立して検証済みの部分修正だけとする
+                    - `human_required` で差分を残す場合は、人間の対応を待たずに独立して安全に確定できる部分修正だけとする
                     """,
                 ),
             ),
