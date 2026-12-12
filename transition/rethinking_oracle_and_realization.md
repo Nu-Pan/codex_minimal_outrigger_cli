@@ -145,6 +145,13 @@ decision, spec 上の特定の記述を参照する場合、「何を参照す�
 | `cmoc decision apply` | spec 同期 | R | R | RW | - |
 | `cmoc decision apply` | realization 追従 | R | R | R | RW |
 
+### MCP tool の読み書きと責任範囲
+
+MCP tool は、一般の読み書き制限に対する例外を操作ごとに設けるために使う。上表を含むエージェントの file access policy は、MCP tool によるファイルの読み書きには適用しない。今回の変更で、従来の書き込みに加えて**読み取りも対象外**とする。ファイル操作の「代行」に当たるかどうかは判定しない。
+
+- cmoc が提供する MCP tool については、各ステップでどの tool を使えるか、各 tool が何を読み書きできるかを cmoc が定める。個々の tool の利用条件は引き続き適用する。
+- 第三者の tool による制限の迂回は cmoc の責任範囲外とする。ユーザーやプロジェクトが追加した MCP tool の読み書き先を cmoc が検査・制限することは求めない。
+
 ## 懸念点
 
 ### 人間が矛盾のない decision を書くのって結構大変では？

@@ -214,6 +214,8 @@ Python package 名の `oracle`、外部 URL、別 repository の絶対 path、�
 
 **次へ進む条件：** reference が新仕様と引き継ぐ既存要求に合っている。decision はまだ空でもよい。
 
+[MCP tool の読み書きと責任範囲](rethinking_oracle_and_realization.md#mcp-tool-の読み書きと責任範囲) は採用済みの方針である。MCP tool による読み取りも例外とすることや、第三者の tool で制限を迂回できること自体は、工程 4 への移行を妨げない。
+
 <details>
 <summary>詳しい説明</summary>
 

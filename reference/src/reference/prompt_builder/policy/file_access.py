@@ -92,8 +92,9 @@ def build_file_access_policy(
         SDHeader(
             f"file access policy ({mode.value})",
             SDPolicy(
-                what_is_this="エージェントによる直接ファイルアクセスが満たすべき規定を以下に示す",
+                what_is_this="このセッションでのファイルの読み書きに、以下の規定を適用する",
                 require=(
+                    "ツールや他のエージェントに作業を依頼する場合も、この policy に従うこと",
                     # NOTE
                     #   読み取り禁止区分 (e.g. `SPEC_WRITE`` なら realization は読み取り禁止) が明示しているのは `{{work-root}}` の中だけなので、
                     #   `{{work-root}}` 外の経路を使えば読み取り禁止を迂回できてしまう。
@@ -119,9 +120,11 @@ def build_file_access_policy(
                     #   モードごとのアクセス規則
                     *mode_prohibit,
                 ),
-                allow=(),
                 exception=(
-                    "MCP 経由の外部ツールによるファイル書き込みは、この policy の書き込み制限の対象外とする",
+                    # NOTE
+                    #   cmoc が提供する MCP tool の読み書きは tool 側の権限で制御する。
+                    #   第三者の tool による制限の迂回は cmoc の責任範囲外とする。
+                    "MCP tool によるファイルの読み書きには、この policy を適用しない",
                     "Structured Output を受け取った外部ツールによるファイル書き込みは、この policy の書き込み制限の対象外とする",
                 ),
                 supplemental=(
