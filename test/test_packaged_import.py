@@ -144,6 +144,7 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
     """decision の builder と editor 入力境界が packaged layout で正本を参照する。
 
     根拠: {{work-root}}/spec/app_spec/prompt_editor_input.md
+    {{work-root}}/reference/src/reference/request_builder/decision/format.py
     {{work-root}}/reference/src/reference/request_builder/decision/apply/launch_exec.py
     {{work-root}}/reference/src/reference/request_builder/decision/plan/launch_tui.py
     """
@@ -170,14 +171,15 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
             "path_model._resolve_git_worktree_roots = "
             "lambda start_path=None: (Path.cwd(), Path.cwd()); "
             "from reference.request_builder.decision.apply.launch_exec import "
-            "build_decision_apply_decision_request, "
             "build_decision_apply_spec_request, "
             "build_decision_apply_realization_request; "
             "assert callable(build_decision_apply_spec_request); "
             "assert callable(build_decision_apply_realization_request); "
             "from reference.mcp.decision_validation import "
             "VALIDATION_MCP_SERVER, VALIDATION_TOOL_NAME; "
-            "decision_format = build_decision_apply_decision_request(Path.cwd()); "
+            "from reference.request_builder.decision.format import "
+            "build_decision_format_request; "
+            "decision_format = build_decision_format_request(Path.cwd()); "
             "assert decision_format.enable_decision_validation_mcp is True; "
             "assert f'{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}' "
             "in decision_format.prompt; "

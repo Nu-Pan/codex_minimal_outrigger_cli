@@ -23,7 +23,9 @@ from reference.request_builder.common.quota_probe import (
 )
 from reference.request_builder.decision.apply.launch_exec import (
     build_decision_apply_realization_request,
+    build_decision_apply_spec_request,
 )
+from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.decision.plan.launch_tui import (
     build_decision_plan_request,
 )
@@ -32,9 +34,6 @@ from reference.request_builder.feedback.report.normalize_issue import (
 )
 from reference.request_builder.feedback.report.remediate_issue import (
     build_feedback_issue_remediation_request,
-)
-from reference.request_builder.oracle.edit.launch_exec import (
-    build_oracle_edit_request,
 )
 from reference.request_builder.realization.refactor.file_review_and_fix import (
     build_realization_refactor_request,
@@ -171,12 +170,19 @@ def test_individual_builders_select_their_own_entries(settings_root, monkeypatch
     builders_and_args = [
         (build_tui_request, ("task",)),
         (build_decision_plan_request, ("question",)),
-        (build_oracle_edit_request, ("edit",)),
+        (build_decision_format_request, (root,)),
         (build_feedback_issue_normalization_request, ("{}", "[]", root)),
         (build_primary_report_review_request, (root / "report.md", root)),
         (build_quota_availability_probe_request, (root,)),
     ]
-    parameters = [builder(*args) for builder, args in builders_and_args]
+    parameters = []
+    for builder, args in builders_and_args:
+        parameter = builder(*args)
+        assert parameter.agent_call_kind == builder.__name__
+        parameters.append(parameter)
+    spec = build_decision_apply_spec_request("base", "head", root)
+    assert spec.agent_call_kind == "spec_edit"
+    parameters.append(spec)
     config = configured_calls()
     kinds = {parameter.agent_call_kind for parameter in parameters}
     assert kinds == config.codex.agent_calls.keys() - {
@@ -184,8 +190,7 @@ def test_individual_builders_select_their_own_entries(settings_root, monkeypatch
         "build_merge_conflict_resolution_request",
     }
     calls = script_codex_calls(monkeypatch, [(0, SUCCESS, "done")] * len(parameters))
-    for (builder, _args), parameter in zip(builders_and_args, parameters, strict=True):
-        assert parameter.agent_call_kind == builder.__name__
+    for parameter in parameters:
         run_codex_exec(
             replace(parameter, structured_output_schema_path=None),
             root=root,

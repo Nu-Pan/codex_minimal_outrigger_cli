@@ -38,7 +38,7 @@ cmoc 開発フロー上の最大のボトルネックは「oracle file 編集作
 decision
 
 - 明文化された人間の意図（決定事項）を書く
-- 100% 人間が編集する
+- 決定内容は人間だけが編集する。エージェントによる自動修正は、決定内容を変えない形式修正に限る
 - 別の言い方をすれば、仕様断片
 - 具体的には、期待する状態の自然言語での定義
 - ある意味、テストとその期待値を書くようなノリ
@@ -104,27 +104,32 @@ decision, spec 上の特定の記述を参照する場合、「何を参照す�
 
 1. (option) 人間が `cmoc decision plan` を実行する
     1. 最初に人間から今回の作業の目的・意図が与えられる
-    2. エージェントが「decision が所定のフォーマットに従っているか」の機械的検証を行い、違反がある場合は自動的に修正する
-    3. エージェントが decision 編集プランを提示する
-    3. 人間が編集プランを読んで、内容が気に入らなければフィードバックを返して 3. へ戻る、気に入ったら先へ進む
+    2. decision の形式検証・修正を行う
+    3. エージェントが編集プランを提示する
+    4. 人間が編集プランを読んで、内容が気に入らなければフィードバックを返して 3. へ戻る、気に入ったら先へ進む
         - 初歩的な考慮漏れや、decision 上での矛盾をここで弾く
         - ある意味「AI が提案するクソ冗長なプラン」を「人間フィルター」を通して「疎な decision リスト」に変換していることになる
 2. 人間が編集プランを decision に反映して git commit
 3. 人間が `cmoc decision apply` を実行する
-    1. エージェントが「decision が所定のフォーマットに従っているか」の機械的検証を行い、違反がある場合は自動的に修正する
+    1. decision の形式検証・修正を行う
     2. エージェントが decision, reference の git 差分を元に spec を同期させる
     3. エージェントが decision, spec, reference の git 差分を元に realization を追従させる
     4. エージェントが、作業結果を報告
 4. 作業結果に期待しない物があるか、feedback issue が発生しているかすれば 1. に戻る
 5. 完了
 
+### plan と apply に共通する decision の形式検証・修正
+
+形式検証・修正は独立した非対話の agent call で行う。エージェントは decision 全体を機械的に検証し、形式違反があれば決定内容と一意で形式が正しい既存 ID を保って修正し、再検証する。決定内容や参照先を推測する必要がある箇所は変更せず、場所と理由を報告する。
+
+最後の検証結果が `status == "ok"` かつ `problems == []` の場合だけ次のステップへ進む。合格を確認できなければ未完了として報告する。
+
 ## サブコマンド
 
 - `cmoc decision plan`
     - `cmoc oracle investigation` を置き換える
     - 実質的に `/plan` モードみたいな扱いをしてたので、実態に合わせて命名を変更
-    - 書き込みは decision, spec, realizatino 全部不可
-    - 読み込みは realization が不可
+    - 編集プランの提案・対話は読み取り専用とする。対話の再開時も提案の会話を引き継ぎ、形式検証・修正は繰り返さない
 - `cmoc decision apply`
     - `cmoc oracle edit`, `cmoc realization apply` を置き換える
     - 人間意図の提示（決断）が終わった後の適用作業を 1 つにまとめることになる
@@ -133,12 +138,12 @@ decision, spec 上の特定の記述を参照する場合、「何を参照す�
 
 これまでと同様、各ステップでの読み書きを制限することで、情報の流れを一定に保つ。
 
-| サブコマンド | ステップ | decision | spec | realization |
-| :--: | :--: | :--: | :--: | :--: |
-| `cmoc decision plan` | - | R | R | - |
-| `cmoc decision apply` | decision | RW | - | - |
-| `cmoc decision apply` | spec | R | RW | - |
-| `cmoc decision apply` | realization | R | R | RW |
+| サブコマンド | ステップ | decision | reference | spec | realization |
+| :--: | :--: | :--: | :--: | :--: | :--: |
+| `cmoc decision plan`・`cmoc decision apply` | 形式検証・修正 | RW | - | - | - |
+| `cmoc decision plan` | 編集プランの提案・対話 | R | R | R | - |
+| `cmoc decision apply` | spec 同期 | R | R | RW | - |
+| `cmoc decision apply` | realization 追従 | R | R | R | RW |
 
 ## 懸念点
 

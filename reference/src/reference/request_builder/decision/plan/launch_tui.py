@@ -1,4 +1,4 @@
-"""oracle 調査 TUI の初回 exec・対話再開パラメータの構築定義。"""
+"""`cmoc decision plan` の編集プランの提案と対話再開用のリクエスト。"""
 
 # cmoc
 from reference.other.path_model import AgentCallPathContext, resolve_repo_root
@@ -16,9 +16,11 @@ def build_decision_plan_request(
     *,
     resume: TuiResumeTarget | None = None,
 ) -> AgentCallParameter:
-    """`cmoc decision plan` 用の agent call リクエストを構築する
+    """編集プランの提案・対話を読み取り専用で行うリクエストを構築する。
 
-    1 ターン目の exec リクエストと、2 ターン目以降用の TUI resume リクエスト両方をこの関数で構築する。
+    新規起動時は、`build_decision_format_request` で構築した別の call で
+    形式検証に合格してから、ユーザー指示を渡して初回 exec を行う。
+    TUI では提案の会話を再開する。
 
     Args:
         user_instruction:

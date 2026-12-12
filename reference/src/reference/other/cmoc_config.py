@@ -151,8 +151,9 @@ class CmocConfigCodex:
                 reasoning_effort="max",
             ),
             # NOTE
+            #   plan と apply に共通する decision の形式検証・修正用。
             #   decision の形式修正は、半分機械的な修正なので、性能は妥協可能
-            "build_decision_apply_decision_request": CodexCallConfig(
+            "build_decision_format_request": CodexCallConfig(
                 model_provider="openai",
                 model="gpt-6.1-sol",
                 reasoning_effort="max",

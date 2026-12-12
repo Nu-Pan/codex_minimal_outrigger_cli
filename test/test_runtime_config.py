@@ -62,7 +62,7 @@ def test_config_defaults_define_direct_settings_for_every_agent_call() -> None:
         "build_merge_conflict_resolution_request",
         "build_tui_request",
         "build_decision_plan_request",
-        "build_decision_apply_decision_request",
+        "build_decision_format_request",
         "build_feedback_issue_normalization_request",
         "build_primary_report_review_request",
         "build_quota_availability_probe_request",

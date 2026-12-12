@@ -1,12 +1,14 @@
 """editing run workload の正本 builder と残る adapter を検証する。
 
-対応する oracle file:
+対応する reference file:
+- `{{work-root}}/reference/src/reference/request_builder/decision/format.py`
 - `{{work-root}}/reference/src/reference/request_builder/decision/apply/launch_exec.py`
 - `{{work-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py`
 - `{{work-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.json`
 """
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -17,9 +19,10 @@ from reference.mcp.decision_validation import (
     VALIDATION_TOOL_NAME,
 )
 from reference.request_builder.decision.apply.launch_exec import (
-    build_decision_apply_decision_request,
     build_decision_apply_realization_request,
+    build_decision_apply_spec_request,
 )
+from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.realization.refactor.file_review_and_fix import (
     build_realization_refactor_request as build_canonical_review_parameter,
 )
@@ -27,7 +30,7 @@ from reference.request_builder.realization.refactor.file_review_and_fix import (
 from acp.builder.realization.refactor.fork.file_review_and_fix import (
     build_realization_refactor_request,
 )
-from basic.acp import FileAccessMode
+from basic.acp import AgentCallParameter, FileAccessMode
 
 
 def _objective_section(prompt: str) -> str:
@@ -70,9 +73,9 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
 ) -> None:
     """検証 MCP を提供し、完全 prompt に再検証と意味を保つ修正の条件がそろう。"""
     root, run_worktree = editing_run_paths
-    parameter = build_decision_apply_decision_request(run_worktree)
+    parameter = build_decision_format_request(run_worktree)
 
-    assert parameter.agent_call_kind == "build_decision_apply_decision_request"
+    assert parameter.agent_call_kind == "build_decision_format_request"
     assert parameter.file_access_mode == FileAccessMode.DECISION_WRITE
     assert parameter.agent_call_cwd == run_worktree.resolve()
     assert parameter.structured_output_schema_path is None
@@ -89,27 +92,30 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     assert "reference, spec, realization は読み書き禁止" in prompt
     assert "Git metadata は配置先によらず変更禁止" in prompt
     assert "`{{work-root}}/decision/**/*.md`" in prompt
-    validation_tool = f"{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}"
-    assert f"`{validation_tool}` を引数 `{{}}` で呼び" in prompt
-    assert "修正をファイルへ保存してから" in prompt
-    assert "参照先や決定内容の推測が必要な問題" in prompt
-    assert "その箇所を変更せず未解消として報告" in prompt
-    assert "問題がなければファイルを変更しない" in prompt
-    assert "decision file がない場合も決定事項を作らない" in prompt
-    assert "tool を利用できない場合、検証が失敗した場合、または問題が残る場合" in prompt
-    assert "完了として報告してはいけない" in prompt
+    assert "# decision policy" in prompt
+    assert "参照用 ID は decision 全体で一意" in prompt
+    # 検証 MCP の引数と応答の形式は test_decision_validation_contract.py で検査する。
     objective = _objective_section(prompt)
     assert "decision file すべて" in objective
-    assert validation_tool in objective
+    assert f"`{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}`" in objective
+    assert (
+        "検証 MCP が指摘した形式違反と、それに関連する decision 内の参照に限定"
+        in objective
+    )
     assert "最後の修正後に検証 MCP を実行" in objective
     assert "`status` が `ok` かつ `problems` が空配列" in objective
     assert "変更が不要な場合も検証 MCP を実行" in objective
     assert "決定内容と意味" in objective
     assert "一意で形式が正しい既存 ID を保持" in objective
-    assert "未解消の問題があればその場所と理由" in objective
+    assert "修正したファイルと ID" in objective
+    assert (
+        "決定内容や参照先を推測しなければ修正できない箇所は、そのまま残し" in objective
+    )
+    assert "場所と理由を未解消として報告" in objective
+    assert "合格を確認できなかった場合は、作業が未完了" in objective
+    assert "決定事項の追加・削除" in objective.split("# non-goals", 1)[1]
     assert "コマンドまたはスクリプトで機械的に検証" not in prompt
     for heading in (
-        "# decision policy",
         "# reference policy",
         "# spec policy",
         "# realization policy",
@@ -119,18 +125,39 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
         assert heading not in prompt
 
 
+@pytest.mark.parametrize(
+    ("builder", "mode", "source", "target"),
+    [
+        (
+            build_decision_apply_spec_request,
+            FileAccessMode.SPEC_WRITE,
+            "decision, reference",
+            "spec",
+        ),
+        (
+            build_decision_apply_realization_request,
+            FileAccessMode.REALIZATION_WRITE,
+            "decision, reference, spec",
+            "realization",
+        ),
+    ],
+)
 def test_decision_apply_builder_passes_commit_references(
     editing_run_paths: tuple[Path, Path],
+    builder: Callable[[str, str, Path], AgentCallParameter],
+    mode: FileAccessMode,
+    source: str,
+    target: str,
 ) -> None:
-    """apply builder が commit 参照と取得条件を prompt に含める。"""
+    """形式修正後の各同期では decision を読み取り専用とし、差分の対象を示す。"""
     root, run_worktree = editing_run_paths
-    parameter = build_decision_apply_realization_request(
-        "base-commit",
-        "fork-commit",
-        run_worktree,
-    )
+    parameter = builder("base-commit", "fork-commit", run_worktree)
 
-    assert parameter.file_access_mode == FileAccessMode.REALIZATION_WRITE
+    assert parameter.file_access_mode == mode
+    assert parameter.enable_decision_validation_mcp is False
+    assert f"{source} は書き込み禁止" in parameter.prompt
+    assert ("realization は読み書き禁止" in parameter.prompt) == (target == "spec")
+    assert "# decision policy" not in parameter.prompt
     assert parameter.structured_output_schema_path is None
     assert parameter.enable_document_search_mcp is True
     assert parameter.agent_call_cwd == run_worktree.resolve()
@@ -139,23 +166,16 @@ def test_decision_apply_builder_passes_commit_references(
     assert "base-commit" in parameter.prompt
     assert "fork-commit" in parameter.prompt
     assert "diff --git" not in parameter.prompt
-    assert (
-        "始点・終点のいずれかで decision, reference, spec だったファイル"
-        in parameter.prompt
-    )
+    assert f"始点と終点の commit で、その時点の {source} に属する" in parameter.prompt
     assert "差分を取得できない場合は失敗として報告" in parameter.prompt
     objective = _objective_section(parameter.prompt)
     assert "# task" in objective
-    assert "decision, reference, spec の変更を realization に反映" in objective
+    assert f"{source} の変更を {target} に反映" in objective
     assert "# scope" in objective
-    assert "修正対象は `{{work-root}}` ツリー内の realization すべて" in objective
+    assert f"{target} すべてが修正対象" in objective
     assert "# completion criteria" in objective
-    assert (
-        "終点の decision, reference, spec と作業結果の realization との間に齟齬がない"
-        in objective
-    )
-    for heading in ("# realization policy", "# realization findings policy"):
-        assert heading in parameter.prompt
+    assert f"終点の {source} と作業結果の {target} との間に齟齬がない" in objective
+    assert f"# {target} policy" in parameter.prompt
     assert "# oracle policy" not in parameter.prompt
     assert "# conflict resolution policy" not in parameter.prompt
     assert "# realization oracle reference policy" not in parameter.prompt

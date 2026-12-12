@@ -1,12 +1,16 @@
 """TUI 起動 builder の固定 parameter と prompt を検証する。
 
-対応する正本: {{work-root}}/reference/src/reference/request_builder/tui/launch_tui.py
+対応する正本:
+- {{work-root}}/reference/src/reference/request_builder/tui/launch_tui.py
+- {{work-root}}/reference/src/reference/request_builder/decision/plan/launch_tui.py
+- {{work-root}}/reference/src/reference/request_builder/decision/format.py
 """
 
 from pathlib import Path
 
 import pytest
 import reference.other.path_model as path_model_module
+from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.decision.plan.launch_tui import (
     build_decision_plan_request,
 )
@@ -98,6 +102,24 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     assert not (root / ".cmoc" / "gu" / "log" / "editor_input").exists()
 
 
+def test_decision_plan_separates_formatting_from_the_proposal(
+    tui_builder_directory: Path,
+) -> None:
+    """同じ worktree を使い、形式修正の権限と検証 MCP は提案に渡さない。"""
+    formatting = build_decision_format_request(tui_builder_directory)
+    proposal = build_decision_plan_request("ログの保存先を変更したい")
+
+    assert formatting.agent_call_cwd == proposal.agent_call_cwd == tui_builder_directory
+    assert formatting.file_access_mode == FileAccessMode.DECISION_WRITE
+    assert formatting.enable_decision_validation_mcp is True
+    assert proposal.file_access_mode == FileAccessMode.DECISION_PLAN
+    assert proposal.enable_decision_validation_mcp is False
+    assert "decision, reference, spec は書き込み禁止" in proposal.prompt
+    assert "realization は読み書き禁止" in proposal.prompt
+    assert "編集プランの実行は人間の担当" in proposal.prompt
+    assert "# decision policy" not in proposal.prompt
+
+
 @pytest.mark.parametrize(
     "builder",
     [build_tui_request, build_decision_plan_request],
@@ -131,6 +153,7 @@ def test_resume_builder_keeps_workload_without_initial_input(
         "structured_output_schema_path",
         "enable_editor_input_handoff_mcp",
         "enable_document_search_mcp",
+        "enable_decision_validation_mcp",
         "enable_feedback_reporting",
     ):
         assert getattr(resumed, field) == getattr(fresh, field)
