@@ -993,6 +993,24 @@ def test_feedback_remediate_builder_disables_reporting(
     assert "満たしていなかった場合は `not_actionable`" in prompt
     assert "すでに解消していた場合は `already_resolved`" in prompt
     assert "観測時点で報告対象であり、現在も残っている問題だけを修正対象" in prompt
+    scope = prompt.split("# scope\n", 1)[1].split("</cmoc_block>", 1)[0]
+    assert (
+        "入力 issue の解消手段は、spec file と realization file の編集に限る" in scope
+    )
+    assert "解消に必要であれば、指摘箇所以外も編集してよい" in scope
+    assert (
+        "人間が判断すべき事項を代わりに決定したり、"
+        "外部状態、sandbox、権限境界を変更したりして、issue を解消してはいけない"
+        in scope
+    )
+    assert (
+        "修正範囲内の変更で問題を解消し、必要な検証にすべて合格した場合は `fixed`"
+        in prompt
+    )
+    assert (
+        "修正範囲外の具体的な対応が必要だと確認できた場合は `human_required`" in prompt
+    )
+    assert "安全で独立して検証済みの部分修正だけ" in prompt
     assert "作業失敗を issue の判定結果に変換してはいけない" in prompt
     assert "必要な確認を行っても許可された情報だけでは判定できない場合" in prompt
     assert "最後の修正後に実際に成功した検証だけを記録する" in prompt

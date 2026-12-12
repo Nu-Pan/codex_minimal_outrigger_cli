@@ -35,7 +35,8 @@ def build_feedback_issue_remediation_request(
         - Structured Output schema に従って作業結果を報告すること
         """,
         scope="""
-        - 入力 issue の解決に必要であれば、指摘箇所以外の spec, realization も修正してよい
+        - 入力 issue の解消手段は、spec file と realization file の編集に限る。解消に必要であれば、指摘箇所以外も編集してよい
+        - 人間が判断すべき事項を代わりに決定したり、外部状態、sandbox、権限境界を変更したりして、issue を解消してはいけない
         """,
         file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         path_context=path_context,
@@ -60,8 +61,8 @@ def build_feedback_issue_remediation_request(
                     """
                     - 観測時点で「問題の判定基準」を満たしていなかった場合は `not_actionable` とする
                     - 観測時点で基準を満たしていたが、この call の開始時点ですでに解消していた場合は `already_resolved` とする
-                    - 問題を修正し、必要な検証にすべて合格した場合は `fixed` とする
-                    - `human_required` は、問題が現在も存在し、spec file・realization file の編集だけでは満たせない具体的な対応を確認できた場合だけ使用する
+                    - 修正範囲内の変更で問題を解消し、必要な検証にすべて合格した場合は `fixed` とする
+                    - 問題が現在も存在し、解消には修正範囲外の具体的な対応が必要だと確認できた場合は `human_required` とする
                     - 必要な確認を行っても許可された情報だけでは判定できない場合、または再確認・再修正が同じ状態を往復して収束できないことを確認した場合は `inconclusive` とし、`human_required` へ変換しない
                     - `result.verification` には判定の根拠となった command または inspection とその成否を記録する。`fixed` では最後の修正後に実際に成功した検証だけを記録する
                     """,
