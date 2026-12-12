@@ -17,7 +17,9 @@ def build_realization_policy(
                 what_is_this="realization が満たすべき状態を以下に示す",
                 require=(
                     "realization が decision の要求と spec に整合していること",
-                    "decision の要求が使用すべき実装まで指定している場合は、その実装が可能な限りそのまま使用されていること",
+                    "decision の要求が使用すべき実装を指定している場合は、その実装が使用されていること",
+                    "decision が reference に委ねた定義や文言を realization で使用する場合は、委任先が唯一の変更元になっていること",
+                    "委任先のコードは直接利用し、形式変換が必要な場合も委任先の定義から生成していること",
                     "realization に実行不能の原因となる不具合や明白な致命的バグがないこと",
                     "類似・重複する realization が複数存在する場合は、全体としてシンプルに整理されていること",
                     "対象リポジトリが realization に求める検証・テストに合格する状態であること",
@@ -25,6 +27,7 @@ def build_realization_policy(
                 prohibit=(
                     "現在の decision の要求と spec に照らして不要な realization が存在してはいけない",
                     "将来必要になる可能性だけを根拠とした realization が存在してはいけない",
+                    "decision が reference に委ねた定義や文言を、realization 側で独立して保守する形で複製してはいけない",
                 ),
                 allow=(
                     "decision の要求と spec のいずれにも明示されていない事項は、それらに反しない範囲で実装者の裁量により realization 上で補われていてよい",

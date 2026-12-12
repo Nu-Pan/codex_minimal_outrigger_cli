@@ -99,10 +99,19 @@ def test_realization_policy_includes_checks_without_selecting_repairs(
     assert "修正対象" not in policy
     state, checks = policy.split("仕様不適合と致命的な問題の判定", 1)
     checks, verification = checks.split("realization の変更後の検証と報告", 1)
+    state_required, state_prohibited = state.split("**禁止**", 1)
+    state_prohibited = state_prohibited.split("**許容**", 1)[0]
     assert "realization が満たすべき状態" in state
-    assert "decision の要求と spec に整合していること" in state
-    assert "実行不能の原因となる不具合や明白な致命的バグがないこと" in state
-    assert "検証・テストに合格する状態であること" in state
+    assert "decision の要求と spec に整合していること" in state_required
+    assert "実装を指定している場合は、その実装が使用されている" in state_required
+    assert "decision が reference に委ねた定義や文言" in state_required
+    assert "委任先が唯一の変更元" in state_required
+    assert "委任先のコードは直接利用" in state_required
+    assert "形式変換が必要な場合も委任先の定義から生成" in state_required
+    assert "実行不能の原因となる不具合や明白な致命的バグがないこと" in state_required
+    assert "検証・テストに合格する状態であること" in state_required
+    assert "decision が reference に委ねた定義や文言" in state_prohibited
+    assert "独立して保守する形で複製してはいけない" in state_prohibited
     for action in ("特定する", "判断する", "テストを実行", "報告する"):
         assert action not in state
     required, prohibited = checks.split("**禁止**", 1)
