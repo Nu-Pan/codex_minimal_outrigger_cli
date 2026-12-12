@@ -50,7 +50,11 @@ def build_tui_request(
         )
         complete_prompt = build_complete_prompt(
             task=f"""
-            - {original_prompt_block.ref_tag} の要求を満たすこと
+            - このセッションの各規定に反しない範囲で、{original_prompt_block.ref_tag} の要求を満たすこと
+            """,
+            scope="""
+            - 作業範囲はユーザーの依頼に従い、各規定を根拠に広げてはいけない
+            - spec policy と realization policy は、その作業範囲内で適用すること
             """,
             file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
             path_context=path_context,

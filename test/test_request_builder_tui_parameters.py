@@ -56,7 +56,7 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     parameter = build_tui_request(original_prompt)
 
     assert parameter.agent_call_kind == "build_tui_request"
-    assert parameter.file_access_mode == FileAccessMode.REPO_WRITE
+    assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
     assert parameter.structured_output_schema_path is None
     assert parameter.agent_call_cwd == root.resolve()
     assert parameter.enable_editor_input_handoff_mcp is True
@@ -65,17 +65,20 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     assert f"- {{{{repo-root}}}} = {root}" in complete_prompt
     assert f"- {{{{work-root}}}} = {root}" in complete_prompt
     for heading in (
-        "# oracle and realization basic",
-        "# oracle policy",
+        "# cmoc basic instruction",
+        "# reference policy",
+        "# spec policy",
         "# realization policy",
-        "# realization findings policy",
         "# routing policy",
         "# editor input handoff",
     ):
         assert heading in complete_prompt
     for heading in (
+        "# oracle policy",
         "# oracle findings policy",
+        "# realization findings policy",
         "# conflict resolution policy",
+        "# decision policy",
         "# index entry policy",
         "# realization oracle reference policy",
     ):
@@ -83,14 +86,13 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     objective = complete_prompt.split('<cmoc_block id="objective">', 1)[1].split(
         "</cmoc_block>", 1
     )[0]
-    assert "# task" in objective
-    assert (
-        'オリジナルプロンプト <cmoc_ref target="original_prompt"/> が要求する作業'
-        in (objective)
-    )
-    assert "# completion criteria" in objective
-    assert "要求する成果と完了条件を満たしている" in objective
-    assert "# scope" not in objective
+    task, scope = objective.split("# scope", 1)
+    assert "# task" in task
+    assert "このセッションの各規定に反しない範囲で" in task
+    assert '<cmoc_ref target="original_prompt"/> の要求を満たすこと' in task
+    assert "作業範囲はユーザーの依頼に従い、各規定を根拠に広げてはいけない" in scope
+    assert "spec policy と realization policy は、その作業範囲内で適用する" in scope
+    assert "# completion criteria" not in objective
     assert "# non-goals" not in objective
     assert complete_prompt.index('<cmoc_block id="objective">') < (
         complete_prompt.index('<cmoc_block id="original_prompt">')
@@ -118,6 +120,7 @@ def test_decision_plan_separates_formatting_from_the_proposal(
     assert "realization は読み書き禁止" in proposal.prompt
     assert "編集プランの実行は人間の担当" in proposal.prompt
     assert "# decision policy" not in proposal.prompt
+    assert "spec policy と realization policy" not in proposal.prompt
 
 
 @pytest.mark.parametrize(
