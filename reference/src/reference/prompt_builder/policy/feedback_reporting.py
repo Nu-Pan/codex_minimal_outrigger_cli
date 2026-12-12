@@ -1,9 +1,28 @@
-"""reporter を有効にする agent call 向けの feedback observation 報告規定文面。"""
+"""feedback の報告と issue の処理に共通する判定基準、および報告手順。"""
 
 # cmoc
 from reference.other.path_model import AgentCallPathContext
 from reference.other.struct_doc import SDHeader, SDPolicy
 from reference.prompt_builder.basic import PlaceholderMap
+
+
+def build_feedback_criteria() -> SDHeader:
+    """問題を観測した時点での判定基準を、報告手順と独立して構築する。"""
+    return SDHeader(
+        "問題の判定基準",
+        """
+        問題を発見した作業を「観測元」とする。
+        観測時点で以下の条件をすべて満たす問題だけを報告対象とする。
+
+        - 明確な問題であると断言できる具体的な根拠がある
+        - 未解決であり、観測元に許された作業の範囲内では解決できない
+        - 仕様どおりの制約そのものではない
+        - 後続の自動修正または人間による対応で、以下のいずれかが可能である
+            - 再発を防止する
+            - 反復的な浪費を減らす
+            - 外部挙動を左右する人間意図を確定する
+        """,
+    )
 
 
 def build_feedback_reporting_policy(
@@ -19,20 +38,22 @@ def build_feedback_reporting_policy(
         {},
         SDHeader(
             "feedback observation reporting",
-            SDPolicy(
-                what_is_this="このセッション内では解決出来ない問題に対する規定を以下に示す",
-                require=(
-                    "MCP tool `cmoc_feedback.submit_observation` を使用して問題を報告すること",
-                    "「これは明確に問題である」と断言できるだけの具体的な根拠のある問題だけを報告すること",
-                ),
-                prohibit=(
-                    "問題報告の成功・失敗を根拠にセッションを中断・続行を判断してはならない",
-                    "このセッション内で解決可能な問題は報告してはならない",
-                    "根拠が曖昧な問題の可能性は報告してはならない",
-                    "仕様どおりの制約は問題ではないので報告してはならない",
-                ),
-                supplemental=(
-                    "報告された問題は、セッション外の後続処理で修正の候補となる",
+            build_feedback_criteria(),
+            SDHeader(
+                "報告手順",
+                SDPolicy(
+                    what_is_this="このセッションの作業を観測元とする。",
+                    require=(
+                        "報告対象の問題を発見した時点で MCP tool `cmoc_feedback.submit_observation` を使って報告すること",
+                        "報告後も可能な限り本来の作業を続けること",
+                    ),
+                    prohibit=(
+                        "報告対象がなければ、feedback 用の出力や報告用の MCP tool の呼び出しを行ってはならない",
+                        "報告の成否を根拠に本来の作業の中断・続行を判断してはならない",
+                    ),
+                    supplemental=(
+                        "報告用の MCP tool を利用できない場合や報告を拒否された場合も、本来の作業の完了条件は変わらない",
+                    ),
                 ),
             ),
         ),

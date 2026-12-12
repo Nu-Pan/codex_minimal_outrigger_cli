@@ -6,6 +6,7 @@ from pathlib import Path
 from reference.other.path_model import AgentCallPathContext
 from reference.other.struct_doc import SDCodeBlock, SDHeader, render_sd_node_as_markdown
 from reference.prompt_builder.complete_prompt import build_complete_prompt
+from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
 
 # cmoc
 from reference.request_builder.basic import (
@@ -23,24 +24,25 @@ def build_feedback_issue_remediation_request(
     path_context = AgentCallPathContext(agent_call_cwd=run_worktree)
     prompt = build_complete_prompt(
         task="""
-        - 入力された 1 件の feedback issue が現在の run tree に存在するか確認すること
-        - 編集が許されたファイルの修正で安全に解決できる場合は、この agent call 内で修正し、必要な検証を完了すること
+        - 入力された 1 件の feedback issue について、「観測時点で報告対象だったか」「現在の run tree にも問題が残っているか」を別々に確認すること
+        - 観測時点で報告対象であり、現在も残っている問題だけを修正対象とすること
+        - 修正対象の問題を許された範囲で安全に解決できる場合は、この agent call 内で修正し、必要な検証を完了すること
         - Structured Output schema に従って作業結果を報告すること
         """,
         scope="""
-        - 修正範囲は feedback issue で示された問題箇所に限定されず、spec, realization 全体を修正して良い
+        - 入力 issue の解決に必要であれば、指摘箇所以外の spec, realization も修正してよい
         """,
         file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         path_context=path_context,
         enable_document_search_mcp=True,
         enable_feedback_reporting=False,
         aux_static_prompt=[
+            build_feedback_criteria(),
             SDHeader(
                 "結果分類の規則",
                 """
-                - 入力 issue の報告基準への適合は、観測元の workload の規定範囲内では解決できない、具体的な根拠のある明確な問題であるかで判断する。
-                - decision の要求どおりの制約は報告対象の問題に含めない
-                - 報告対象の問題は、後続の対応で再発防止、反復的な浪費の削減、または外部挙動を左右する人間意図の確定が可能になるものに限る
+                - 観測時点で「問題の判定基準」を満たしていなかった場合は `not_actionable` とする
+                - 観測時点で基準を満たしていたが、この call の開始時点ですでに解消していた場合は `already_resolved` とする
                 - この call で追加 observation を報告できないことを、入力 issue の結果分類の理由にしない
                 - `human_required` は、問題が現在も存在し、spec file・realization file の編集だけでは満たせない具体的な対応を確認できた場合だけ使用する
                 - 許可された情報では判定できない場合、または再確認・再修正が同じ状態を往復して収束できないことが確認された場合は `inconclusive` とし、`human_required` へ変換しない

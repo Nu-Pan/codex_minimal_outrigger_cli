@@ -14,7 +14,6 @@ SDHeader 出力を共有する一つの責務であるため、prompt builder �
 - {{work-root}}/reference/src/reference/prompt_builder/basic.py
 - {{work-root}}/reference/src/reference/prompt_builder/complete_prompt.py
 - {{work-root}}/reference/src/reference/prompt_builder/policy/editor_input_handoff.py
-- {{work-root}}/reference/src/reference/prompt_builder/policy/feedback_reporting.py
 - {{work-root}}/reference/src/reference/prompt_builder/policy/file_access.py
 - {{work-root}}/reference/src/reference/prompt_builder/policy/cmoc_basic.py
 - {{work-root}}/reference/src/reference/prompt_builder/policy/oracle.py
@@ -37,9 +36,6 @@ from reference.prompt_builder.basic import PlaceholderMap
 from reference.prompt_builder.complete_prompt import build_complete_prompt
 from reference.prompt_builder.policy.editor_input_handoff import (
     build_editor_input_handoff_policy as _build_editor_input_handoff_policy,
-)
-from reference.prompt_builder.policy.feedback_reporting import (
-    build_feedback_reporting_policy as _build_feedback_reporting_policy,
 )
 from reference.prompt_builder.policy.file_access import (
     build_file_access_policy as _build_file_access_policy,
@@ -329,23 +325,6 @@ def test_complete_prompt_omits_unset_optional_objective_sections(
     )
     for omitted_heading in ("# scope", "# completion criteria", "# non-goals"):
         assert omitted_heading not in objective
-
-
-def test_complete_prompt_includes_feedback_instruction_exactly_once(
-    default_prompt_markdown: str,
-    path_context: AgentCallPathContext,
-) -> None:
-    """全 agent call の共通 feedback instruction が一経路だけで注入される。"""
-    assert default_prompt_markdown.count("# feedback observation reporting") == 1
-    assert default_prompt_markdown.count("cmoc_feedback.submit_observation") == 1
-    fundamental_policy = default_prompt_markdown.split(
-        '<cmoc_block id="fundamental_policy">', 1
-    )[1].split("</cmoc_block>", 1)[0]
-    expected_policy = _render_policy(
-        _build_feedback_reporting_policy(path_context),
-        ("**必須**", "**禁止**", "**補足情報**"),
-    )
-    assert fundamental_policy.count(expected_policy) == 1
 
 
 def test_complete_prompt_renders_file_classification_boundaries(

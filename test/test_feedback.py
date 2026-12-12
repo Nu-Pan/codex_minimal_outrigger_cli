@@ -14,6 +14,7 @@ TCP と実 fsync を繰り返さない。
 - `{{work-root}}/spec/app_spec/console_and_file_log.md`
 - `{{work-root}}/spec/app_spec/feedback_state.md`
 - `{{work-root}}/spec/app_spec/sub_command/feedback_report.md`
+- `{{work-root}}/reference/src/reference/prompt_builder/policy/feedback_reporting.py`
 - `{{work-root}}/reference/src/reference/request_builder/feedback/report/normalize_issue.json`
 - `{{work-root}}/reference/src/reference/request_builder/feedback/report/remediate_issue.json`
 """
@@ -39,6 +40,9 @@ from _cli_support import runner, seed_search_config, terminal_primary_report
 from _git_support import SESSION_ID, current_branch, make_repo, run_git
 from _report_support import assert_report_layout, report_metadata, report_section
 from _request_builder_support import oracle_schema_path
+from reference.other.struct_doc import render_sd_node_as_markdown
+from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
+from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.feedback.report.normalize_issue import (
     build_feedback_issue_normalization_request as _build_canonical_normalize_parameter,
 )
@@ -914,10 +918,43 @@ def test_feedback_normalization_preserves_json_and_excludes_search_hint(
         assert json.loads(section[len(prefix) : -len(suffix)]) == expected
 
 
+def test_complete_prompt_includes_feedback_instruction_exactly_once(
+    feedback_prompt_directory: Path,
+) -> None:
+    """報告が有効な call の基礎規定に、共通の判定基準と報告手順を一度だけ含める。"""
+    parameter = build_decision_format_request(feedback_prompt_directory)
+    assert parameter.enable_feedback_reporting
+    prompt = parameter.prompt
+    assert prompt is not None
+    assert prompt.count("# feedback observation reporting") == 1
+    assert prompt.count("cmoc_feedback.submit_observation") == 1
+    fundamental_policy = prompt.split('<cmoc_block id="fundamental_policy">', 1)[
+        1
+    ].split("</cmoc_block>", 1)[0]
+
+    # 報告側では共通の見出しが reporting の下に一段ネストする。
+    criteria = render_sd_node_as_markdown(build_feedback_criteria())
+    assert prompt.count("## 問題の判定基準") == 1
+    assert f"# feedback observation reporting\n\n#{criteria}" in fundamental_policy
+    assert "再発を防止する" in criteria
+    assert "反復的な浪費を減らす" in criteria
+    assert "外部挙動を左右する人間意図を確定する" in criteria
+
+    procedure = fundamental_policy.split("## 報告手順", 1)[1].split("\n# ", 1)[0]
+    assert [line for line in procedure.splitlines() if line.startswith("**")] == [
+        "**必須**",
+        "**禁止**",
+        "**補足情報**",
+    ]
+    assert "cmoc_feedback.submit_observation" in procedure
+    assert "報告対象がなければ" in procedure
+    assert "報告の成否" in procedure
+
+
 def test_feedback_remediate_builder_disables_reporting(
     feedback_prompt_directory: Path,
 ) -> None:
-    """remediation は追加報告を無効化し、prompt からも報告指示を外す。"""
+    """修正時は観測時点の判定基準を共有し、追加報告の手順は含めない。"""
     root = feedback_prompt_directory
     parameter = build_feedback_issue_remediation_request(
         json.dumps({"issue_id": "fbi_" + "a" * 26}),
@@ -925,7 +962,15 @@ def test_feedback_remediate_builder_disables_reporting(
     )
 
     assert not parameter.enable_feedback_reporting
-    assert "cmoc_feedback.submit_observation" not in parameter.prompt
+    prompt = parameter.prompt
+    assert prompt is not None
+    assert "cmoc_feedback.submit_observation" not in prompt
+    assert "# feedback observation reporting" not in prompt
+    assert "報告手順" not in prompt
+    assert prompt.count(render_sd_node_as_markdown(build_feedback_criteria())) == 1
+    assert "満たしていなかった場合は `not_actionable`" in prompt
+    assert "すでに解消していた場合は `already_resolved`" in prompt
+    assert "観測時点で報告対象であり、現在も残っている問題だけを修正対象" in prompt
 
 
 def test_feedback_processing_versions_hash_canonical_builders() -> None:
