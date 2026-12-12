@@ -986,6 +986,9 @@ def test_feedback_remediate_builder_disables_reporting(
     assert "cmoc_feedback.submit_observation" not in prompt
     assert "# feedback observation reporting" not in prompt
     assert "報告手順" not in prompt
+    assert prompt.count("# realization policy\n") == 1
+    assert "報告形式の指定がある場合はそれに従う" in prompt
+    assert "この報告規則は realization policy よりも優越する" not in prompt
     assert prompt.count(render_sd_node_as_markdown(build_feedback_criteria())) == 1
     assert "満たしていなかった場合は `not_actionable`" in prompt
     assert "すでに解消していた場合は `already_resolved`" in prompt

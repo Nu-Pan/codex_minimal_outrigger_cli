@@ -46,7 +46,6 @@ def build_feedback_issue_remediation_request(
             SDHeader(
                 "作業結果の報告",
                 """
-                - この報告規則は realization policy よりも優越する
                 - この call で追加 observation を報告できないことを、入力 issue の結果分類の理由にしない
                 """,
                 SDHeader(

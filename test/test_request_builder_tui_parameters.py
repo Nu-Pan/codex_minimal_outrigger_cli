@@ -139,7 +139,8 @@ def test_decision_plan_separates_formatting_from_the_proposal(
     assert "realization は読み書き禁止" in proposal.prompt
     assert "編集プランの実行は人間の担当" in proposal.prompt
     assert "# decision policy" not in proposal.prompt
-    assert "spec policy と realization policy" not in proposal.prompt
+    for heading in ("# spec policy", "# realization policy"):
+        assert heading not in proposal.prompt
 
 
 @pytest.mark.parametrize(

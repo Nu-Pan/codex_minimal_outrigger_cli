@@ -163,7 +163,7 @@ class SDCodeBlock:
 class SDPolicy:
     """構造化された規定文章を表すクラス
 
-    SDHeader 直下の単一要素として保持される事を想定している
+    一つの SDHeader の直下に複数の SDPolicy を並べても、それぞれの説明とカテゴリを個別に描画する。
 
     例外の意味仕様は `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の
     「SDPolicy の例外」を参照。

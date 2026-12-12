@@ -18,7 +18,7 @@ def build_realization_refactor_request(
     target_path: Path,
     run_worktree: Path,
 ) -> AgentCallParameter:
-    """仕様適合と検出能力を保つ、ファイル起点の改善パラメータを構築する。
+    """ファイルを起点に問題の修正とテスト負担の削減を行うリクエストを構築する。
 
     Args:
         target_path: run worktree 上のレビュー対象 path。
@@ -27,19 +27,21 @@ def build_realization_refactor_request(
     NOTE
         意味仕様は `{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md`
         の「1 処理単位」「確定前の検証」と、
-        `{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md`
-        の「realization refactor の改善判断」を参照。
+        `{{cmoc-root}}/spec/app_spec/oracle_and_realization.md`
+        の「oracle file に対する realization file の適合性」「realization refactor の改善判断」を参照。
     """
     path_context = AgentCallPathContext(agent_call_cwd=run_worktree)
     prompt = build_complete_prompt(
         task="""
-        - decision file、reference file、spec file または realization file である `{{target-path}}` を起点に、仕様への適合と必要な回帰検出能力を保ちながら、テストと実装のムダを調査・削減し、テスト実行時間の短縮につながる realization file の改善を行うこと
+        - 今回の調査範囲における realization の仕様不適合と致命的な問題を調査・修正すること。これらの修正にはテスト実行時間の短縮を求めない
+        - 仕様への適合と必要な回帰検出能力を保ちながら、テストと実装のムダを調査・削減し、テスト実行時間の短縮を図ること
         """,
         scope="""
-        - `{{target-path}}` と、関連する decision file、reference file、spec file および realization file を調べ、変更と検証を一体として扱える小さなまとまりを選ぶこと。関連する複数の realization file の変更を含めてよい
+        - `{{target-path}}` を起点に、関連する decision file、reference file、spec file および realization file を調べ、変更と検証を一体として扱える小さなまとまりを選ぶこと。関連する複数の realization file の変更を含めてよい
         """,
         completion_criteria="""
-        - 今回の関連範囲を調査し、残す変更について、この agent call 内で修正後の再調査と所定の検証を終えていること。根拠のある改善が見つからない場合は、変更なしで完了してよい
+        - 今回の関連範囲を調査し、残す変更について、この agent call 内で修正後の再調査と所定の検証を終えていること
+        - 修正対象となる問題も、根拠のある改善も見つからない場合は、変更なしで完了してよい
         """,
         non_goals="""
         - 一つの agent call で全 file の調査を完遂すること、改善余地の不存在を証明すること、または一定の短縮率を達成すること
@@ -50,10 +52,11 @@ def build_realization_refactor_request(
         enable_document_search_mcp=True,
         aux_static_prompt=[
             SDHeader(
-                "改善の判断基準",
+                "所見の判断基準",
                 """
+                - 調査開始時点ですでに解消されている問題は所見に含めない。今回の調査で発見し、この agent call 内で修正して解消した問題は所見に含める
                 - 仕様に適合する箇所にも、具体的な根拠のあるムダの削減を認める。重複テスト、過剰な準備処理、不要な待機・process 起動、責務の重複、旧仕様の実装などを調べる
-                - 対象箇所と、不要・重複・過剰と判断した根拠を確認し、改善がテストの負担を減らす理由を説明できる変更にする。好みや一般論だけで変更しない
+                - ムダを削減する場合は、対象箇所と、不要・重複・過剰と判断した根拠を確認し、テストの負担が減る理由を説明できる変更にする。好みや一般論だけで変更しない
                 - テストを削除・統合する場合は、維持すべき要求と検出する回帰を特定し、残る検証でその能力を保てること、または現行仕様で不要になった根拠を確かめる。必要な境界条件や失敗時挙動の検証を失わせない
                 - 件数・行数の減少や test の成功だけを削除の根拠にしない。期待効果と実測値を区別し、test の除外や検出能力の低下を時間短縮の成果にしない
                 - full test 1 回の時間短縮と、検査の実行回数を減らしたことによる作業全体の時間短縮を混同しない

@@ -64,6 +64,7 @@ def build_complete_prompt(
         completion_criteria: agent call 終了後に検証可能な call 固有の状態。
         non_goals: 逸脱が予想される隣接作業のうち call 固有の対象外。
         reference_policy: 情報源への参照形式を定める文面を含めるか。
+        realization_policy: realization が満たすべき状態とその確認方法を含めるか。
         routing_policy: repository 内の参照先を選ぶ routing 文面を含めるか。
         enable_document_search_mcp: その call で文書検索 MCP を有効にするか。
         editor_input_handoff_policy: editor input handoff 文面を含めるか。

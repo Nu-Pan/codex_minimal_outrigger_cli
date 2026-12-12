@@ -1,4 +1,4 @@
-"""realization file を扱う agent call 向け instruction 文面の構築定義。"""
+"""realization が満たすべき状態とその確認方法を定める agent 向け文面の構築定義。"""
 
 from reference.other.path_model import AgentCallPathContext
 from reference.other.struct_doc import SDHeader, SDPolicy
@@ -8,27 +8,45 @@ from reference.prompt_builder.basic import PlaceholderMap
 def build_realization_policy(
     path_context: AgentCallPathContext,
 ) -> tuple[PlaceholderMap, SDHeader]:
-    """realization file が満たすべき規定を構築する。"""
+    """realization の状態、問題の判定、変更後の検証に関する規定を構築する。"""
     return (
         path_context.root_placeholder_definitions(),
         SDHeader(
             "realization policy",
             SDPolicy(
-                what_is_this="realization file が満たすべき規定を以下に示す",
+                what_is_this="realization が満たすべき状態を以下に示す",
                 require=(
                     "realization が decision の要求と spec に整合していること",
-                    "decision の要求が使用すべき実装まで指定している場合は、その実装を可能な限りそのまま使用すること",
-                    "類似・重複する realizatinon が複数存在する時、それらが全体で見た時にシンプルに整理されていること",
-                    "対象リポジトリが定める手順に従って、変更に必要な検証・テストを実行し、合格を確認すること",
-                    "合格を確認できなかったものについては、その理由を報告すること",
+                    "decision の要求が使用すべき実装まで指定している場合は、その実装が可能な限りそのまま使用されていること",
+                    "realization に実行不能の原因となる不具合や明白な致命的バグがないこと",
+                    "類似・重複する realization が複数存在する場合は、全体としてシンプルに整理されていること",
+                    "対象リポジトリが realization に求める検証・テストに合格する状態であること",
                 ),
                 prohibit=(
-                    "YAGNI 原則 : 現在の decision の要求と spec に照らして不要な realization を残してはいけない",
-                    "YAGNI 原則 : 「将来必要になる」は realization の根拠として認められない",
-                    "realization 上の致命的な問題を残してはいけない",
+                    "現在の decision の要求と spec に照らして不要な realization が存在してはいけない",
+                    "将来必要になる可能性だけを根拠とした realization が存在してはいけない",
                 ),
                 allow=(
-                    "decision の要求でも spec でも明示されていない仕様の欠損は、実装者の裁量において realization 上で補完して良い",
+                    "decision の要求と spec のいずれにも明示されていない事項は、それらに反しない範囲で実装者の裁量により realization 上で補われていてよい",
+                ),
+            ),
+            SDPolicy(
+                what_is_this="仕様不適合と致命的な問題の判定基準を以下に示す",
+                require=(
+                    "仕様不適合と判断する場合は、decision の具体的な要求または spec の規定と、それに明確に矛盾する realization の実際の挙動を特定すること",
+                    "明示要求がなくても、realization 自体から実行不能や明白な致命的バグを確認できる場合は、原因箇所を特定し、致命的な問題として扱うこと",
+                ),
+                prohibit=(
+                    "明示要求がないこと、妥当な実装方法が複数あること、好み、推測、一般的なベストプラクティスだけを根拠に、仕様不適合や致命的な問題と判断してはいけない",
+                    "realization policy を根拠に調査・修正の範囲を広げてはいけない",
+                ),
+            ),
+            SDPolicy(
+                what_is_this="realization の変更後の検証と報告に関する規定を以下に示す",
+                require=(
+                    "realization を変更した場合は、対象リポジトリが定める手順に従って、変更に必要な検証・テストを実行し、合格を確認すること",
+                    "realization の最終変更後に合格を確認できなかった検証・テストがあれば、その理由を報告すること",
+                    "報告形式の指定がある場合はそれに従うこと",
                 ),
             ),
         ),

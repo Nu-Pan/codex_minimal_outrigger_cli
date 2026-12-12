@@ -87,10 +87,12 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
     assert "未解決が残る場合も、可能な範囲内で出来る限りの作業" in policy
     assert "初期の競合一覧にないファイル" in policy
     assert "解決不能な場合、未解消のままで良い" in policy
+    assert "マージ結果に求める状態が realization policy と競合する場合" in policy
     assert "merge_resolution:" not in parameter.prompt
     assert "# routing policy" in parameter.prompt
     for heading in ("# spec policy", "# realization policy"):
-        assert heading in parameter.prompt
+        assert parameter.prompt.count(heading) == 1
+    assert parameter.prompt.count("変更に必要な検証・テストを実行") == 1
     assert "# realization findings policy" not in parameter.prompt
     assert 'target="sealed_feedback_result"' not in parameter.prompt
     # source/target の対応は上で検査済み。argv の prompt 非依存性には

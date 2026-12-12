@@ -1,6 +1,8 @@
 """editing run workload の正本 builder と残る adapter を検証する。
 
 対応する reference file:
+- `{{work-root}}/reference/src/reference/prompt_builder/complete_prompt.py`
+- `{{work-root}}/reference/src/reference/prompt_builder/policy/realization.py`
 - `{{work-root}}/reference/src/reference/request_builder/decision/format.py`
 - `{{work-root}}/reference/src/reference/request_builder/decision/apply/launch_exec.py`
 - `{{work-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py`
@@ -18,6 +20,9 @@ from reference.mcp.decision_validation import (
     VALIDATION_MCP_SERVER,
     VALIDATION_TOOL_NAME,
 )
+from reference.other.path_model import AgentCallPathContext
+from reference.other.struct_doc import SDHeader, SDPolicy, render_sd_node_as_markdown
+from reference.prompt_builder.complete_prompt import build_complete_prompt
 from reference.request_builder.decision.apply.launch_exec import (
     build_decision_apply_realization_request,
     build_decision_apply_spec_request,
@@ -66,6 +71,54 @@ def editing_run_paths(
 def test_refactor_compatibility_builder_reexports_canonical_function() -> None:
     """互換 import 経路が prompt を加工せず正本 builder を再公開する。"""
     assert build_realization_refactor_request is build_canonical_review_parameter
+
+
+def test_realization_policy_includes_checks_without_selecting_repairs(
+    editing_run_paths: tuple[Path, Path],
+) -> None:
+    """realization policy 直下に状態・判定・検証の三つの SDPolicy を並べる。"""
+    _, run_worktree = editing_run_paths
+    prompt = build_complete_prompt(
+        task="realization の確認",
+        file_access_mode=FileAccessMode.REALIZATION_WRITE,
+        path_context=AgentCallPathContext(agent_call_cwd=run_worktree),
+        realization_policy=True,
+    )
+    (header,) = [
+        node
+        for node in prompt
+        if isinstance(node, SDHeader) and node.title == "realization policy"
+    ]
+    assert len(header.children) == 3
+    assert all(isinstance(child, SDPolicy) for child in header.children)
+
+    rendered = render_sd_node_as_markdown(*prompt)
+    assert rendered.count("# realization policy\n") == 1
+    assert "# realization checks policy" not in rendered
+    policy = rendered.split("# realization policy\n", 1)[1].split("\n# ", 1)[0]
+    assert "修正対象" not in policy
+    state, checks = policy.split("仕様不適合と致命的な問題の判定", 1)
+    checks, verification = checks.split("realization の変更後の検証と報告", 1)
+    assert "realization が満たすべき状態" in state
+    assert "decision の要求と spec に整合していること" in state
+    assert "実行不能の原因となる不具合や明白な致命的バグがないこと" in state
+    assert "検証・テストに合格する状態であること" in state
+    for action in ("特定する", "判断する", "テストを実行", "報告する"):
+        assert action not in state
+    required, prohibited = checks.split("**禁止**", 1)
+    assert "decision の具体的な要求または spec の規定" in required
+    assert "明確に矛盾する realization の実際の挙動を特定" in required
+    assert (
+        "明示要求がなくても、realization 自体から実行不能や明白な致命的バグ" in required
+    )
+    assert "原因箇所を特定" in required
+    assert "だけを根拠に、仕様不適合や致命的な問題と判断してはいけない" in prohibited
+    assert "調査・修正の範囲を広げてはいけない" in prohibited
+    assert "**必須**" in verification
+    assert "realization を変更した場合は、対象リポジトリが定める手順" in verification
+    assert "変更に必要な検証・テストを実行し、合格を確認すること" in verification
+    assert "合格を確認できなかった検証・テストがあれば、その理由を報告" in verification
+    assert "報告形式の指定がある場合はそれに従う" in verification
 
 
 def test_decision_format_builder_limits_access_and_preserves_decisions(
@@ -176,6 +229,9 @@ def test_decision_apply_builder_passes_commit_references(
     assert "# completion criteria" in objective
     assert f"終点の {source} と作業結果の {target} との間に齟齬がない" in objective
     assert f"# {target} policy" in parameter.prompt
+    assert parameter.prompt.count("# realization policy\n") == (target == "realization")
+    assert ("変更後の検証と報告" in parameter.prompt) == (target == "realization")
+    assert "# 所見の判断基準" not in parameter.prompt
     assert "# oracle policy" not in parameter.prompt
     assert "# conflict resolution policy" not in parameter.prompt
     assert "# realization oracle reference policy" not in parameter.prompt
@@ -203,7 +259,10 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
     assert f"- {{{{repo-root}}}} = {root.resolve()}" in review.prompt
     assert f"- {{{{work-root}}}} = {run_worktree.resolve()}" in review.prompt
     assert str(target_path.resolve()) in review.prompt
-    assert "調査開始時点ですでに解消されている問題" in review.prompt
+    assert review.prompt.count("# realization policy\n") == 1
+    criteria = review.prompt.split("# 所見の判断基準\n", 1)[1].split("\n# ", 1)[0]
+    assert "調査開始時点ですでに解消されている問題は所見に含めない" in criteria
+    assert "この agent call 内で修正して解消した問題は所見に含める" in criteria
     assert "# Structured Output の決定論的事後条件" in review.prompt
     assert "全所見の `changed_paths` の和集合" in review.prompt
     assert (
@@ -211,19 +270,18 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
     )
     review_objective = _objective_section(review.prompt)
     assert "# task" in review_objective
+    assert "仕様不適合と致命的な問題を調査・修正" in review_objective
+    assert "これらの修正にはテスト実行時間の短縮を求めない" in review_objective
     assert "# scope" in review_objective
     assert "# completion criteria" in review_objective
+    assert "修正対象となる問題も、根拠のある改善も見つからない場合" in review_objective
     assert "この agent call 内で修正後の再調査と所定の検証を終えている" in (
         review_objective
     )
     assert "# realization oracle reference policy" not in review.prompt
-    for heading in (
-        "# oracle and realization basic",
-        "# realization policy",
-        "# realization findings policy",
-        "# routing policy",
-    ):
-        assert heading in review.prompt
+    assert "# realization findings policy" not in review.prompt
+    assert "# cmoc basic instruction" in review.prompt
+    assert "# routing policy" in review.prompt
     assert "# oracle policy" not in review.prompt
     review_schema = json.loads(review.structured_output_schema_path.read_text())
     finding_schema = review_schema["properties"]["findings"]["items"]
