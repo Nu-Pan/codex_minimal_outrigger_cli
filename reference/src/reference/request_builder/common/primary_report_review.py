@@ -5,7 +5,12 @@ import json
 from pathlib import Path
 
 from reference.other.path_model import AgentCallPathContext
-from reference.other.struct_doc import SDCodeBlock, SDHeader, render_sd_node_as_markdown
+from reference.other.struct_doc import (
+    SDCodeBlock,
+    SDHeader,
+    SDRawText,
+    render_sd_node_as_markdown,
+)
 from reference.prompt_builder.complete_prompt import build_complete_prompt
 
 # cmoc
@@ -73,7 +78,7 @@ def build_primary_report_review_request(
         aux_dynamic_prompt=[
             SDHeader(
                 "確認対象 report のパス",
-                SDCodeBlock("json", json.dumps(str(mechanical_report_path))),
+                SDCodeBlock("json", SDRawText(json.dumps(str(mechanical_report_path)))),
             ),
         ],
     )

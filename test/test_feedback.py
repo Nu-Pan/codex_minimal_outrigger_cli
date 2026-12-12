@@ -825,6 +825,25 @@ def test_reporter_rejects_invalid_collector_result(
     }
 
 
+def test_feedback_prompts_preserve_unicode_line_separators_in_json(
+    feedback_prompt_directory: Path,
+) -> None:
+    """JSON 文字列中の U+2028 を生の改行に置き換えずに埋め込む。"""
+    observation = json.dumps({"payload": _payload(text="A\u2028B")}, ensure_ascii=False)
+    issue = json.dumps({"summary": "C\u2028D"}, ensure_ascii=False)
+    known_issues = f"[{issue}]"
+
+    normalize = _build_canonical_normalize_parameter(
+        observation, known_issues, feedback_prompt_directory
+    )
+    remediate = _build_canonical_remediate_parameter(issue, feedback_prompt_directory)
+
+    assert normalize.prompt is not None and remediate.prompt is not None
+    assert f"```json\n{observation}\n```" in normalize.prompt
+    assert f"```json\n{known_issues}\n```" in normalize.prompt
+    assert f"```json\n{issue}\n```" in remediate.prompt
+
+
 def test_feedback_normalization_preserves_json_and_excludes_search_hint(
     feedback_prompt_directory: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

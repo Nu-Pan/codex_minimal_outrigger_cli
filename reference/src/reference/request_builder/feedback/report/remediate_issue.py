@@ -4,7 +4,12 @@
 from pathlib import Path
 
 from reference.other.path_model import AgentCallPathContext
-from reference.other.struct_doc import SDCodeBlock, SDHeader, render_sd_node_as_markdown
+from reference.other.struct_doc import (
+    SDCodeBlock,
+    SDHeader,
+    SDRawText,
+    render_sd_node_as_markdown,
+)
 from reference.prompt_builder.complete_prompt import build_complete_prompt
 from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
 
@@ -89,7 +94,7 @@ def build_feedback_issue_remediation_request(
         aux_dynamic_prompt=[
             SDHeader(
                 "正規化済み feedback issue",
-                SDCodeBlock("json", issue_json),
+                SDCodeBlock("json", SDRawText(issue_json)),
             ),
         ],
         cmoc_basic_instruction=True,

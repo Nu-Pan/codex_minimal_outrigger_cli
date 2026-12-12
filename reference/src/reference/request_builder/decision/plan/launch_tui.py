@@ -2,7 +2,12 @@
 
 # cmoc
 from reference.other.path_model import AgentCallPathContext, resolve_repo_root
-from reference.other.struct_doc import SDHeader, SDTagBlock, render_sd_node_as_markdown
+from reference.other.struct_doc import (
+    SDHeader,
+    SDRawText,
+    SDTagBlock,
+    render_sd_node_as_markdown,
+)
 from reference.prompt_builder.complete_prompt import build_complete_prompt
 from reference.request_builder.basic import (
     AgentCallParameter,
@@ -51,7 +56,7 @@ def build_decision_plan_request(
             "original_user_instruction",
             SDHeader(
                 "ユーザー指示",
-                user_instruction,
+                SDRawText(user_instruction),
             ),
         )
         path_context = AgentCallPathContext(agent_call_cwd=resolve_repo_root())

@@ -14,6 +14,10 @@ from unittest.mock import Mock
 
 import pytest
 from _handoff_support import handoff_body, handoff_input
+from reference.mcp.editor_input_handoff.body import (
+    EditorInputHandoffSource,
+    build_editor_input_handoff_body,
+)
 from reference.mcp.editor_input_handoff.guide import build_editor_input_handoff_guide
 
 import commons.prompt_editor_input as prompt_editor_input_module
@@ -38,6 +42,33 @@ from commons.runtime_editor_input_handoff_protocol import (
 from commons.runtime_ids import is_common_id
 
 _SKELETON = "# skeleton\n\n{{original-prompt-here}}\n"
+
+
+def test_handoff_preserves_free_text(
+    handoff_source: EditorInputHandoffSource,
+) -> None:
+    """自由記述の各項目でインデントと空行を維持する。"""
+    example = "    A\n\n\n    B\n\n"
+    body = build_editor_input_handoff_body(
+        goal=example,
+        instructions=example,
+        background=example,
+        decisions=example,
+        open_questions=example,
+        references=[],
+        source=handoff_source,
+    )
+    for heading in ("目標", "依頼内容", "意図・背景", "決定事項と理由", "未確定事項"):
+        assert f"# {heading}\n\n{example}\n\n" in body
+
+
+@pytest.mark.parametrize("ending", ["", "\n", "\n\n"])
+def test_handoff_guide_preserves_template(ending: str) -> None:
+    """雛形の末尾改行と閉じタグ用の改行を区別する。"""
+    skeleton = "# skeleton\n\n\n{{original-prompt-here}}" + ending
+    guide = build_editor_input_handoff_guide(skeleton)
+
+    assert f'<cmoc_block id="prompt template">\n\n{skeleton}\n</cmoc_block>' in guide
 
 
 def _wait_for_peer_close(connection: socket.socket) -> None:

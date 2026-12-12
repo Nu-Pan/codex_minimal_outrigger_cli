@@ -10,7 +10,7 @@ from pathlib import Path
 
 # local
 from ...other.doc_ref_model import DocRef, render_doc_ref_as_multiline_md
-from ...other.struct_doc import SDHeader, render_sd_node_as_markdown
+from ...other.struct_doc import SDHeader, SDRawText, render_sd_node_as_markdown
 
 
 @dataclass(frozen=True)
@@ -79,33 +79,18 @@ def build_editor_input_handoff_body(
         raise ValueError("Editor input handoff requires nonblank text fields")
     # 基本セクション
     sections = [
-        SDHeader(
-            "目標",
-            goal,
-        ),
-        SDHeader(
-            "依頼内容",
-            instructions,
-        ),
-        SDHeader(
-            "意図・背景",
-            background,
-        ),
-        SDHeader(
-            "決定事項と理由",
-            decisions,
-        ),
-        SDHeader(
-            "未確定事項",
-            open_questions,
-        ),
+        SDHeader("目標", SDRawText(goal)),
+        SDHeader("依頼内容", SDRawText(instructions)),
+        SDHeader("意図・背景", SDRawText(background)),
+        SDHeader("決定事項と理由", SDRawText(decisions)),
+        SDHeader("未確定事項", SDRawText(open_questions)),
     ]
     # 参照
     if references:
         sections.append(
             SDHeader(
                 "参照情報",
-                render_doc_ref_as_multiline_md(references),
+                SDRawText(render_doc_ref_as_multiline_md(references)),
             )
         )
     # 機械的な値

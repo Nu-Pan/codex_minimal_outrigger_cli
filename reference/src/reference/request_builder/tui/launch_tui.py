@@ -2,7 +2,12 @@
 
 # cmoc
 from reference.other.path_model import AgentCallPathContext, resolve_repo_root
-from reference.other.struct_doc import SDHeader, SDTagBlock, render_sd_node_as_markdown
+from reference.other.struct_doc import (
+    SDHeader,
+    SDRawText,
+    SDTagBlock,
+    render_sd_node_as_markdown,
+)
 from reference.prompt_builder.complete_prompt import build_complete_prompt
 from reference.request_builder.basic import (
     AgentCallParameter,
@@ -45,7 +50,7 @@ def build_tui_request(
             "original_prompt",
             SDHeader(
                 "オリジナルプロンプト",
-                original_prompt,
+                SDRawText(original_prompt),
             ),
         )
         complete_prompt = build_complete_prompt(

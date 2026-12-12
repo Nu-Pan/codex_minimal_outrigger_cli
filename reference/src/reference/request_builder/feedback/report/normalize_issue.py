@@ -7,6 +7,7 @@ from reference.other.path_model import AgentCallPathContext
 from reference.other.struct_doc import (
     SDCodeBlock,
     SDHeader,
+    SDRawText,
     SDTagBlock,
     render_sd_node_as_markdown,
 )
@@ -32,14 +33,14 @@ def build_feedback_issue_normalization_request(
         "query_observation",
         SDHeader(
             "query observation",
-            SDCodeBlock("json", query_observation_json),
+            SDCodeBlock("json", SDRawText(query_observation_json)),
         ),
     )
     known_issue_block = SDTagBlock(
         "known_issue",
         SDHeader(
             "known issue",
-            SDCodeBlock("json", known_issues_json),
+            SDCodeBlock("json", SDRawText(known_issues_json)),
         ),
     )
     prompt = build_complete_prompt(

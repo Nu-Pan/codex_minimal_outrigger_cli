@@ -1,6 +1,11 @@
 """editor input と独立した handoff ガイドの文面の構築定義。"""
 
-from reference.other.struct_doc import SDHeader, SDTagBlock, render_sd_node_as_markdown
+from reference.other.struct_doc import (
+    SDHeader,
+    SDRawText,
+    SDTagBlock,
+    render_sd_node_as_markdown,
+)
 
 
 def build_editor_input_handoff_guide(complete_prompt_skeleton: str) -> str:
@@ -35,6 +40,6 @@ def build_editor_input_handoff_guide(complete_prompt_skeleton: str) -> str:
             - agent が参照できない用語、前提、または判断基準は、作業に必要な範囲で説明して下さい
             """,
         ),
-        SDTagBlock("prompt template", complete_prompt_skeleton),
+        SDTagBlock("prompt template", SDRawText(complete_prompt_skeleton)),
     ]
     return render_sd_node_as_markdown(*guide)

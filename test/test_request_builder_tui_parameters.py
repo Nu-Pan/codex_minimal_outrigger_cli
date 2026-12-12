@@ -6,10 +6,12 @@
 - {{work-root}}/reference/src/reference/request_builder/decision/format.py
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import reference.other.path_model as path_model_module
+from reference.request_builder.basic import AgentCallParameter
 from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.decision.plan.launch_tui import (
     build_decision_plan_request,
@@ -102,6 +104,23 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     ].split("</cmoc_block>", 1)[0]
     assert original_prompt in original_block
     assert not (root / ".cmoc" / "gu" / "log" / "editor_input").exists()
+
+
+@pytest.mark.usefixtures("tui_builder_directory")
+@pytest.mark.parametrize("builder", [build_tui_request, build_decision_plan_request])
+def test_initial_prompt_preserves_user_example(
+    builder: Callable[[str], AgentCallParameter],
+) -> None:
+    """出力例の空行数だけが違う依頼を、完成した prompt でも区別できる。"""
+    instruction = "次の出力例に合わせる。\n\n```text\nA\n\nB\n```"
+    extra_blank = instruction.replace("A\n\nB", "A\n\n\nB")
+
+    prompt = builder(instruction).prompt
+    other_prompt = builder(extra_blank).prompt
+
+    assert prompt is not None and instruction in prompt
+    assert other_prompt is not None and extra_blank in other_prompt
+    assert prompt != other_prompt
 
 
 def test_decision_plan_separates_formatting_from_the_proposal(

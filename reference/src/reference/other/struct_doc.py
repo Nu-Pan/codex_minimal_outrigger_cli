@@ -7,6 +7,7 @@
 # std
 import re
 import textwrap
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from xml.sax.saxutils import quoteattr
 
@@ -131,6 +132,13 @@ class SDTagBlock:
 
 
 @dataclass(frozen=True)
+class SDRawText:
+    """インデントや改行も含めてそのまま埋め込む入力、または描画済みの本文。"""
+
+    body: str
+
+
+@dataclass(frozen=True)
 class SDCodeBlock:
     """自然言語文章中に埋め込み可能なコードブロックを表すクラス
 
@@ -148,7 +156,7 @@ class SDCodeBlock:
     info: str | None
 
     # コードブロックで囲われる本体テキスト
-    body: str
+    body: str | SDRawText
 
 
 @dataclass(frozen=True)
@@ -187,211 +195,90 @@ class SDPolicy:
 
 
 # SD... 系クラスをまとめた型エイリアス
-type SDNode = SDHeader | SDTagBlock | SDCodeBlock | SDPolicy | str
+type SDNode = SDHeader | SDTagBlock | SDCodeBlock | SDPolicy | SDRawText | str
 
 
-def render_sd_node_as_markdown(
-    *sd_nodes: SDNode,
-) -> str:
+def render_sd_node_as_markdown(*sd_nodes: SDNode) -> str:
+    """固定文だけを整形し、入力や描画済みの本文はそのまま Markdown に組み込む。"""
+    body, ending = _render_blocks(sd_nodes, depth=0)
+    return body + ending
+
+
+def _render_blocks(nodes: Iterable[SDNode], depth: int) -> tuple[str, str]:
+    """本文と文書末尾用の改行を分けて返す。
+
+    ブロック間には必ず空行を一つ挿入する。入力末尾の改行を区切りに流用しない。
     """
-    sd_nodes を markdown としてレンダリングする
-    """
-    return _collapse_blank_lines(_render_sd_node_as_markdown(*sd_nodes))
-
-
-def _render_sd_node_as_markdown(
-    *sd_nodes: SDNode,
-    depth: int = 0,
-) -> str:
-    """sd_nodes を markdown としてレンダリングする
-
-    内部実装の入口・再帰呼び出しの入口として使う
-    """
-    # 先頭から順番にレンダリングする
-    individual: list[str] = list()
-    for sd_node in sd_nodes:
-        if isinstance(sd_node, SDHeader):
-            individual.append(_render_sd_header_as_markdown(sd_node, depth + 1))
-        elif isinstance(sd_node, SDTagBlock):
-            # NOTE タグで囲っても見出しの深さは変わらないので depth はそのままで良い
-            individual.append(_render_sd_tag_block_as_markdown(sd_node, depth))
-        elif isinstance(sd_node, SDCodeBlock):
-            individual.append(_render_sd_code_block_as_markdown(sd_node))
-        elif isinstance(sd_node, SDPolicy):
-            individual.append(_render_sd_policy_as_markdown(sd_node))
-        elif isinstance(sd_node, str):
-            individual.append(_render_str_as_markdown(sd_node))
+    blocks: list[str] = []
+    ending = ""
+    for node in nodes:
+        if isinstance(node, SDHeader):
+            title = f"{'#' * (depth + 1)} {node.title}"
+            body, child_ending = _render_blocks(node.children, depth + 1)
+            blocks.append(f"{title}\n\n{body}")
+            ending = "\n\n" if child_ending else "\n"
+        elif isinstance(node, SDTagBlock):
+            # タグで囲っても見出しの深さは変えない。
+            opening = f"<cmoc_block id={quoteattr(node.block_id)}>"
+            body, _ = _render_blocks(node.childlen, depth)
+            # 描画済みの本文には閉じタグを次の行に置くための改行だけを加える。
+            gap = "\n" if isinstance(node.childlen[-1], SDRawText) else "\n\n"
+            blocks.append(f"{opening}\n\n{body}{gap}</cmoc_block>")
+            ending = "\n\n"
+        elif isinstance(node, SDCodeBlock):
+            blocks.append(_render_sd_code_block_as_markdown(node))
+            ending = "\n"
+        elif isinstance(node, SDPolicy):
+            blocks.append(_render_sd_policy_as_markdown(node))
+            ending = "\n"
+        elif isinstance(node, (str, SDRawText)):
+            blocks.append(_render_text(node))
+            ending = ""
         else:
             raise TypeError(
-                f"Invalid sd_node type` (expect={SDNode}, actual={type(sd_node)})"
+                f"Invalid sd_node type (expect={SDNode}, actual={type(node)})"
             )
-    return "\n".join(individual)
+    return "\n\n".join(blocks), ending
 
 
-def _render_sd_header_as_markdown(
-    sd_node: SDHeader,
-    depth: int,
-) -> str:
-    """sd_node を markdown としてレンダリングする
-
-    内部実装
-    SDHeader 専用
-    """
-    # 見出し
-    result = ""
-    result += ("#" * depth) + " " + sd_node.title + "\n"
-    # 子要素
-    if isinstance(sd_node.children, list):
-        for c in sd_node.children:
-            result += "\n"
-            result += _render_sd_node_as_markdown(c, depth=depth)
-            result += "\n"
-    else:
-        raise TypeError(
-            f"sd_node.children must be list (type={type(sd_node.children)})"
-        )
-    return result
+def _render_text(text: str | SDRawText) -> str:
+    """固定文のインデント・空行を整形し、SDRawText は一切変換しない。"""
+    if isinstance(text, SDRawText):
+        return text.body
+    return _collapse_blank_lines(ntqs(text))
 
 
-def _render_sd_tag_block_as_markdown(
-    sd_node: SDTagBlock,
-    depth: int,
-) -> str:
-    """sd_node を markdown としてレンダリングする
-
-    内部実装
-    SDTagBlock 専用
-    """
-    # ブロック開始
-    result = "\n"
-    result += f"<cmoc_block id={quoteattr(sd_node.block_id)}>\n"
-    result += "\n"
-    # 中身
-    for child in sd_node.childlen:
-        result += "\n"
-        result += _render_sd_node_as_markdown(child, depth=depth)
-        result += "\n"
-    # ブロック終了
-    result += "\n"
-    result += "</cmoc_block>\n"
-    result += "\n"
-    return result
-
-
-def _render_sd_code_block_as_markdown(
-    sd_node: SDCodeBlock,
-) -> str:
-    """sd_node を markdown としてレンダリングする
-
-    内部実装
-    SDCodeBlock 専用
-
-    NOTE
-        動的本文中の backtick が外側の Markdown code block を閉じないよう、
-        本文の最長 backtick 列より 1 文字長く、かつ最低 3 文字の fence を使う。
-    """
-    # 本文を取得
-    body = ntqs(sd_node.body)
-    # フェンス文字列を生成
+def _render_sd_code_block_as_markdown(sd_node: SDCodeBlock) -> str:
+    """本文の最長 backtick 列より長く、最低 3 文字のフェンスで囲う。"""
+    body = _render_text(sd_node.body)
     longest_backtick_run_length = max(
         (len(match.group()) for match in re.finditer(r"`+", body)),
         default=0,
     )
     fence = "`" * max(3, longest_backtick_run_length + 1)
-    # レンダリング
-    result = ""
-    if sd_node.info:
-        result += f"{fence}{sd_node.info}\n"
-    else:
-        result += f"{fence}\n"
-    result += body + "\n"
-    result += f"{fence}\n"
-    return result
+    return f"{fence}{sd_node.info or ''}\n{body}\n{fence}"
 
 
-def _render_sd_policy_as_markdown(
-    sd_node: SDPolicy,
-) -> str:
-    """sd_node を markdown としてレンダリングする
-
-    内部実装
-    SDPolicy 専用
-    """
-    result: list[str] = list()
+def _render_sd_policy_as_markdown(sd_node: SDPolicy) -> str:
+    """説明、例外の優先規則、項目のあるカテゴリを順に出力する。"""
+    parts: list[str] = []
     if sd_node.what_is_this:
-        result += [
-            "",
-            sd_node.what_is_this,
-            "",
-        ]
+        parts.append(sd_node.what_is_this)
     if sd_node.exception:
-        result += [
-            "",
+        parts.append(
             "**例外**は、同じ policy 内の **必須**、**禁止**、**許容** のみに対して優越する。"
-            "",
-        ]
-    if sd_node.require:
-        result += [
-            "",
-            "**必須**",
-            "",
-        ]
-        result += [f"- {r}" for r in sd_node.require]
-        result += [
-            "",
-        ]
-    if sd_node.prohibit:
-        result += [
-            "",
-            "**禁止**",
-            "",
-        ]
-        result += [f"- {p}" for p in sd_node.prohibit]
-        result += [
-            "",
-        ]
-    if sd_node.allow:
-        result += [
-            "",
-            "**許容**",
-            "",
-        ]
-        result += [f"- {a}" for a in sd_node.allow]
-        result += [
-            "",
-        ]
-    if sd_node.exception:
-        result += [
-            "",
-            "**例外**",
-            "",
-        ]
-        result += [f"- {a}" for a in sd_node.exception]
-        result += [
-            "",
-        ]
-    if sd_node.supplemental:
-        result += [
-            "",
-            "**補足情報**",
-            "",
-        ]
-        result += [f"- {s}" for s in sd_node.supplemental]
-        result += [
-            "",
-        ]
-    return "\n".join(result)
-
-
-def _render_str_as_markdown(
-    sd_node: str,
-) -> str:
-    """sd_node を markdown としてレンダリングする
-
-    内部実装
-    str 専用
-    """
-    return ntqs(sd_node)
+        )
+    for title, items in (
+        ("必須", sd_node.require),
+        ("禁止", sd_node.prohibit),
+        ("許容", sd_node.allow),
+        ("例外", sd_node.exception),
+        ("補足情報", sd_node.supplemental),
+    ):
+        if items:
+            parts.append(f"**{title}**")
+            parts.append("\n".join(f"- {item}" for item in items))
+    return _collapse_blank_lines("\n\n".join(parts))
 
 
 def _collapse_blank_lines(text: str) -> str:

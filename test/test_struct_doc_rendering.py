@@ -11,6 +11,7 @@ from reference.other.struct_doc import (
     SDCodeBlock,
     SDHeader,
     SDPolicy,
+    SDRawText,
     SDTagBlock,
     render_sd_node_as_markdown,
 )
@@ -30,12 +31,38 @@ def test_render_sd_node_as_markdown_collapses_consecutive_blank_lines() -> None:
 
 
 def test_render_sd_node_as_markdown_collapses_code_block_blank_lines() -> None:
-    """Markdown rendererがcode block内の連続blank lineも縮約することを検証する。"""
+    """固定文のコードブロックでは連続する空行を一つにまとめる。"""
     doc = SDHeader("root", SDCodeBlock("text", "first\n\n\nsecond"))
 
     rendered = render_sd_node_as_markdown(doc)
 
     assert rendered == "# root\n\n```text\nfirst\n\nsecond\n```\n\n"
+
+
+def test_raw_text_preserves_whitespace_between_formatted_blocks() -> None:
+    """入力の先頭・末尾の改行を見出しやタグの区切りと独立に保つ。"""
+    body = "\n\tfirst\r\n \n\n\tsecond\u2028third  \n\n"
+    raw = SDRawText(body)
+    doc = SDTagBlock(
+        "target",
+        SDHeader("input", "    before\n\n\n    example", raw),
+        SDHeader("next", "    after"),
+    )
+
+    assert render_sd_node_as_markdown(raw) == body
+    assert (
+        f"# input\n\nbefore\n\nexample\n\n{body}\n\n# next\n\nafter\n\n</cmoc_block>"
+        in render_sd_node_as_markdown(doc)
+    )
+
+
+def test_raw_code_block_preserves_body_and_extends_fence() -> None:
+    """コードフェンスの長さを決めるときも入力は整形しない。"""
+    body = "    A\r\n\n\n    ````\u2028B\n"
+
+    rendered = render_sd_node_as_markdown(SDCodeBlock("text", SDRawText(body)))
+
+    assert rendered == f"`````text\n{body}\n`````\n"
 
 
 def test_render_sd_node_as_markdown_uses_fence_longer_than_dynamic_body() -> None:
@@ -64,13 +91,13 @@ def test_sd_tag_block_renders_variadic_roots_and_generates_its_reference() -> No
 
 def test_sd_tag_block_accepts_pre_rendered_markdown_as_opaque_child() -> None:
     """描画済み文字列 child を外側で再検査せずそのまま埋め込む。"""
-    pre_rendered = '# rendered\n\n<cmoc_ref target="inner-target"/>\n'
+    pre_rendered = '# rendered\n\n\n<cmoc_ref target="inner-target"/>\n'
 
     rendered = render_sd_node_as_markdown(
         SDHeader("map", '<cmoc_ref target="outer-target"/>'),
         SDHeader(
             "container",
-            SDTagBlock("outer-target", pre_rendered),
+            SDTagBlock("outer-target", SDRawText(pre_rendered)),
         ),
     )
 
