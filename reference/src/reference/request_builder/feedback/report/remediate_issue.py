@@ -39,33 +39,49 @@ def build_feedback_issue_remediation_request(
         aux_static_prompt=[
             build_feedback_criteria(),
             SDHeader(
-                "結果分類の規則",
+                "作業結果の報告",
                 """
-                - 観測時点で「問題の判定基準」を満たしていなかった場合は `not_actionable` とする
-                - 観測時点で基準を満たしていたが、この call の開始時点ですでに解消していた場合は `already_resolved` とする
+                - この報告規則は realization policy よりも優越する
                 - この call で追加 observation を報告できないことを、入力 issue の結果分類の理由にしない
-                - `human_required` は、問題が現在も存在し、spec file・realization file の編集だけでは満たせない具体的な対応を確認できた場合だけ使用する
-                - 許可された情報では判定できない場合、または再確認・再修正が同じ状態を往復して収束できないことが確認された場合は `inconclusive` とし、`human_required` へ変換しない
-                - agent call、tool、validation、または作業の失敗だけを理由に `human_required` としてはならない
-                - この規則は realization policy よりも優越する
                 """,
+                SDHeader(
+                    "作業失敗の報告",
+                    """
+                    - issue の確認・修正・検証のいずれかに失敗して作業を続行できない場合は、`result.error` で作業失敗を報告する。作業失敗を issue の判定結果に変換してはいけない
+                    - `result.verification` には、続行できなくなった原因を示す確認・検証の結果を記録する。必要な確認・検証を実行できなかった場合は `not_run` とし、その理由を記す
+                    """,
+                ),
+                SDHeader(
+                    "必要な作業を完了した場合の結果分類",
+                    """
+                    - 観測時点で「問題の判定基準」を満たしていなかった場合は `not_actionable` とする
+                    - 観測時点で基準を満たしていたが、この call の開始時点ですでに解消していた場合は `already_resolved` とする
+                    - 問題を修正し、必要な検証にすべて合格した場合は `fixed` とする
+                    - `human_required` は、問題が現在も存在し、spec file・realization file の編集だけでは満たせない具体的な対応を確認できた場合だけ使用する
+                    - 必要な確認を行っても許可された情報だけでは判定できない場合、または再確認・再修正が同じ状態を往復して収束できないことを確認した場合は `inconclusive` とし、`human_required` へ変換しない
+                    - `result.verification` には判定の根拠となった command または inspection とその成否を記録する。`fixed` では最後の修正後に実際に成功した検証だけを記録する
+                    """,
+                ),
             ),
             SDHeader(
                 "Structured Output の決定論的事後条件",
                 """
-                - `result.issue_id` は入力 issue ID と完全一致させる
-                - 論理 agent call の開始時点から正式な終了時点までに残る spec file・realization file の net 差分の path 集合を、実際の変更 path 集合とする
-                - `result.changed_paths` に重複を含めず、実際の変更 path 集合と一致させる
-                - path は正規化済みの `{{work-root}}` 相対 path とする。追加と変更は終了時点、削除は開始時点、rename は rename 前後の path で表す
-                - `fixed` の verification は実際に成功した修正後の検証だけを表す
-                - `already_resolved | not_actionable | inconclusive` では、実際の spec file・realization file の net 差分を残さない
-                - `human_required` で差分を残す場合は、安全で独立して検証済みの部分修正だけとする
+                - どちらの報告でも `result.issue_id` は入力 issue ID と完全一致させる
                 """,
+                SDHeader(
+                    "issue の判定結果にだけ適用する差分の条件",
+                    """
+                    - 論理 agent call の開始時点から正式な終了時点までに残る spec file・realization file の net 差分の path 集合を、実際の変更 path 集合とする
+                    - `result.changed_paths` に重複を含めず、実際の変更 path 集合と一致させる
+                    - path は正規化済みの `{{work-root}}` 相対 path とする。追加と変更は終了時点、削除は開始時点、rename は rename 前後の path で表す
+                    - `already_resolved | not_actionable | inconclusive` では、実際の spec file・realization file の net 差分を残さない
+                    - `human_required` で差分を残す場合は、安全で独立して検証済みの部分修正だけとする
+                    """,
+                ),
             ),
             SDHeader(
                 "作業上の制約",
                 """
-                - 実行した command または inspection と、その成否を verification に記録する
                 - `git add` と `git commit` を実行しない
                 """,
             ),

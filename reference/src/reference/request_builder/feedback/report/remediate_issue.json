@@ -7,7 +7,7 @@
   ],
   "properties": {
     "result": {
-      "description": "status に対応する issue remediation result。",
+      "description": "入力 issue の判定結果または作業失敗の報告。",
       "anyOf": [
         {
           "$ref": "#/$defs/fixed_result"
@@ -23,6 +23,9 @@
         },
         {
           "$ref": "#/$defs/inconclusive_result"
+        },
+        {
+          "$ref": "#/$defs/call_failure"
         }
       ]
     }
@@ -138,7 +141,7 @@
     },
     "verification": {
       "type": "object",
-      "description": "実行または試行した verification 1 件。",
+      "description": "実行できなかった確認も含む検証記録 1 件。",
       "additionalProperties": false,
       "required": [
         "method",
@@ -183,7 +186,7 @@
       "items": {
         "$ref": "#/$defs/verification"
       },
-      "description": "1 件以上の実行または試行した verification。"
+      "description": "1 件以上の検証記録。"
     },
     "reason": {
       "type": "string",
@@ -396,6 +399,29 @@
         },
         "human_action": {
           "$ref": "#/$defs/no_human_action"
+        }
+      }
+    },
+    "call_failure": {
+      "type": "object",
+      "description": "作業を完了できず、続行できなかった場合の報告。",
+      "additionalProperties": false,
+      "required": [
+        "issue_id",
+        "error",
+        "verification"
+      ],
+      "properties": {
+        "issue_id": {
+          "$ref": "#/$defs/issue_id"
+        },
+        "error": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "作業を完了できなかった具体的な理由。"
+        },
+        "verification": {
+          "$ref": "#/$defs/verifications"
         }
       }
     }

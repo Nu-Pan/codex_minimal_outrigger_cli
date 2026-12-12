@@ -971,6 +971,45 @@ def test_feedback_remediate_builder_disables_reporting(
     assert "満たしていなかった場合は `not_actionable`" in prompt
     assert "すでに解消していた場合は `already_resolved`" in prompt
     assert "観測時点で報告対象であり、現在も残っている問題だけを修正対象" in prompt
+    assert "作業失敗を issue の判定結果に変換してはいけない" in prompt
+    assert "必要な確認を行っても許可された情報だけでは判定できない場合" in prompt
+    assert "最後の修正後に実際に成功した検証だけを記録する" in prompt
+
+
+def test_feedback_remediation_schema_separates_failure_from_verdict() -> None:
+    """作業失敗には理由と検証記録を要求し、issue の判定や差分の申告を混在させない。"""
+    schema = oracle_schema_path("feedback", "report", "remediate_issue.json")
+    validate = feedback_report_module._structured_output_matches_schema
+    identity = "fbi_" + "a" * 26
+    failed = {"method": "pytest", "status": "failed", "summary": "修正後もテストが失敗"}
+    failure = {
+        "issue_id": identity,
+        "error": "必須テストの失敗を解消できず、修正を完了できない。",
+        "verification": [failed],
+    }
+    assert validate({"result": failure}, schema)
+    for field in failure:
+        incomplete = failure.copy()
+        del incomplete[field]
+        assert not validate({"result": incomplete}, schema), field
+    for invalid in (
+        {"status": "inconclusive"},
+        {"changed_paths": ["README.md"]},
+        {"error": "  "},
+        {"verification": []},
+    ):
+        assert not validate({"result": failure | invalid}, schema), invalid
+
+    not_run = {"method": "pytest", "status": "not_run", "summary": "起動できない"}
+    failure["error"] = "検証環境を起動できず、必須テストを実行できない。"
+    failure["verification"] = [not_run]
+    assert validate({"result": failure}, schema)
+
+    fixed = _remediation_output(identity, "fixed")
+    fixed["result"]["changed_paths"] = ["README.md"]
+    assert validate(fixed, schema)
+    fixed["result"]["verification"] = [failed]
+    assert not validate(fixed, schema)
 
 
 def test_feedback_processing_versions_hash_canonical_builders() -> None:
