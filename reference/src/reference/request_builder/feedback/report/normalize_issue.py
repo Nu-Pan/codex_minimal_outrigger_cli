@@ -46,18 +46,30 @@ def build_feedback_issue_normalization_request(
         task=f"""
         - {query_observation_block.ref_tag} と同一の issue が {known_issue_block.ref_tag} 上に存在するか判断すること
         """,
-        scope=f"""
-        - 判断の対象は {query_observation_block.ref_tag} だけ
-        - 判断の根拠はプロンプトで与えられた情報に限定されない
+        scope="""
+        - 比較対象は提示された既存候補だけとする
+        - 入力だけでは同一性を判断できない場合に限り、`{{work-root}}` 内の関連資料や処理経路を確認してよい
         """,
-        completion_criteria="""
-        - AI エージェントによる申告と確定事項とを区別すること
-        - 観測当時に得られた根拠と現在に得た根拠とを区別すること
+        non_goals="""
+        - 候補外の issue の探索
+        - 独立した原因診断
+        - 問題が現在も残っているかの判定
+        - 修正の要否の判断
         """,
         file_access_mode=FileAccessMode.READONLY,
         path_context=path_context,
         enable_document_search_mcp=True,
         enable_feedback_reporting=enable_feedback_reporting,
+        aux_static_prompt=[
+            SDHeader(
+                "同一性の判断",
+                """
+                - エージェントの申告と確認済みの事実を区別し、観測時点の根拠に基づいて同じ問題かを判断すること
+                - 現在の状態と観測時点の状態を区別し、ファイルが変わったことや問題が解消したことだけで別の問題と判断しないこと
+                - 既存候補を選ぶ場合は、その候補の ID をそのまま返すこと
+                """,
+            ),
+        ],
         aux_dynamic_prompt=[
             query_observation_block,
             known_issue_block,
