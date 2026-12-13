@@ -89,12 +89,36 @@ def test_reference_policy_is_selected_independently(
         "「ファイルパス」「URL」などの、読むべきファイルのパス情報",
         "「見出し名」「参照先の記述の一部」",
         "詳細位置を特定出来る短いヒント",
-        "ID の欠落・重複や読み取り制限",
-        "問題の発生箇所を一意に示せない場合",
-        "その箇所の報告に限り、確認できたパス・branch・競合状態",
-        "記述を根拠として参照する場合には、この例外を適用しない",
+        "対象を一意に指す正しい形式の ID（XXXXXX は数字 6 桁）",
     ):
         assert (requirement in rendered) == bool(reference_policy)
+
+
+@pytest.mark.parametrize("builder", [build_decision_plan_request, build_tui_request])
+def test_reference_policy_distinguishes_evidence_from_location_reports(
+    prompt_repository, builder
+):
+    """対話中に追加された未採番の記述も、確認できた範囲で回答の根拠にできる。"""
+    prompt = builder(
+        "保存期間を 90 日にする案と追記した削除期限を照合してください。"
+    ).prompt
+    assert prompt is not None
+    policy = prompt.split("# reference policy\n", 1)[1].split("</cmoc_block>", 1)[0]
+    required, rest = policy.split("**禁止**\n", 1)
+    prohibited, rest = rest.split("**例外**\n", 1)
+    exceptions, limits = rest.split("**補足情報**\n", 1)
+
+    assert "原文や参照先を一意に特定できない場合" in required
+    assert "確認できた事実と判断できない点を区別" in required
+    assert "読み取りを許されていない内容や、特定できない参照先を推測" in prohibited
+    assert "ID が未付与・形式不正・重複" in exceptions
+    assert "調査結果・提案・問題の報告に限り" in exceptions
+    assert "実際に確認した原文をパスと見出しや該当記述などで一意に特定" in exceptions
+    assert "ID を使えない理由を添えて根拠として示してよい" in exceptions
+    assert "読み取り制限などで、上記の形式では問題の発生箇所" in exceptions
+    assert "その箇所の報告に限り、確認できたパス・branch・競合状態" in exceptions
+    assert "decision・spec 内に残す参照には、いずれの例外も適用しない" in limits
+    assert "記述を根拠として参照する場合には、この例外を適用しない" not in prompt
 
 
 @pytest.mark.parametrize("reference_integrity_policy", [False, True])

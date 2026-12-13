@@ -268,6 +268,13 @@ def test_decision_plan_requires_investigation_and_evidence() -> None:
     assert "decision の要求として確定している事項" in criteria
     assert "spec 上で補われている事項を区別" in criteria
     assert "判断できなかった点は、調査した範囲とともに示す" in criteria
+    # 形式修正を繰り返さない対話でも、根拠の示し方は共通の参照規定に従う。
+    assert "reference policy に従って委任元の decision と委任先の reference" in criteria
+    assert (
+        "編集プランと両立しない既存の decision がある場合は、reference policy に従って"
+        in criteria
+    )
+    assert "推奨する扱いとその根拠を編集プランに示す" in criteria
 
 
 @pytest.mark.parametrize(
