@@ -3,6 +3,7 @@
 対応する正本:
 - {{work-root}}/reference/src/reference/prompt_builder/complete_prompt.py
 - {{work-root}}/reference/src/reference/prompt_builder/policy/reference.py
+- {{work-root}}/reference/src/reference/prompt_builder/policy/spec.py
 """
 
 import pytest
@@ -95,6 +96,34 @@ def test_reference_policy_is_selected_independently(
         assert (requirement in rendered) == bool(reference_policy)
 
 
+def test_spec_policy_preserves_reference_intent_within_scope(prompt_repository):
+    """見出しの編集に伴い、変更しない参照の意味も変わり得ることを扱う。"""
+    prompt = build_tui_request("spec の見出しを整理すること").prompt
+    assert prompt is not None
+    policy = prompt.split("# spec policy\n", 1)[1].split("\n# ", 1)[0]
+    state, references = policy.split("spec の編集で影響を受ける参照の扱い", 1)
+    assert "見出しを改題するとき、見出し単位で項目を移動するとき" in state
+    assert "既存の一意な ID を引き継ぐ" in state
+    required, prohibited = references.split("**禁止**", 1)
+    # 統合・分割・削除時に参照元を取り残さず、新規採番で参照切れの意味を変えない。
+    assert "新設・変更・削除" in required
+    assert "見出しと新旧の ID に関係するすべての参照を一体" in required
+    assert "別ファイルの参照や、編集できない参照、表記を変えない参照" in required
+    assert "何を指すようになるかを編集前に確認" in required
+    assert "ID の重複や参照切れ" in required
+    assert "編集前の原文から既存の参照の意図を特定" in required
+    assert "編集後もその意図を保つ" in required
+    assert "参照先の変更や参照の削除" in required
+    assert "その根拠と、必要な編集がすべて許されていることを確認" in required
+    assert "新たに書いた参照も含め、編集後に残す各参照" in required
+    assert "意図した項目を一意に指す" in required
+    assert "参照の意図や整合性を確認できない場合" in required
+    assert "必要な編集が許されていない場合" in required
+    assert "その確認や編集に依存する変更を残さず、理由を報告" in required
+    assert "ID の形式や一意性、参照先の存在だけで" in prohibited
+    assert "調査・編集範囲を広げてはいけない" in prohibited
+
+
 @pytest.mark.parametrize(
     ("build_request", "reference_enabled", "decision_validation_enabled"),
     [
@@ -177,5 +206,11 @@ def test_request_builders_select_reference_policy_and_decision_validation(
     """参照規定を重複なく選択し、decision 形式修正だけに検証 MCP を提供する。"""
     request = build_request(prompt_repository)
     assert request.prompt.count("# reference policy\n") == reference_enabled
+    edits_spec = request.file_access_mode in {
+        FileAccessMode.SPEC_WRITE,
+        FileAccessMode.SPEC_AND_REALIZATION_WRITE,
+    }
+    assert request.prompt.count("# spec policy\n") == edits_spec
+    assert request.prompt.count("spec の編集で影響を受ける参照の扱い") == edits_spec
     assert "referenece format" not in request.prompt
     assert request.enable_decision_validation_mcp is decision_validation_enabled

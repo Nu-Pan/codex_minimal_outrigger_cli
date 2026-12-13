@@ -148,6 +148,20 @@ def test_join_conflict_resolution_preserves_original_access_limits(
     assert "作業ツリーや Git の履歴・index から取得してはいけない" in policy
 
 
+def test_join_preserves_reference_intent_from_both_branches(
+    join_request: AgentCallParameter,
+) -> None:
+    """同じ ID が別の項目を指す場合も、編集できない参照元を考慮して選択させる。"""
+    prompt = join_request.prompt
+    assert prompt is not None
+    policy = _policy(prompt, "conflict resolution")
+    assert "マージ前の各 branch で何を指していたかを確認" in policy
+    assert "編集できない参照元も含め、両 branch の参照の意図を保てる" in policy
+    assert "解決方法だけを妥当とする" in policy
+    assert "妥当な解決方法が複数ある場合" in policy
+    assert "各規定に違反する結果を解決済みとして扱ってはいけない" in policy
+
+
 def test_join_reports_unresolved_conflicts_within_read_limits(
     join_request: AgentCallParameter,
 ) -> None:

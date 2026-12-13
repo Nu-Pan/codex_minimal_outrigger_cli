@@ -86,6 +86,7 @@ def _build_decision_apply_request_impl(
         case "to_spec":
             apply_from = "decision, reference"
             apply_to = "spec"
+            impact_criterion = "decision の変更が spec 内の既存の参照に及ぼす影響も確認し、周辺との整合性が取れていること"
             file_access_mode = FileAccessMode.SPEC_WRITE
             spec_policy = True
             realization_policy = False
@@ -93,6 +94,7 @@ def _build_decision_apply_request_impl(
         case "to_realization":
             apply_from = "decision, reference, spec"
             apply_to = "realization"
+            impact_criterion = "変更への追従によって発生する周辺への影響についても整合性が取れていること"
             file_access_mode = FileAccessMode.REALIZATION_WRITE
             spec_policy = False
             realization_policy = True
@@ -112,7 +114,7 @@ def _build_decision_apply_request_impl(
         completion_criteria=f"""
         - {decision_apply_change.ref_tag} が示す始点と終点の commit で、その時点の {apply_from} に属するファイルに範囲を絞り、両者のパスと内容の差分を Git で確認していること
         - 反映対象とした範囲内について、終点の {apply_from} と作業結果の {apply_to} との間に齟齬がないこと
-        - 変更への追従によって発生する周辺への影響についても整合性が取れていること
+        - {impact_criterion}
         - 差分を取得できない場合は失敗として報告し、正常に取得できた空差分とは区別すること
         - 最終応答で、{apply_to} への反映を完了できたかと、実際に行った確認・検証の結果を報告すること
         - {apply_to} を変更しなかった場合は、その理由を示すこと

@@ -256,6 +256,10 @@ def test_decision_apply_builder_passes_commit_references(
     assert f"{target} すべてが修正対象" in objective
     assert "# completion criteria" in objective
     assert f"終点の {source} と作業結果の {target} との間に齟齬がない" in objective
+    assert ("decision の変更が spec 内の既存の参照に及ぼす影響も確認" in objective) == (
+        target == "spec"
+    )
+    assert "必要な確認・検証が残った場合は、未完了の範囲と理由を示す" in objective
     assert f"# {target} policy" in parameter.prompt
     assert parameter.prompt.count("# realization policy\n") == (target == "realization")
     assert ("変更後の検証と報告" in parameter.prompt) == (target == "realization")

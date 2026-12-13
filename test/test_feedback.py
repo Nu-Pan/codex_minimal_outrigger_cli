@@ -1048,9 +1048,12 @@ def test_feedback_remediate_builder_disables_reporting(
     )
     assert "作業失敗を issue の判定結果に変換してはいけない" in prompt
     assert "必要な確認を行っても許可された情報だけでは判定できない場合" in prompt
-    assert "差分全体に必要な検証を最後の修正後に実行し、すべてに合格" in prompt
-    assert "差分を残す場合は、`result.verification` にその検証だけを記録する" in prompt
-    assert "差分を残さない場合は、`result.verification` に判定の根拠" in prompt
+    checks = prompt.split("## 判定結果に添える検証記録\n", 1)[1].split("\n# ", 1)[0]
+    assert "spec を変更した場合は、decision の要求への適合" in checks
+    assert "変更の影響を受ける参照の整合性、関連する realization との整合性" in checks
+    assert "差分全体に必要な検証を最後の修正後に実行し、すべてに合格" in checks
+    assert "差分を残す場合は、`result.verification` にその検証だけを記録する" in checks
+    assert "差分を残さない場合は、`result.verification` に判定の根拠" in checks
 
 
 def test_feedback_remediation_schema_separates_failure_from_verdict() -> None:
