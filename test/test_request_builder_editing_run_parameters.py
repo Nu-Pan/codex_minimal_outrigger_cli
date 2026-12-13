@@ -135,7 +135,7 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
 ) -> None:
     """検証 MCP を提供し、完全 prompt に再検証と意味を保つ修正の条件がそろう。"""
     root, run_worktree = editing_run_paths
-    parameter = build_decision_format_request(run_worktree)
+    parameter = build_decision_format_request(run_worktree, command="apply")
 
     assert parameter.agent_call_kind == "build_decision_format_request"
     assert parameter.file_access_mode == FileAccessMode.DECISION_WRITE

@@ -26,7 +26,7 @@ def build_feedback_issue_remediation_request(
 ) -> AgentCallParameter:
     """正規化済み issue 1 件を確認し、安全な spec・realization 修正と検証を行う。"""
     # 入力 issue の処理結果は維持し、追加報告の MCP と prompt をともに無効にする。
-    path_context = AgentCallPathContext(agent_call_cwd=run_worktree)
+    path_context = AgentCallPathContext.for_worktree_root(run_worktree, kind="linked")
     prompt = build_complete_prompt(
         task="""
         - 入力された 1 件の feedback issue について、「観測時点で報告対象だったか」「今回の作業開始時点の `{{work-root}}` にも問題が残っているか」を別々に確認すること

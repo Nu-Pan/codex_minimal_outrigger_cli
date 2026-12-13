@@ -38,9 +38,7 @@ def build_primary_report_review_request(
     # cleanup 済みの run に依存せず、固定済み入力を明示して構築する。
     if not mechanical_report_path.is_absolute():
         raise ValueError("mechanical_report_path must be absolute")
-    path_context = AgentCallPathContext(agent_call_cwd=agent_call_cwd)
-    if path_context.agent_call_cwd != path_context.repo_root:
-        raise ValueError("agent_call_cwd must be the main worktree root")
+    path_context = AgentCallPathContext.for_worktree_root(agent_call_cwd, kind="main")
 
     # 本文の再報告と対象外の調査を避け、MCP と prompt の選択を一致させる。
     enable_feedback_reporting = False

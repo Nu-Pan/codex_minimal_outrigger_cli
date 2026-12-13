@@ -179,7 +179,7 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
             "VALIDATION_MCP_SERVER, VALIDATION_TOOL_NAME; "
             "from reference.request_builder.decision.format import "
             "build_decision_format_request; "
-            "decision_format = build_decision_format_request(Path.cwd()); "
+            "decision_format = build_decision_format_request(Path.cwd(), command='plan'); "
             "assert decision_format.enable_decision_validation_mcp is True; "
             "assert f'{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}' "
             "in decision_format.prompt; "

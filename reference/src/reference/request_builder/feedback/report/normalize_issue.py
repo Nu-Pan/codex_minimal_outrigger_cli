@@ -25,10 +25,10 @@ def build_feedback_issue_normalization_request(
     known_issues_json: str,
     agent_call_cwd: Path,
 ) -> AgentCallParameter:
-    """観測された問題と既存候補の同一性を判定するリクエストを構築する。"""
+    """feedback report の run worktree で問題と既存候補の同一性を判定する。"""
     # 同一性判断中の追加報告を無効にし、MCP と prompt の選択をそろえる。
     enable_feedback_reporting = False
-    path_context = AgentCallPathContext(agent_call_cwd=agent_call_cwd)
+    path_context = AgentCallPathContext.for_worktree_root(agent_call_cwd, kind="linked")
     query_observation_block = SDTagBlock(
         "query_observation",
         SDHeader(

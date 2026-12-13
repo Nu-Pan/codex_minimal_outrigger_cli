@@ -40,10 +40,10 @@ def build_tui_request(
     """
     if (original_prompt is None) == (resume is None):
         raise ValueError("specify exactly one of original_prompt and resume")
-    path_context = AgentCallPathContext(
-        agent_call_cwd=(
-            resolve_repo_root() if resume is None else resume.agent_call_cwd
-        )
+    path_context = (
+        AgentCallPathContext.for_worktree_root(resolve_repo_root(), kind="main")
+        if resume is None
+        else AgentCallPathContext(agent_call_cwd=resume.agent_call_cwd)
     )
     if original_prompt is not None:
         original_prompt_block = SDTagBlock(

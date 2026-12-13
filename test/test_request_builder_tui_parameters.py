@@ -127,7 +127,7 @@ def test_decision_plan_separates_formatting_from_the_proposal(
     tui_builder_directory: Path,
 ) -> None:
     """同じ worktree を使い、形式修正の権限と検証 MCP は提案に渡さない。"""
-    formatting = build_decision_format_request(tui_builder_directory)
+    formatting = build_decision_format_request(tui_builder_directory, command="plan")
     proposal = build_decision_plan_request("ログの保存先を変更したい")
 
     assert formatting.agent_call_cwd == proposal.agent_call_cwd == tui_builder_directory

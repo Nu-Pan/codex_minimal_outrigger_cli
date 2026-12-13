@@ -66,10 +66,14 @@ def settings_root(tmp_path, monkeypatch, nonpersistent_codex_ids):
     """設定選択には解決済み root を使い、CLI の入出力とログ処理を通す。"""
     root = tmp_path / "repo"
     root.mkdir()
+    run = root / "run"
+    run.mkdir()
     setup_codex_home(tmp_path, monkeypatch)
     monkeypatch.chdir(root)
     monkeypatch.setattr(
-        path_model, "_resolve_git_worktree_roots", lambda _cwd: (root, root)
+        path_model,
+        "_resolve_git_worktree_roots",
+        lambda cwd: (run if cwd == run else root, root),
     )
     return root
 
@@ -125,15 +129,16 @@ def test_shared_builders_use_one_entry_and_distinct_agent_call_ids(
     settings_root, monkeypatch, shared_kind
 ):
     root = settings_root
+    run = root / "run"
     if shared_kind == "realization_edit":
         parameters = [
-            build_decision_apply_realization_request("base", "head", root),
-            build_realization_refactor_request(root / "src.py", root),
-            build_feedback_issue_remediation_request('{"issue_id":"issue"}', root),
+            build_decision_apply_realization_request("base", "head", run),
+            build_realization_refactor_request(run / "src.py", run),
+            build_feedback_issue_remediation_request('{"issue_id":"issue"}', run),
         ]
     else:
         parameters = [
-            build_run_join_conflict_resolution_request("run", "session", root),
+            build_run_join_conflict_resolution_request("run", "session", run),
             build_session_join_conflict_resolution_request("session", "home", root),
         ]
     assert {parameter.agent_call_kind for parameter in parameters} == {shared_kind}
@@ -170,8 +175,8 @@ def test_individual_builders_select_their_own_entries(settings_root, monkeypatch
     builders_and_args = [
         (build_tui_request, ("task",)),
         (build_decision_plan_request, ("question",)),
-        (build_decision_format_request, (root,)),
-        (build_feedback_issue_normalization_request, ("{}", "[]", root)),
+        (build_decision_format_request, (root, "plan")),
+        (build_feedback_issue_normalization_request, ("{}", "[]", root / "run")),
         (build_primary_report_review_request, (root / "report.md", root)),
         (build_quota_availability_probe_request, (root,)),
     ]
@@ -180,7 +185,7 @@ def test_individual_builders_select_their_own_entries(settings_root, monkeypatch
         parameter = builder(*args)
         assert parameter.agent_call_kind == builder.__name__
         parameters.append(parameter)
-    spec = build_decision_apply_spec_request("base", "head", root)
+    spec = build_decision_apply_spec_request("base", "head", root / "run")
     assert spec.agent_call_kind == "spec_edit"
     parameters.append(spec)
     config = configured_calls()
@@ -206,7 +211,8 @@ def test_shared_settings_remain_fixed_across_output_corrections(
     settings_root, monkeypatch, unchanged_artifacts
 ):
     root = settings_root
-    parameter = build_realization_refactor_request(root / "src.py", root)
+    run = root / "run"
+    parameter = build_realization_refactor_request(run / "src.py", run)
     config = configured_calls()
     original = deepcopy(config)
 
@@ -246,7 +252,7 @@ def test_invalid_saved_settings_fail_before_codex_launch(
     settings_root, monkeypatch, invalid
 ):
     root = settings_root
-    parameter = build_decision_apply_realization_request("base", "head", root)
+    parameter = build_decision_apply_realization_request("base", "head", root / "run")
     data = config_to_dict(CmocConfig())
     if invalid == "missing_shared":
         del data["codex"]["agent_calls"]["realization_edit"]
@@ -283,9 +289,10 @@ def test_shared_structured_output_failures_keep_feedback_kind_and_call_ids(
     invocation = FeedbackInvocation(root, root, "settings test", logger)
     calls = script_codex_calls(monkeypatch, [(0, SUCCESS, "{}")] * 6)
     # schema のある 2 種だけを構築し、使わない prompt の描画と Git 探索を省く。
+    run = root / "run"
     parameters = [
-        build_realization_refactor_request(root / "src.py", root),
-        build_feedback_issue_remediation_request('{"issue_id":"issue"}', root),
+        build_realization_refactor_request(run / "src.py", run),
+        build_feedback_issue_remediation_request('{"issue_id":"issue"}', run),
     ]
     for parameter in parameters:
         with pytest.raises(CmocError, match="Structured Output"):

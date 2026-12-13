@@ -61,7 +61,7 @@ def _build_decision_apply_request_impl(
         diff_end_commit:
             追従対象差分の終点 commit のハッシュ値
         agent_call_cwd:
-            エージェントに設定するカレントディレクトリパス
+            同期対象の run worktree の root
         step_name:
             to_spec: decision, reference --> spec の同期を行う
             to_realization: decision, reference, spec --> realization の同期を行う
@@ -69,6 +69,7 @@ def _build_decision_apply_request_impl(
     Returns:
         構築された agent call リクエスト
     """
+    path_context = AgentCallPathContext.for_worktree_root(agent_call_cwd, kind="linked")
     # 追従対象の差分を示すタグブロックを生成する
     decision_apply_change = SDTagBlock(
         "decision_apply_change",
@@ -99,7 +100,6 @@ def _build_decision_apply_request_impl(
         case _:
             raise ValueError(f"Invalid `step_name`(actual=`{step_name}`)")
     # パラメータを生成
-    path_context = AgentCallPathContext(agent_call_cwd=agent_call_cwd)
     complete_prompt = build_complete_prompt(
         task=f"""
         {apply_from} の変更を {apply_to} に反映し、矛盾がない状態にすること

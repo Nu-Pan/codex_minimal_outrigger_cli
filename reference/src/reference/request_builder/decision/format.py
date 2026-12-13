@@ -1,6 +1,7 @@
 """decision plan と decision apply に共通する形式検証・修正用のリクエスト。"""
 
 from pathlib import Path
+from typing import Literal
 
 from reference.mcp.decision_validation import (
     VALIDATION_MCP_SERVER,
@@ -12,17 +13,25 @@ from reference.prompt_builder.complete_prompt import build_complete_prompt
 from reference.request_builder.basic import AgentCallParameter, FileAccessMode
 
 
-def build_decision_format_request(agent_call_cwd: Path) -> AgentCallParameter:
+def build_decision_format_request(
+    agent_call_cwd: Path, command: Literal["plan", "apply"]
+) -> AgentCallParameter:
     """decision の決定内容を保ち、形式だけを検証・修正する非対話 call を構築する。
 
     plan ではユーザー指示の確定後、apply では spec 同期前にそれぞれ実行する。
     検証は MCP tool が行い、エージェントが必要な修正と再検証を行う。
 
     Args:
-        agent_call_cwd: 検証・修正の対象となる worktree 内の作業ディレクトリ。
+        agent_call_cwd: plan では main worktree、apply では run worktree の root。
+        command: 形式検証・修正を実行する decision サブコマンド。
     """
+    if command not in ("plan", "apply"):
+        raise ValueError(f"Unknown decision command: {command!r}")
+    path_context = AgentCallPathContext.for_worktree_root(
+        agent_call_cwd, kind="main" if command == "plan" else "linked"
+    )
+
     # decision 全体の検査が必要なので、差分や文書検索による対象の絞り込みはしない。
-    path_context = AgentCallPathContext(agent_call_cwd=agent_call_cwd)
     file_access_mode = FileAccessMode.DECISION_WRITE
     validation_tool = f"{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}"
     complete_prompt = build_complete_prompt(

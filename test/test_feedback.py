@@ -141,15 +141,18 @@ def feedback_prompt_directory(
 ) -> Path:
     """prompt 検査では Git 探索結果だけを置換し、builder と renderer を実行する。"""
 
+    run = feedback_directory / "run"
+    run.mkdir()
+
     # 実 Git metadata の解決は test_basic_runtime.py と feedback wave 統合 test に残す。
     def resolve_worktree_roots(agent_call_cwd: Path) -> tuple[Path, Path]:
-        assert agent_call_cwd == feedback_directory.resolve()
-        return agent_call_cwd, agent_call_cwd
+        assert agent_call_cwd == run
+        return run, feedback_directory
 
     monkeypatch.setattr(
         path_model_module, "_resolve_git_worktree_roots", resolve_worktree_roots
     )
-    return feedback_directory
+    return run
 
 
 def _payload(
@@ -866,7 +869,7 @@ def test_feedback_normalization_preserves_json_and_excludes_search_hint(
     feedback_prompt_directory: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """同じ正本 builder の結果で、JSON 境界・hint 除外・起動設定を検査する。"""
-    root = feedback_prompt_directory
+    run = feedback_prompt_directory
     nested = "before\n```\ninside\n```\nafter"
     observation_id = "fbo_000001_2026-08-01_00-00"
     candidate_id = "fbi_" + "a" * 26
@@ -897,7 +900,7 @@ def test_feedback_normalization_preserves_json_and_excludes_search_hint(
     def fake_run_codex_exec(
         parameter: AgentCallParameter, **_kwargs: object
     ) -> SimpleNamespace:
-        assert parameter.agent_call_cwd == root
+        assert parameter.agent_call_cwd == run
         assert parameter.file_access_mode == FileAccessMode.READONLY
         assert parameter.enable_document_search_mcp is True
         assert not parameter.enable_feedback_reporting
@@ -928,7 +931,7 @@ def test_feedback_normalization_preserves_json_and_excludes_search_hint(
 
     assert (
         feedback_report_module._normalize_issue_identity(
-            root, root, manifest, observation, [candidate]
+            run.parent, run, manifest, observation, [candidate]
         )
         is None
     )
@@ -959,7 +962,9 @@ def test_complete_prompt_includes_feedback_instruction_exactly_once(
     feedback_prompt_directory: Path,
 ) -> None:
     """報告が有効な call の基礎規定に、共通の判定基準と報告手順を一度だけ含める。"""
-    parameter = build_decision_format_request(feedback_prompt_directory)
+    parameter = build_decision_format_request(
+        feedback_prompt_directory, command="apply"
+    )
     assert parameter.enable_feedback_reporting
     prompt = parameter.prompt
     assert prompt is not None

@@ -15,8 +15,10 @@
 
 - ユーザーは `{{repo-root}}` をカレントとして `{{cmoc-root}}/bin/cmoc` を呼び出す
 - `cmoc decision plan` と `cmoc tui` の初回は所属 repository の main worktree を agent call の cwd とし、再開時は保存済みの cwd を使う
-- `cmoc decision apply` や `cmoc realization refactor` の編集用 agent call は、作業を隔離する linked worktree の `{{run-root}}` を cwd とする
+- decision の形式検証・修正は plan では main worktree、apply では run worktree の root を cwd とする
+- `cmoc decision apply`、`cmoc realization refactor`、feedback report の同一性判定と修正では、隔離用の linked worktree の `{{run-root}}` を cwd とする
 - 編集 run の自動 join と明示 join の競合解消 call は、session を統合中の run worktree を agent call の cwd とする
+- session join の競合解消 call は、home を統合中の session worktree の root を cwd とする
 - agent call の call-scoped path context は `AgentCallPathContext` を正本とする
 
 NOTE
@@ -29,7 +31,7 @@ import subprocess
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Generator
+from typing import Generator, Literal, Self
 
 
 class RootPathPlaceHolder(StrEnum):
@@ -61,7 +63,9 @@ class AgentCallPathContext:
     構築後の値は変更できず、同じ agent call の prompt 全体で共有する。
 
     NOTE
-        builder は cwd の確定後に context を構築し、並列 call 間では共有しない。
+        worktree root を指定する builder は for_worktree_root で作業先を照合する。
+        任意のディレクトリからの探索と保存済み cwd での再開には通常の constructor を使う。
+        並列 call 間では context を共有しない。
     """
 
     # prompt 構築前に builder が決定する agent call の cwd
@@ -91,6 +95,36 @@ class AgentCallPathContext:
         object.__setattr__(self, "agent_call_cwd", resolved_agent_call_cwd)
         object.__setattr__(self, "work_root", work_root)
         object.__setattr__(self, "repo_root", repo_root)
+
+    @classmethod
+    def for_worktree_root(
+        cls, agent_call_cwd: Path, *, kind: Literal["main", "linked", "any"]
+    ) -> Self:
+        """指定した場所と種別に一致する worktree root だけを作業先として受け付ける。
+
+        any は main・linked のどちらにも置ける作業先に使う。
+        どの種別でも親の worktree や symlink の転送先への切替は許さない。
+        """
+        try:
+            requested = Path(os.path.abspath(agent_call_cwd))
+            if agent_call_cwd.resolve(strict=True) != requested:
+                raise ValueError("Worktree path is redirected by a symlink")
+            context = cls(requested)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ValueError(
+                f"Cannot verify worktree {agent_call_cwd!r}: {exc}"
+            ) from exc
+
+        if context.agent_call_cwd != requested or context.work_root != requested:
+            raise ValueError(
+                f"Expected worktree root {requested!r}, found {context.work_root!r}"
+            )
+        actual = "main" if context.work_root == context.repo_root else "linked"
+        if kind != "any" and kind != actual:
+            raise ValueError(
+                f"Expected {kind} worktree root, found {actual} at {requested!r}"
+            )
+        return context
 
     def root_placeholder_definitions(self) -> dict[str, str | Path]:
         """call-scoped root placeholder の全定義を返す。
@@ -247,6 +281,25 @@ def _discover_worktree(start: Path, env: dict[str, str]) -> tuple[Path, Path, Pa
     return work_root, git_dir, common_dir
 
 
+def _verify_linked_worktree(work_root: Path, git_dir: Path, common_dir: Path) -> None:
+    """Git が .git から辿った管理先が、同じ作業先を指し返すことを確かめる。"""
+    marker = work_root / ".git"
+    backlink = git_dir / "gitdir"
+    if (
+        git_dir.parent != common_dir / "worktrees"
+        or marker.is_symlink()
+        or not marker.is_file()
+        or backlink.is_symlink()
+        or not backlink.is_file()
+    ):
+        raise ValueError(f"Invalid linked worktree metadata for {work_root!r}")
+
+    # 相対参照の基準は管理先。path の途中の改行・空白を保持する。
+    raw_path = backlink.read_bytes().removesuffix(b"\n")
+    if (git_dir / os.fsdecode(raw_path)).resolve(strict=True) != marker:
+        raise ValueError(f"Git backlink {backlink!r} does not point to {marker!r}")
+
+
 def _listed_main(work_root: Path, common_dir: Path, env: dict[str, str]) -> Path:
     """現在の linked worktree が登録された一覧から先頭の path を取得する。"""
     # 一覧は確定済みの common dir に限定する。先頭の path はまだ候補にすぎない。
@@ -259,17 +312,24 @@ def _listed_main(work_root: Path, common_dir: Path, env: dict[str, str]) -> Path
         "--porcelain",
         "-z",
     )
-    records = listing.split(b"\0\0")
-    first, _, details = records[0].partition(b"\0")
-    linked = b"worktree " + os.fsencode(work_root) + b"\0"
-    if (
-        records[-1]
-        or not first.startswith(b"worktree ")
-        or not details.startswith(b"HEAD ")
-        or not any(record.startswith(linked) for record in records[1:])
-    ):
-        raise ValueError("Invalid Git worktree list")
-    return _directory(first.removeprefix(b"worktree "))
+    if not listing.endswith(b"\0\0"):
+        raise ValueError("Incomplete Git worktree list")
+    main, *others = (record.split(b"\0") for record in listing[:-2].split(b"\0\0"))
+    linked = b"worktree " + os.fsencode(work_root)
+    matches = [record for record in others if record[0] == linked]
+    if len(matches) != 1:
+        raise ValueError(f"Found {len(matches)} Git registrations for {work_root!r}")
+
+    # 他の run の状態は問わず、今回使う 2 件だけを検査する。
+    for record in (main, matches[0]):
+        if (
+            len(record) < 2
+            or not record[0].startswith(b"worktree ")
+            or not record[1].startswith(b"HEAD ")
+            or any(field.startswith(b"prunable") for field in record)
+        ):
+            raise ValueError(f"Invalid Git worktree entry: {record[0]!r}")
+    return _directory(main[0].removeprefix(b"worktree "))
 
 
 def _is_main_worktree(main: Path, common_dir: Path, env: dict[str, str]) -> bool:
@@ -344,8 +404,9 @@ def _resolve_git_worktree_roots(
         work_root, git_dir, common_dir = _discover_worktree(start, env)
         if git_dir == common_dir:
             return work_root, work_root
+        _verify_linked_worktree(work_root, git_dir, common_dir)
         return work_root, _main_worktree(work_root, common_dir, env)
-    except (OSError, subprocess.CalledProcessError) as exc:
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
         raise ValueError("Could not resolve Git worktree roots") from exc
 
 

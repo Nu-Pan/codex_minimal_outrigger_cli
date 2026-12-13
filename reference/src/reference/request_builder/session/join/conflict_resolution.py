@@ -25,4 +25,5 @@ def build_session_join_conflict_resolution_request(
         source_commit=home_head_commit,
         target_commit=session_head_commit,
         merge_worktree=session_worktree,
+        worktree_kind="any",
     )

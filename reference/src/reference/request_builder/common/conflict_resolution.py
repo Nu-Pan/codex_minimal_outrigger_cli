@@ -1,6 +1,7 @@
 """join の競合解消に共通する prompt と起動パラメータの構築定義。"""
 
 from pathlib import Path
+from typing import Literal
 
 from reference.other.path_model import AgentCallPathContext
 from reference.other.struct_doc import (
@@ -18,19 +19,23 @@ def build_merge_conflict_resolution_request(
     source_commit: str,
     target_commit: str,
     merge_worktree: Path,
+    worktree_kind: Literal["linked", "any"],
 ) -> AgentCallParameter:
     """merge conflict を解決する agent call リクエストを作成する
 
     Args:
         source_commit: 解決対象の merge conflict の合流元コミット
         target_commit: 解決対象の merge conflict の合流先コミット
-        merge_worktree: merge conflict が発生している worktree のパス
+        merge_worktree: merge conflict が発生している worktree の root
+        worktree_kind: run join では linked、session join では any
 
     NOTE
         branch の決定、Git 操作、結果の受理と復旧は呼び出し元が担当する。
     """
     # process cwd に依存せず、merge の作業場所から入力とアクセス境界をそろえる。
-    path_context = AgentCallPathContext(agent_call_cwd=merge_worktree)
+    path_context = AgentCallPathContext.for_worktree_root(
+        merge_worktree, kind=worktree_kind
+    )
 
     # 各項目を 1 行の文字列にし、行ごとに削除・コメントアウトできるようにする。
     # NOTE

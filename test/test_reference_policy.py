@@ -44,10 +44,12 @@ from reference.request_builder.tui.launch_tui import build_tui_request
 def prompt_repository(tmp_path, monkeypatch):
     # Git root の探索だけを代替し、prompt の構築・描画は実物を使う。
     monkeypatch.chdir(tmp_path)
+    run = tmp_path / "run"
+    run.mkdir()
     monkeypatch.setattr(
         path_model_module,
         "_resolve_git_worktree_roots",
-        lambda _start_path=None: (tmp_path, tmp_path),
+        lambda start=None: (run if start == run else tmp_path, tmp_path),
     )
     return tmp_path
 
@@ -100,20 +102,22 @@ def test_reference_policy_is_selected_independently(
             id="decision-plan",
         ),
         pytest.param(
-            build_decision_format_request,
+            lambda root: build_decision_format_request(root, command="plan"),
             False,
             True,
             id="decision-format",
         ),
         pytest.param(
-            lambda root: build_decision_apply_spec_request("before", "after", root),
+            lambda root: build_decision_apply_spec_request(
+                "before", "after", root / "run"
+            ),
             True,
             False,
             id="decision-apply-spec",
         ),
         pytest.param(
             lambda root: build_decision_apply_realization_request(
-                "before", "after", root
+                "before", "after", root / "run"
             ),
             True,
             False,
@@ -121,7 +125,7 @@ def test_reference_policy_is_selected_independently(
         ),
         pytest.param(
             lambda root: build_realization_refactor_request(
-                root / "src/example.py", root
+                root / "run/src/example.py", root / "run"
             ),
             True,
             False,
@@ -129,7 +133,10 @@ def test_reference_policy_is_selected_independently(
         ),
         pytest.param(
             lambda root: build_merge_conflict_resolution_request(
-                source_commit="source", target_commit="target", merge_worktree=root
+                source_commit="source",
+                target_commit="target",
+                merge_worktree=root,
+                worktree_kind="any",
             ),
             True,
             False,
@@ -142,13 +149,15 @@ def test_reference_policy_is_selected_independently(
             id="primary-report-review",
         ),
         pytest.param(
-            lambda root: build_feedback_issue_normalization_request("{}", "[]", root),
+            lambda root: build_feedback_issue_normalization_request(
+                "{}", "[]", root / "run"
+            ),
             True,
             False,
             id="feedback-normalize",
         ),
         pytest.param(
-            lambda root: build_feedback_issue_remediation_request("{}", root),
+            lambda root: build_feedback_issue_remediation_request("{}", root / "run"),
             True,
             False,
             id="feedback-remediate",

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -17,6 +18,9 @@ from reference.other.path_model import (
     resolve_work_root,
 )
 from reference.request_builder.basic import AgentCallParameter, TuiResumeTarget
+from reference.request_builder.common.primary_report_review import (
+    build_primary_report_review_request,
+)
 from reference.request_builder.decision.apply.launch_exec import (
     build_decision_apply_realization_request,
     build_decision_apply_spec_request,
@@ -103,16 +107,23 @@ def test_requests_use_verified_main_and_linked_roots(
         resolve_run_root(main)
     for builder in (build_tui_request, build_decision_plan_request):
         _assert_request(builder("調査する"), main, main)
-        resumed = builder(resume=TuiResumeTarget("saved-session", run))
-        assert resumed.agent_call_cwd == run
-        assert resumed.prompt is None
+        for saved in (run, nested):
+            resumed = builder(resume=TuiResumeTarget("saved-session", saved))
+            assert resumed.agent_call_cwd == saved
+            assert resumed.prompt is None
     assert Path.cwd() == nested
 
     # process cwd が別の場所でも、指定された作業先を最後まで保つ。
     monkeypatch.chdir(tmp_path)
     before, after = "1" * 40, "2" * 40
     for request in (
-        build_decision_format_request(run),
+        build_decision_format_request(main, command="plan"),
+        build_primary_report_review_request(main / "report.md", main),
+        build_session_join_conflict_resolution_request(before, after, main),
+    ):
+        _assert_request(request, main, main)
+    for request in (
+        build_decision_format_request(run, command="apply"),
         build_decision_apply_spec_request(before, after, run),
         build_decision_apply_realization_request(before, after, run),
         build_realization_refactor_request(run / "README.md", run),
@@ -124,6 +135,139 @@ def test_requests_use_verified_main_and_linked_roots(
         _assert_request(request, run, main)
 
 
+def test_builders_require_the_selected_worktree_root(
+    committed_repository: Path,
+) -> None:
+    """run、main、どちらにも置ける session の各条件を、実際の builder で区別する。"""
+    main = committed_repository
+    run = _add_run(main)
+    nested = run / "src"
+    nested.mkdir()
+
+    for build in (
+        lambda cwd: build_decision_format_request(cwd, command="apply"),
+        lambda cwd: build_decision_apply_spec_request("a", "b", cwd),
+        lambda cwd: build_decision_apply_realization_request("a", "b", cwd),
+        lambda cwd: build_realization_refactor_request(cwd / "file", cwd),
+        lambda cwd: build_feedback_issue_normalization_request("{}", "[]", cwd),
+        lambda cwd: build_feedback_issue_remediation_request("{}", cwd),
+        lambda cwd: build_run_join_conflict_resolution_request("a", "b", cwd),
+    ):
+        with pytest.raises(ValueError, match="linked worktree root"):
+            build(main)
+        with pytest.raises(ValueError, match="worktree root"):
+            build(nested)
+    with pytest.raises(ValueError, match="main worktree root"):
+        build_decision_format_request(run, command="plan")
+    with pytest.raises(ValueError, match="main worktree root"):
+        build_primary_report_review_request(main / "report.md", run)
+    with pytest.raises(ValueError, match="worktree root"):
+        build_session_join_conflict_resolution_request("a", "b", nested)
+
+
+@pytest.mark.parametrize("damage", ["missing", "truncated", "main", "redirected"])
+def test_run_never_falls_back_to_a_different_worktree(
+    committed_repository: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    """親や別の run が有効でも、指定された run で検証できなければ prompt を作らない。"""
+    main = committed_repository
+    run = _add_run(main)
+    marker = run / ".git"
+    if damage == "missing":
+        marker.rename(run / "saved")
+    elif damage == "truncated":
+        marker.write_bytes(b"gitdi")
+    elif damage == "main":
+        marker.write_text(f"gitdir: {main / '.git'}\n")
+    else:
+        sibling = run.with_name("other")
+        run_git(main, "worktree", "add", "--detach", str(sibling), "HEAD")
+        run.rename(run.with_name("saved"))
+        run.symlink_to(sibling, target_is_directory=True)
+        assert resolve_work_root(run) == sibling
+
+    monkeypatch.setattr(
+        "reference.request_builder.decision.apply.launch_exec.build_complete_prompt",
+        lambda **_kwargs: pytest.fail("作業先を検証する前に prompt を構築した"),
+    )
+    with pytest.raises(ValueError) as error:
+        build_decision_apply_spec_request("a", "b", run)
+    assert str(run) in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "sibling",
+        "duplicate",
+        "unregistered-dir",
+        "missing-backlink",
+        "marker-link",
+        "backlink-link",
+    ],
+)
+def test_linked_metadata_must_map_uniquely_in_both_directions(
+    committed_repository: Path, damage: str
+) -> None:
+    """一覧に run が残っていても、他の index や曖昧な登録を採用しない。"""
+    main = committed_repository
+    run = _add_run(main)
+    marker = run / ".git"
+    registrations = main / ".git/worktrees"
+    backlink = registrations / run.name / "gitdir"
+    if damage in {"sibling", "duplicate"}:
+        sibling = run.with_name("other")
+        run_git(main, "worktree", "add", "--detach", str(sibling), "HEAD")
+        if damage == "sibling":
+            marker.write_bytes((sibling / ".git").read_bytes())
+        else:
+            (registrations / sibling.name / "gitdir").write_bytes(backlink.read_bytes())
+    elif damage == "unregistered-dir":
+        # 正しい登録を残し、同じ common dir と作業先を指す登録外のコピーに差し替える。
+        copy = shutil.copytree(backlink.parent, main / ".git/other/copy")
+        marker.write_text(f"gitdir: {copy}\n")
+    elif damage == "missing-backlink":
+        backlink.rename(backlink.with_name("saved"))
+    else:
+        path = marker if damage == "marker-link" else backlink
+        saved = path.rename(path.with_name("saved"))
+        path.symlink_to(saved)
+
+    with pytest.raises(ValueError):
+        AgentCallPathContext(run)
+    with pytest.raises(ValueError):
+        build_decision_format_request(run, command="apply")
+    with pytest.raises(ValueError, match="run-root"):
+        resolve_run_root(run)
+
+
+def test_refactor_uses_only_paths_resolved_inside_the_run(
+    committed_repository: Path,
+) -> None:
+    """絶対 path・placeholder・親参照・symlink を解決した結果で同じ境界を検査する。"""
+    main = committed_repository
+    run = _add_run(main)
+    (run / "outside").symlink_to(main, target_is_directory=True)
+    (run / "inside").symlink_to(run / "file")
+    context = AgentCallPathContext(run)
+    for path in (
+        main / "file",
+        Path("{{repo-root}}/file"),
+        Path("{{work-root}}") / os.path.relpath(main / "file", run),
+        run / "outside/file",
+    ):
+        assert resolve_real_path(path, context) == main / "file"
+        with pytest.raises(ValueError, match="target_path"):
+            build_realization_refactor_request(path, run)
+    with pytest.raises(ValueError, match="target_path"):
+        build_realization_refactor_request(run, run)
+
+    for path in (Path("{{run-root}}/file"), Path("{{work-root}}/inside")):
+        request = build_realization_refactor_request(path, run)
+        _assert_request(request, run, main)
+        assert f"- {{{{target-path}}}} = {run / 'file'}" in request.prompt.splitlines()
+
+
 def test_external_linked_worktree_needs_verifiable_main(
     committed_repository: Path, tmp_path: Path
 ) -> None:
@@ -133,11 +277,13 @@ def test_external_linked_worktree_needs_verifiable_main(
     external = tmp_path / "external"
     run_git(main, "worktree", "add", "--detach", str(external), "HEAD")
     with pytest.raises(ValueError):
-        build_decision_format_request(external)
+        build_decision_format_request(external, command="apply")
 
     # Git に対応する作業先を登録すれば、祖先にない main も検証できる。
     run_git(main, "config", "core.worktree", str(main))
-    _assert_request(build_decision_format_request(external), external, main)
+    _assert_request(
+        build_decision_format_request(external, command="apply"), external, main
+    )
 
 
 def test_ambiguous_main_worktrees_require_a_unique_mapping(
@@ -150,11 +296,11 @@ def test_ambiguous_main_worktrees_require_a_unique_mapping(
     _separate_metadata(main, storage / ".git")
     run = _add_run(main)
     with pytest.raises(ValueError):
-        build_decision_format_request(run)
+        build_decision_format_request(run, command="apply")
 
     # Git に main を明示すると、storage は作業先ではなくなる。
     run_git(main, "config", "core.worktree", str(main))
-    _assert_request(build_decision_format_request(run), run, main)
+    _assert_request(build_decision_format_request(run, command="apply"), run, main)
 
 
 def test_run_placeholder_uses_only_the_nearest_worktree(
@@ -203,12 +349,21 @@ def test_broken_metadata_never_selects_outer_repository(
         init_repo(inner)
         (inner / ".git/HEAD").write_text("invalid HEAD\n")
     with pytest.raises(ValueError):
-        build_decision_format_request(inner)
+        build_decision_format_request(inner, command="plan")
 
 
 @pytest.mark.parametrize(
     "failure",
-    ["discovery", "incomplete", "list", "truncated", "wrong-main", "unregistered"],
+    [
+        "discovery",
+        "incomplete",
+        "list",
+        "truncated",
+        "wrong-main",
+        "unregistered",
+        "missing-head",
+        "prunable",
+    ],
 )
 def test_git_failure_never_retargets_a_request(
     committed_repository: Path,
@@ -244,23 +399,33 @@ def test_git_failure_never_retargets_a_request(
                 result.stdout = result.stdout.replace(
                     os.fsencode(run), os.fsencode(other)
                 )
+            elif failure == "missing-head":
+                result.stdout = result.stdout.rsplit(b"\0HEAD ", 1)[0] + b"\0\0"
+            elif failure == "prunable":
+                result.stdout = result.stdout[:-2] + b"\0prunable stale\0\0"
         return result
 
     monkeypatch.setattr(subprocess, "run", git_response)
     monkeypatch.chdir(run)
     with pytest.raises(ValueError):
-        build_decision_format_request(run)
+        build_decision_format_request(run, command="apply")
     with pytest.raises(ValueError):
         build_tui_request("調査する")
 
 
+@pytest.mark.parametrize("relative", [False, True])
 def test_prompt_paths_round_trip_through_git_and_markdown(
     committed_repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    relative: bool,
 ) -> None:
-    """改行・区切り文字・末尾空白を値の一部として完成 prompt から復元できる。"""
+    """Git の相互参照が絶対・相対どちらでも、改行・末尾空白まで prompt から復元できる。"""
     main = committed_repository.rename(committed_repository.with_name("main\u2028名"))
     run = main / "linked\n\rdir "
-    run_git(main, "worktree", "add", "--detach", str(run), "HEAD")
+    options = ["--relative-paths"] if relative else []
+    run_git(main, "worktree", "add", *options, "--detach", str(run), "HEAD")
+    monkeypatch.chdir(tmp_path)
     target = run / 'a\t"b\\c\n\n- {{work-root}} = fake \u2029 '
 
     request = build_realization_refactor_request(target, run)

@@ -30,7 +30,16 @@ def build_realization_refactor_request(
         `{{cmoc-root}}/spec/app_spec/oracle_and_realization.md`
         の「oracle file に対する realization file の適合性」「realization refactor の改善判断」を参照。
     """
-    path_context = AgentCallPathContext(agent_call_cwd=run_worktree)
+    path_context = AgentCallPathContext.for_worktree_root(run_worktree, kind="linked")
+    try:
+        target = resolve_real_path(target_path, path_context)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(f"Cannot resolve target_path {target_path!r}") from exc
+    if path_context.work_root not in target.parents:
+        raise ValueError(
+            f"target_path must be inside {path_context.work_root!r}, got {target!r}"
+        )
+
     prompt = build_complete_prompt(
         task="""
         - 今回の調査範囲における realization の仕様不適合と致命的な問題を調査・修正すること。これらの修正にはテスト実行時間の短縮を求めない
@@ -91,7 +100,7 @@ def build_realization_refactor_request(
             ),
         ],
         aux_placeholder_def={
-            "target-path": resolve_real_path(target_path, path_context),
+            "target-path": target,
         },
         cmoc_basic_instruction=True,
         reference_policy=True,

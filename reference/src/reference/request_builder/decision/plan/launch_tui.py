@@ -59,7 +59,9 @@ def build_decision_plan_request(
                 SDRawText(user_instruction),
             ),
         )
-        path_context = AgentCallPathContext(agent_call_cwd=resolve_repo_root())
+        path_context = AgentCallPathContext.for_worktree_root(
+            resolve_repo_root(), kind="main"
+        )
         complete_prompt = build_complete_prompt(
             task=f"""
             - {original_user_instruction.ref_tag} の要求に関係する事項を調査し、その結果に基づいて decision, reference の編集プランを提案すること
