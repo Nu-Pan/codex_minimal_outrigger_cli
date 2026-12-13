@@ -11,6 +11,7 @@ from .policy.cmoc_basic import build_cmoc_basic_policy
 from .policy.editor_input_handoff import build_editor_input_handoff_policy
 from .policy.feedback_reporting import build_feedback_reporting_policy
 from .policy.file_access import build_file_access_policy
+from .policy.fundamental import build_fundamental_policy
 from .policy.realization import build_realization_policy
 from .policy.reference import build_reference_policy
 from .policy.routing import build_routing_policy
@@ -131,6 +132,7 @@ def build_complete_prompt(
             fundamental_policy_prompt,
             file_access_policy_result,
         )
+    _append(fundamental_policy_prompt, build_fundamental_policy())
     if routing_policy:
         _append(
             fundamental_policy_prompt,
