@@ -10,6 +10,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .struct_doc import render_inline_json_string
+
 
 @dataclass(frozen=True)
 class DocRef:
@@ -62,9 +64,11 @@ class DocRef:
 
 def render_doc_ref_as_inline_md(doc_ref: DocRef) -> str:
     """単一の文書参照を Markdown のインライン形式へ変換する。"""
-    if doc_ref.id is not None:
-        return f"{doc_ref.description} [{doc_ref.id}]"
-    return f"{doc_ref.description} (`{doc_ref.location_info}`)"
+    description = render_inline_json_string(doc_ref.description)
+    location = doc_ref.location_info
+    if isinstance(location, Path):
+        return f"{description} ({render_inline_json_string(str(location))})"
+    return f"{description} [{location}]"
 
 
 def render_doc_ref_as_multiline_md(doc_refs: Iterable[DocRef]) -> str:
@@ -81,10 +85,10 @@ def render_doc_ref_as_multiline_md(doc_refs: Iterable[DocRef]) -> str:
     lines: list[str] = list()
     for location_info in sorted(doc_ref_tree, key=str):
         if isinstance(location_info, Path):
-            lines.append(f"- `{location_info}`")
+            lines.append(f"- {render_inline_json_string(str(location_info))}")
         else:
             lines.append(f"- [{location_info}]")
         for description in sorted(doc_ref_tree[location_info]):
-            lines.append(f"    - {description}")
+            lines.append(f"    - {render_inline_json_string(description)}")
     # 正常終了
     return "\n".join(lines)

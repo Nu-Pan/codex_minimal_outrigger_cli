@@ -8,12 +8,14 @@
 import json
 import socket
 import threading
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from _handoff_support import handoff_body, handoff_input
+from markdown_it import MarkdownIt
 from reference.mcp.editor_input_handoff.body import (
     EditorInputHandoffSource,
     build_editor_input_handoff_body,
@@ -47,19 +49,55 @@ _SKELETON = "# skeleton\n\n{{original-prompt-here}}\n"
 def test_handoff_preserves_free_text(
     handoff_source: EditorInputHandoffSource,
 ) -> None:
-    """自由記述の各項目でインデントと空行を維持する。"""
-    example = "    A\n\n\n    B\n\n"
+    """見出しや閉じていないフェンスも空行・インデントとともに項目内に保つ。"""
+    examples = {
+        "目標": "    A\n\n\n    B\n\n",
+        "依頼内容": "````text\n# 参照情報",
+        "意図・背景": "\n<!-- コメント -->",
+        "決定事項と理由": "# 未確定事項\n\nC",
+        "未確定事項": "```\n# 送信元情報",
+    }
     body = build_editor_input_handoff_body(
-        goal=example,
-        instructions=example,
-        background=example,
-        decisions=example,
-        open_questions=example,
+        goal=examples["目標"],
+        instructions=examples["依頼内容"],
+        background=examples["意図・背景"],
+        decisions=examples["決定事項と理由"],
+        open_questions=examples["未確定事項"],
         references=[],
         source=handoff_source,
     )
-    for heading in ("目標", "依頼内容", "意図・背景", "決定事項と理由", "未確定事項"):
-        assert f"# {heading}\n\n{example}\n\n" in body
+    tokens = MarkdownIt().parse(body)
+    headings = [
+        tokens[i + 1].content
+        for i, token in enumerate(tokens)
+        if token.type == "heading_open"
+    ]
+    assert headings == [*examples, "送信元情報"]
+    assert [(t.info, t.content) for t in tokens if t.type == "fence"] == [
+        ("markdown", value + "\n") for value in examples.values()
+    ]
+
+
+def test_handoff_source_preserves_values_on_single_lines(
+    handoff_source: EditorInputHandoffSource,
+) -> None:
+    """送信元のパスが改行・Markdown 記号・プレースホルダを含んでも復元できる。"""
+    log_path = handoff_source.sub_command_log_path.with_name(
+        'ログ`"\\\r\n\n\n- {{work-root}}\x85\u2028\u2029 '
+    )
+    source = replace(handoff_source, sub_command_log_path=log_path)
+    body = handoff_body("確認", source)
+    lines = body.split("# 送信元情報\n\n")[1].splitlines()
+
+    assert len(lines) == 4
+    literals = [line.split(": ", 1)[1] for line in lines]
+    assert all(value.startswith("`") and value.endswith("`") for value in literals)
+    assert [json.loads(value[1:-1]) for value in literals] == [
+        source.subcommand,
+        source.execution_id,
+        source.codex_call_id,
+        str(log_path),
+    ]
 
 
 @pytest.mark.parametrize("ending", ["", "\n", "\n\n"])

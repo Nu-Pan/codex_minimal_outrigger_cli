@@ -5,6 +5,7 @@
 """
 
 # std
+import json
 import re
 import textwrap
 from collections.abc import Iterable
@@ -196,6 +197,19 @@ class SDPolicy:
 
 # SD... 系クラスをまとめた型エイリアス
 type SDNode = SDHeader | SDTagBlock | SDCodeBlock | SDPolicy | SDRawText | str
+
+
+# JSON がそのまま出力する文字のうち、インラインコードの区切りと
+# str.splitlines() が認識する改行文字も JSON の Unicode エスケープにする。
+_INLINE_JSON_ESCAPES = str.maketrans(
+    {char: f"\\u{ord(char):04x}" for char in "`\x85\u2028\u2029"}
+)
+
+
+def render_inline_json_string(value: str) -> str:
+    """文字列を 1 行の Markdown インラインコードに収まる JSON 文字列で表す。"""
+    literal = json.dumps(value, ensure_ascii=False).translate(_INLINE_JSON_ESCAPES)
+    return f"`{literal}`"
 
 
 def render_sd_node_as_markdown(*sd_nodes: SDNode) -> str:

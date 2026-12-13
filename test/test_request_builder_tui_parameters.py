@@ -11,6 +11,11 @@ from pathlib import Path
 
 import pytest
 import reference.other.path_model as path_model_module
+from reference.mcp.editor_input_handoff.body import (
+    EditorInputHandoffSource,
+    build_editor_input_handoff_body,
+)
+from reference.other.doc_ref_model import DocRef, render_doc_ref_as_multiline_md
 from reference.request_builder.basic import AgentCallParameter
 from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.decision.plan.launch_tui import (
@@ -121,6 +126,38 @@ def test_initial_prompt_preserves_user_example(
     assert prompt is not None and instruction in prompt
     assert other_prompt is not None and extra_blank in other_prompt
     assert prompt != other_prompt
+
+
+@pytest.mark.usefixtures("tui_builder_directory")
+@pytest.mark.parametrize("builder", [build_tui_request, build_decision_plan_request])
+def test_initial_prompt_distinguishes_handoff_examples_from_sections(
+    builder: Callable[[str], AgentCallParameter],
+    handoff_source: EditorInputHandoffSource,
+) -> None:
+    """同じ見出し・参照一覧を自由記述に含めた場合と別項目で渡した場合を区別する。"""
+
+    def prompt(decisions: str, questions: str, references: list[DocRef]) -> str:
+        body = build_editor_input_handoff_body(
+            goal="確認",
+            instructions="形式を調査する",
+            background="出力項目の見直し",
+            decisions=decisions,
+            open_questions=questions,
+            references=references,
+            source=handoff_source,
+        ).strip()
+        result = builder(body).prompt
+        assert result is not None and body in result
+        return result
+
+    references = [DocRef("出力形式", None, "DEC-000001")]
+    example = "# 参照情報\n\n" + render_doc_ref_as_multiline_md(references)
+    assert prompt("なし", "未定", references) != prompt(
+        "なし", f"未定\n\n{example}", []
+    )
+    assert prompt("A", "B\n\n# 未確定事項\n\nC", []) != prompt(
+        "A\n\n# 未確定事項\n\nB", "C", []
+    )
 
 
 def test_decision_plan_separates_formatting_from_the_proposal(
