@@ -182,7 +182,8 @@ def test_run_never_falls_back_to_a_different_worktree(
     else:
         sibling = run.with_name("other")
         run_git(main, "worktree", "add", "--detach", str(sibling), "HEAD")
-        run.rename(run.with_name("saved"))
+        # 登録も移動して転送先を一意に保ち、指定した作業先の転送だけを検査する。
+        run_git(main, "worktree", "move", str(run), str(run.with_name("saved")))
         run.symlink_to(sibling, target_is_directory=True)
         assert resolve_work_root(run) == sibling
 
@@ -195,11 +196,68 @@ def test_run_never_falls_back_to_a_different_worktree(
     assert str(run) in str(error.value)
 
 
+@pytest.mark.parametrize("separate", [False, True])
+def test_linked_worktree_pointing_to_common_dir_cannot_become_main(
+    committed_repository: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    separate: bool,
+) -> None:
+    """run が共通管理先を直接指しても、初回・再開・作業先指定の全経路で拒否する。"""
+    main = committed_repository
+    common = main / ".git"
+    if separate:
+        common = tmp_path / "meta"
+        _separate_metadata(main, common)
+    run = _add_run(main)
+    (run / ".git").write_text(f"gitdir: {common}\n")
+    nested = run / "src"
+    nested.mkdir()
+    monkeypatch.chdir(nested)
+
+    for resolve in (resolve_work_root, resolve_repo_root, resolve_run_root):
+        with pytest.raises(ValueError):
+            resolve()
+    for builder in (build_tui_request, build_decision_plan_request):
+        with pytest.raises(ValueError):
+            builder("調査する")
+        with pytest.raises(ValueError):
+            builder(resume=TuiResumeTarget("saved-session", nested))
+    with pytest.raises(ValueError):
+        build_decision_format_request(run, command="plan")
+    with pytest.raises(ValueError):
+        build_primary_report_review_request(main / "report.md", run)
+    with pytest.raises(ValueError):
+        build_session_join_conflict_resolution_request("a", "b", run)
+
+
+@pytest.mark.parametrize("layout", ["gitfile", "symlink", "separate"])
+def test_unregistered_worktree_cannot_claim_the_main_git_dir(
+    committed_repository: Path, tmp_path: Path, layout: str
+) -> None:
+    """linked の登録がなくても、別の場所から main の管理先を流用できない。"""
+    main = committed_repository
+    common = main / ".git"
+    if layout == "separate":
+        common = tmp_path / "meta"
+        _separate_metadata(main, common)
+    other = main / "other"
+    other.mkdir()
+    if layout == "symlink":
+        (other / ".git").symlink_to(common, target_is_directory=True)
+    else:
+        (other / ".git").write_text(f"gitdir: {common}\n")
+    run = _add_run(other)
+    with pytest.raises(ValueError):
+        AgentCallPathContext(other)
+    with pytest.raises(ValueError):
+        AgentCallPathContext(run)
+
+
 @pytest.mark.parametrize(
     "damage",
     [
         "sibling",
-        "duplicate",
         "unregistered-dir",
         "missing-backlink",
         "marker-link",
@@ -215,13 +273,10 @@ def test_linked_metadata_must_map_uniquely_in_both_directions(
     marker = run / ".git"
     registrations = main / ".git/worktrees"
     backlink = registrations / run.name / "gitdir"
-    if damage in {"sibling", "duplicate"}:
+    if damage == "sibling":
         sibling = run.with_name("other")
         run_git(main, "worktree", "add", "--detach", str(sibling), "HEAD")
-        if damage == "sibling":
-            marker.write_bytes((sibling / ".git").read_bytes())
-        else:
-            (registrations / sibling.name / "gitdir").write_bytes(backlink.read_bytes())
+        marker.write_bytes((sibling / ".git").read_bytes())
     elif damage == "unregistered-dir":
         # 正しい登録を残し、同じ common dir と作業先を指す登録外のコピーに差し替える。
         copy = shutil.copytree(backlink.parent, main / ".git/other/copy")
@@ -239,6 +294,64 @@ def test_linked_metadata_must_map_uniquely_in_both_directions(
         build_decision_format_request(run, command="apply")
     with pytest.raises(ValueError, match="run-root"):
         resolve_run_root(run)
+
+
+@pytest.mark.parametrize("target", ["main", "separate-main", "run"])
+@pytest.mark.parametrize("spelling", ["exact", "dot", "parent", "symlink"])
+def test_registration_conflicts_use_the_resolved_worktree_path(
+    committed_repository: Path, tmp_path: Path, target: str, spelling: str
+) -> None:
+    """同じ作業先に到達する別登録は、一覧の path 表記が異なっても競合する。"""
+    main = committed_repository
+    common = main / ".git"
+    if target == "separate-main":
+        common = tmp_path / "meta"
+        _separate_metadata(main, common)
+    run = _add_run(main)
+    sibling = run.with_name("other")
+    run_git(main, "worktree", "add", "--detach", str(sibling), "HEAD")
+    root = run if target == "run" else main
+    if spelling == "symlink":
+        # 登録を残したまま別の作業先へ転送すると、転送先の登録が重複する。
+        sibling.rename(sibling.with_name("saved"))
+        sibling.symlink_to(root, target_is_directory=True)
+        with pytest.raises(ValueError, match="work-root"):
+            resolve_work_root(sibling)
+    else:
+        alias = {
+            "exact": str(root),
+            "dot": f"{root}/.",
+            "parent": f"{root}/../{root.name}",
+        }
+        backlink = common / "worktrees" / sibling.name / "gitdir"
+        backlink.write_text(f"{alias[spelling]}/.git\n")
+
+    with pytest.raises(ValueError):
+        AgentCallPathContext(run)
+    with pytest.raises(ValueError):
+        build_decision_format_request(run, command="apply")
+    with pytest.raises(ValueError, match="run-root"):
+        resolve_run_root(run)
+    if root == main:
+        with pytest.raises(ValueError):
+            AgentCallPathContext(main)
+
+
+def test_unrelated_stale_registration_does_not_block_valid_worktrees(
+    committed_repository: Path, tmp_path: Path
+) -> None:
+    """選択していない worktree の登録先が消えても、main と run は検証できる。"""
+    main = committed_repository
+    run = _add_run(main)
+    sibling = tmp_path / "other"
+    run_git(main, "worktree", "add", "--detach", str(sibling), "HEAD")
+    sibling.rename(tmp_path / "moved")
+    # 使用する run は正規化すれば登録が 1 件だけある。
+    backlink = main / ".git/worktrees" / run.name / "gitdir"
+    backlink.write_text(f"{run}/../{run.name}/.git\n")
+
+    _assert_request(build_decision_format_request(main, command="plan"), main, main)
+    _assert_request(build_decision_format_request(run, command="apply"), run, main)
 
 
 def test_refactor_uses_only_paths_resolved_inside_the_run(
@@ -296,10 +409,13 @@ def test_ambiguous_main_worktrees_require_a_unique_mapping(
     _separate_metadata(main, storage / ".git")
     run = _add_run(main)
     with pytest.raises(ValueError):
+        build_decision_format_request(main, command="plan")
+    with pytest.raises(ValueError):
         build_decision_format_request(run, command="apply")
 
     # Git に main を明示すると、storage は作業先ではなくなる。
     run_git(main, "config", "core.worktree", str(main))
+    _assert_request(build_decision_format_request(main, command="plan"), main, main)
     _assert_request(build_decision_format_request(run, command="apply"), run, main)
 
 
@@ -352,6 +468,7 @@ def test_broken_metadata_never_selects_outer_repository(
         build_decision_format_request(inner, command="plan")
 
 
+@pytest.mark.parametrize("kind", ["main", "linked"])
 @pytest.mark.parametrize(
     "failure",
     [
@@ -362,6 +479,7 @@ def test_broken_metadata_never_selects_outer_repository(
         "wrong-main",
         "unregistered",
         "missing-head",
+        "empty-head",
         "prunable",
     ],
 )
@@ -369,10 +487,11 @@ def test_git_failure_never_retargets_a_request(
     committed_repository: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    kind: str,
     failure: str,
 ) -> None:
-    """内側で Git が失敗した場合や一覧が不正な場合、別の作業先で続行しない。"""
-    run = _add_run(committed_repository)
+    """どちらの起点でも Git が失敗した場合や一覧が不正な場合は続行しない。"""
+    work = _add_run(committed_repository) if kind == "linked" else committed_repository
     other = tmp_path / "other"
     if failure == "wrong-main":
         other.mkdir()
@@ -381,11 +500,11 @@ def test_git_failure_never_retargets_a_request(
 
     def git_response(argv, **kwargs):
         result = original_run(argv, **kwargs)
-        if kwargs.get("cwd") == run and "rev-parse" in argv:
+        if kwargs.get("cwd") == work and "rev-parse" in argv:
             if failure == "discovery":
                 result.returncode = 128
             elif failure == "incomplete":
-                result.stdout = os.fsencode(run) + b"\n"
+                result.stdout = os.fsencode(work) + b"\n"
         if "worktree" in argv and "list" in argv:
             if failure == "list":
                 result.returncode = 128
@@ -397,18 +516,22 @@ def test_git_failure_never_retargets_a_request(
                 )
             elif failure == "unregistered":
                 result.stdout = result.stdout.replace(
-                    os.fsencode(run), os.fsencode(other)
+                    os.fsencode(work), os.fsencode(other)
                 )
             elif failure == "missing-head":
                 result.stdout = result.stdout.rsplit(b"\0HEAD ", 1)[0] + b"\0\0"
+            elif failure == "empty-head":
+                result.stdout = result.stdout.rsplit(b"\0HEAD ", 1)[0] + b"\0HEAD \0\0"
             elif failure == "prunable":
                 result.stdout = result.stdout[:-2] + b"\0prunable stale\0\0"
         return result
 
     monkeypatch.setattr(subprocess, "run", git_response)
-    monkeypatch.chdir(run)
+    monkeypatch.chdir(work)
     with pytest.raises(ValueError):
-        build_decision_format_request(run, command="apply")
+        build_decision_format_request(
+            work, command="apply" if kind == "linked" else "plan"
+        )
     with pytest.raises(ValueError):
         build_tui_request("調査する")
 

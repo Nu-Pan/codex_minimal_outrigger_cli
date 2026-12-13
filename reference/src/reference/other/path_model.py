@@ -60,6 +60,7 @@ class AgentCallPathContext:
     constructor は決定済みの AgentCallParameter.agent_call_cwd だけを受け取る。
     work_root と repo_root は agent_call_cwd と Git repository metadata から導出し、
     呼び出し側から指定させない。
+    Git の登録を実パスで照合し、main と作業先を一意に検証できなければ構築を中止する。
     構築後の値は変更できず、同じ agent call の prompt 全体で共有する。
 
     NOTE
@@ -300,9 +301,10 @@ def _verify_linked_worktree(work_root: Path, git_dir: Path, common_dir: Path) ->
         raise ValueError(f"Git backlink {backlink!r} does not point to {marker!r}")
 
 
-def _listed_main(work_root: Path, common_dir: Path, env: dict[str, str]) -> Path:
-    """現在の linked worktree が登録された一覧から先頭の path を取得する。"""
-    # 一覧は確定済みの common dir に限定する。先頭の path はまだ候補にすぎない。
+def _listed_worktrees(
+    work_root: Path, common_dir: Path, env: dict[str, str]
+) -> list[tuple[Path, list[bytes]]]:
+    """確定済みの common dir から main を先頭とする登録一覧を取得する。"""
     listing = _git_output(
         work_root,
         env,
@@ -314,22 +316,26 @@ def _listed_main(work_root: Path, common_dir: Path, env: dict[str, str]) -> Path
     )
     if not listing.endswith(b"\0\0"):
         raise ValueError("Incomplete Git worktree list")
-    main, *others = (record.split(b"\0") for record in listing[:-2].split(b"\0\0"))
-    linked = b"worktree " + os.fsencode(work_root)
-    matches = [record for record in others if record[0] == linked]
-    if len(matches) != 1:
-        raise ValueError(f"Found {len(matches)} Git registrations for {work_root!r}")
+    entries = []
+    for record in listing[:-2].split(b"\0\0"):
+        header, *fields = record.split(b"\0")
+        path = Path(os.fsdecode(header.removeprefix(b"worktree ")))
+        if not header.startswith(b"worktree ") or not path.is_absolute():
+            raise ValueError(f"Invalid Git worktree entry: {header!r}")
+        entries.append((path, fields))
+    return entries
 
-    # 他の run の状態は問わず、今回使う 2 件だけを検査する。
-    for record in (main, matches[0]):
-        if (
-            len(record) < 2
-            or not record[0].startswith(b"worktree ")
-            or not record[1].startswith(b"HEAD ")
-            or any(field.startswith(b"prunable") for field in record)
-        ):
-            raise ValueError(f"Invalid Git worktree entry: {record[0]!r}")
-    return _directory(main[0].removeprefix(b"worktree "))
+
+def _verify_worktree_entry(path: Path, fields: list[bytes]) -> None:
+    """今回使う登録だけに、空でない HEAD 欄と実在するディレクトリを要求する。"""
+    if (
+        not fields
+        or not fields[0].startswith(b"HEAD ")
+        or not fields[0].removeprefix(b"HEAD ")
+        or any(field.startswith(b"prunable") for field in fields)
+        or not path.is_dir()
+    ):
+        raise ValueError(f"Invalid Git worktree entry: {path!r}")
 
 
 def _is_main_worktree(main: Path, common_dir: Path, env: dict[str, str]) -> bool:
@@ -349,13 +355,13 @@ def _is_main_worktree(main: Path, common_dir: Path, env: dict[str, str]) -> bool
     return actual == os.fsencode(f"true\n\n{common_dir}\n{common_dir}\n")
 
 
-def _main_worktree(work_root: Path, common_dir: Path, env: dict[str, str]) -> Path:
-    """同じ repository の main worktree を一意に検証できた場合だけ返す。"""
+def _main_worktree_candidate(
+    listed: Path, candidate: Path | None, common_dir: Path, env: dict[str, str]
+) -> Path:
+    """一覧・設定と探索元から main の候補を決め、競合する候補があれば拒否する。"""
     # 一覧には管理先自体が出ることがある。管理先の名前が .git ならその親が出る。
-    listed = _listed_main(work_root, common_dir, env)
-    _, enclosing = _git_search_start(work_root.parent)
-    main = enclosing if listed == common_dir else listed
-    if listed != enclosing and (listed == common_dir or listed / ".git" == common_dir):
+    main = None if listed == common_dir else listed
+    if listed != candidate and (listed == common_dir or listed / ".git" == common_dir):
         # submodule などの core.worktree は Git の管理先を基準に解釈する。
         configured = _git_output(
             common_dir,
@@ -373,19 +379,51 @@ def _main_worktree(work_root: Path, common_dir: Path, env: dict[str, str]) -> Pa
         if configured[:-1]:
             main = (common_dir / os.fsdecode(configured[:-1])).resolve()
 
-    # 一覧と run を内包する worktree が異なり、両方が main として通るなら選べない。
+    if main is None:
+        # 管理先しか分からない場合は、候補とその外側が同じ管理先を使っていないか調べる。
+        if candidate is None:
+            raise ValueError("Missing main Git worktree")
+        main = candidate
+        _, alternative = _git_search_start(main.parent)
+    else:
+        alternative = candidate
+
     if (
-        main is None
-        or main == work_root
-        or not _is_main_worktree(main, common_dir, env)
-    ):
-        raise ValueError("Could not verify the main Git worktree")
-    if (
-        enclosing is not None
-        and enclosing != main
-        and _is_main_worktree(enclosing, common_dir, env)
+        alternative is not None
+        and alternative != main
+        and _is_main_worktree(alternative, common_dir, env)
     ):
         raise ValueError("Ambiguous main Git worktree")
+    return main
+
+
+def _verify_worktree_registrations(
+    work_root: Path, common_dir: Path, env: dict[str, str], *, linked: bool
+) -> Path:
+    """探索した作業先の種別と登録が一致し、両 root が一意なら main を返す。"""
+    (listed, fields), *others = _listed_worktrees(work_root, common_dir, env)
+    _verify_worktree_entry(listed, fields)
+    # 分離した管理先から main が分からないときの候補は、作業先自身か run の外側。
+    candidate = _git_search_start(work_root.parent)[1] if linked else work_root
+    main = _main_worktree_candidate(listed.resolve(), candidate, common_dir, env)
+    # 作業先の root と両管理先は探索時に照合済み。別の root だけを追加で検証する。
+    if linked:
+        if main == work_root or not _is_main_worktree(main, common_dir, env):
+            raise ValueError("Could not verify the main Git worktree")
+    elif work_root != main:
+        raise ValueError(f"Expected main Git worktree {main!r}, found {work_root!r}")
+
+    matches = 0
+    for path, fields in others:
+        # 別表記の重複も数える。無関係な登録先は移動・削除済みでもよい。
+        root = Path(os.path.realpath(path))
+        if root == main:
+            raise ValueError(f"Main Git worktree also registered as linked: {main!r}")
+        if root == work_root:
+            _verify_worktree_entry(path, fields)
+            matches += 1
+    if linked and matches != 1:
+        raise ValueError(f"Found {matches} Git registrations for {work_root!r}")
     return main
 
 
@@ -402,10 +440,11 @@ def _resolve_git_worktree_roots(
     try:
         start = (Path.cwd() if start_path is None else start_path).resolve()
         work_root, git_dir, common_dir = _discover_worktree(start, env)
-        if git_dir == common_dir:
-            return work_root, work_root
-        _verify_linked_worktree(work_root, git_dir, common_dir)
-        return work_root, _main_worktree(work_root, common_dir, env)
+        linked = git_dir != common_dir
+        if linked:
+            _verify_linked_worktree(work_root, git_dir, common_dir)
+        main = _verify_worktree_registrations(work_root, common_dir, env, linked=linked)
+        return work_root, main
     except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
         raise ValueError("Could not resolve Git worktree roots") from exc
 
