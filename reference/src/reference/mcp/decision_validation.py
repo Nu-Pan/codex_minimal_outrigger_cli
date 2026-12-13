@@ -14,17 +14,23 @@ VALIDATION_TOOL_DESCRIPTION = r"""
 検査規則は以下の通り
 
 - GitHub Flavored Markdown の見出しと本文を検査する
-- 見出しの先頭には正規表現 `\[DEC-\d{6}\]` に一致する ID が必要
-- ID は decision 全体で一意とする
-- ID の欠番は許容する
-- 本文中の decision ID への参照は、実在する見出しの ID に一意に解決できること
 - コードブロック・inline code 内は検査の対象外とする
 - decision ファイルは 0 件でもよい
 - decision ファイルは空白だけでもよい
-- decision ファイルに空白以外の内容がある場合、コードブロック外に Markdown 見出しが少なくとも 1 件必要
-- 本文中では、`\[DEC-\d{6}\]` に一致する ID を decision への参照とする
-- 本文中の ID 参照は、実在する見出の ID を一意に解決できること
-- 決定内容の意味の妥当性、SPC 参照、外部リンクは検査しない
+- decision ファイルに空白以外の内容がある場合、Markdown 見出しが少なくとも 1 件必要
+
+見出し
+
+- 見出しの先頭には正規表現 `\[DEC-\d{6}\]` に一致する ID が必要
+- ID は decision 全体で一意とする
+- ID の欠番は許容する
+
+本文
+
+- 正規表現 `\[DEC-[^\[\]\r\n]*\]` に一致する表記を decision への参照とする
+- すべての参照は、形式が正しい実在する見出しの ID に一意に解決できること
+
+決定内容の意味の妥当性、SPC 参照、外部リンクは検査しない。
 """
 
 VALIDATION_TOOL_ANNOTATIONS: dict[str, bool] = {
