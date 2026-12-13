@@ -36,7 +36,6 @@ def build_file_access_policy(
         case FileAccessMode.REPO_WRITE:
             # NOTE
             #   リポジトリ書き込み可能
-            #   git merge の衝突解決時に使われる想定
             mode_prohibit = [
                 # decision, reference, spec, realization (つまり全部) が読み書き許可
             ]
@@ -73,9 +72,9 @@ def build_file_access_policy(
         case FileAccessMode.SPEC_AND_REALIZATION_WRITE:
             # NOTE
             #   spec, realization に対する編集操作用
-            #   feedback issue に基づく自動修正で使う想定
+            #   join の競合解消、TUI、feedback issue に基づく自動修正で使用する
             mode_prohibit = [
-                "decision, reference, は書き込み禁止",
+                "decision, reference は書き込み禁止",
                 # spec, realization は読み書き許可
             ]
 

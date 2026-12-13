@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import reference.other.path_model as path_model_module
 from _codex_support import codex_arg_value, codex_override_config
-from reference.request_builder.basic import FileAccessMode
+from reference.request_builder.basic import AgentCallParameter, FileAccessMode
 from reference.request_builder.run.join.conflict_resolution import (
     build_run_join_conflict_resolution_request,
 )
@@ -22,6 +22,9 @@ from reference.request_builder.session.join.conflict_resolution import (
 
 from commons.runtime_codex_profile import build_codex_override_args
 from config.cmoc_config import CmocConfig
+
+SOURCE = "c" * 40
+TARGET = "d" * 40
 
 
 @pytest.fixture
@@ -42,23 +45,33 @@ def merge_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return worktree
 
 
-@pytest.mark.parametrize("join_kind", ["run", "session"])
+@pytest.fixture(params=["run", "session"])
+def join_request(
+    request: pytest.FixtureRequest, merge_worktree: Path
+) -> AgentCallParameter:
+    """各 join の公開 builder を通した完成プロンプトを検査する。"""
+    build_request = (
+        build_run_join_conflict_resolution_request
+        if request.param == "run"
+        else build_session_join_conflict_resolution_request
+    )
+    return build_request(TARGET, SOURCE, merge_worktree)
+
+
+def _policy(prompt: str, title: str) -> str:
+    heading = f"# {title} policy\n"
+    assert prompt.count(heading) == 1
+    return prompt.split(heading, 1)[1].split("\n# ", 1)[0]
+
+
 def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
     merge_worktree: Path,
-    join_kind: str,
+    join_request: AgentCallParameter,
 ) -> None:
     """コマンド別の引数を対応付け、共通の規定・編集範囲・設定を渡す。"""
 
-    source, target = "c" * 40, "d" * 40
-    if join_kind == "run":
-        parameter = build_run_join_conflict_resolution_request(
-            target, source, merge_worktree
-        )
-    else:
-        parameter = build_session_join_conflict_resolution_request(
-            target, source, merge_worktree
-        )
-
+    parameter = join_request
+    assert parameter.prompt is not None
     assert parameter.agent_call_kind == "build_merge_conflict_resolution_request"
     assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
     assert parameter.structured_output_schema_path is None
@@ -67,24 +80,20 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
         f"- {{{{repo-root}}}} = {merge_worktree.parent.resolve()}" in parameter.prompt
     )
     assert f"- {{{{work-root}}}} = {merge_worktree.resolve()}" in parameter.prompt
-    assert f"- {{{{source_commit}}}} = {source}" in parameter.prompt
-    assert f"- {{{{target_commit}}}} = {target}" in parameter.prompt
+    assert f"- {{{{source_commit}}}} = {SOURCE}" in parameter.prompt
+    assert f"- {{{{target_commit}}}} = {TARGET}" in parameter.prompt
     objective = parameter.prompt.split('<cmoc_block id="objective">', 1)[1].split(
         "</cmoc_block>", 1
     )[0]
     assert "# task" in objective
     assert "`{{source_commit}}` を `{{target_commit}}` にマージ" in objective
+    assert "編集できる範囲で解決し、未解決の箇所を報告" in objective
+    assert "競合解消とそれに伴う編集の対象は spec と realization に限る" in objective
     assert "共通祖先以降の変更" in objective
     assert "進行中の競合状態" in objective
     assert parameter.enable_document_search_mcp is True
-    policy_heading = "# conflict resolution policy\n"
-    assert parameter.prompt.count(policy_heading) == 1
-    policy = parameter.prompt.split(policy_heading, 1)[1].split("\n# ", 1)[0]
+    policy = _policy(parameter.prompt, "conflict resolution")
     assert "両 branch の両立可能な変更" in policy
-    assert "git 操作は状態の参照にのみ使用" in policy
-    assert "解決済みの状態を未コミット差分として残す" in policy
-    assert "未解決が残る場合、そのことを最終回答で報告" in policy
-    assert "未解決が残る場合も、可能な範囲内で出来る限りの作業" in policy
     assert "初期の競合一覧にないファイル" in policy
     assert "解決不能な場合、未解消のままで良い" in policy
     assert "マージ結果に求める状態が realization policy と競合する場合" in policy
@@ -99,7 +108,7 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
     # prompt の参照入力だけを変え、完全 prompt を再構築しない。
     changed_input_parameter = replace(
         parameter,
-        prompt=parameter.prompt.replace(source, "e" * 40).replace(target, "f" * 40),
+        prompt=parameter.prompt.replace(SOURCE, "e" * 40).replace(TARGET, "f" * 40),
     )
     config = CmocConfig()
     args = build_codex_override_args(parameter, config)
@@ -107,10 +116,57 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
 
     assert args == changed_input_args
     assert codex_arg_value(args, "--sandbox") == "workspace-write"
-    assert all(source not in arg and target not in arg for arg in args)
+    assert all(SOURCE not in arg and TARGET not in arg for arg in args)
     parsed = codex_override_config(args)
     assert "permissions" not in parsed
     assert "default_permissions" not in parsed
+
+
+def test_join_conflict_resolution_preserves_original_access_limits(
+    join_request: AgentCallParameter,
+) -> None:
+    """退避先だけが編集可能に見える競合も、元の対象を含めて判断させる。"""
+    prompt = join_request.prompt
+    assert prompt is not None
+    assert "decision, reference は書き込み禁止" in prompt
+    assert "`{{work-root}}/memo` は読み書き禁止" in prompt
+    assert "読み取りを許された範囲で対応する原文を読んで確認" in _policy(
+        prompt, "routing"
+    )
+    policy = _policy(prompt, "conflict resolution")
+    assert "内容を読む前に、共通祖先と両 branch" in policy
+    assert "進行中の競合状態と照合" in policy
+    assert "rename・削除・Git による一時退避" in policy
+    assert "存在したツリーごとに元のパスと区分を特定" in policy
+    assert "元の区分による読み書きの制限" in policy
+    assert "すべてのファイルが、元の各ツリーでも編集先でも" in policy
+    assert "書き込みを許された spec または realization と確認できる場合に限り" in policy
+    assert "編集できない対象を含む場合" in policy
+    assert "対応や区分を確定できない場合" in policy
+    assert "競合全体を変更せず未解決のまま残す" in policy
+    assert "付随編集と検証・テストで生じる読み書きにも同じ判定を適用" in policy
+    assert "作業ツリーや Git の履歴・index から取得してはいけない" in policy
+
+
+def test_join_reports_unresolved_conflicts_within_read_limits(
+    join_request: AgentCallParameter,
+) -> None:
+    """混在時の部分成果と、内容の未解決・staging 待ちの区別を確認する。"""
+    prompt = join_request.prompt
+    assert prompt is not None
+    policy = _policy(prompt, "conflict resolution")
+    assert "解決方法に依存しない作業だけを可能な限り進め、部分成果を残す" in policy
+    assert "Git 操作は状態の参照に限り、index を更新せず" in policy
+    assert "作業結果を未コミット差分として残す" in policy
+    assert "内容と配置（削除を含む）を決めて作業ツリーに反映" in policy
+    assert "staging 待ちは未解決に含めない" in policy
+    assert "競合マーカーの有無や Git の index の状態だけで" in policy
+    assert "未解決の競合ごとに、該当箇所と理由を最終回答で報告" in policy
+    assert "読み取りを許され、実際に確認できた範囲で両案の違いと決めるべき点" in policy
+    assert "memo など読み取りの許可を確認できない対象" in policy
+    assert "確認できたパス・競合状態と未解決の理由だけ" in policy
+    assert "確認できない内容を推測で補ってはいけない" in policy
+    assert "問題の発生箇所" in _policy(prompt, "reference")
 
 
 def test_join_builders_produce_the_same_request_for_the_same_merge(
@@ -123,5 +179,6 @@ def test_join_builders_produce_the_same_request_for_the_same_merge(
     )
 
     assert run == session
+    assert run.prompt is not None
     assert "sealed_feedback_result" not in run.prompt
     assert "封印済み結果を維持する統合" not in run.prompt

@@ -20,6 +20,12 @@ def build_reference_policy() -> tuple[PlaceholderMap, SDHeader]:
                     "`<major-location>` には、「ファイルパス」「URL」などの、読むべきファイルのパス情報を書くこと",
                     "`<minor-location>` には、「見出し名」「参照先の記述の一部」などの、`<major-location>` 内の詳細位置を特定出来る短いヒントを書くこと",
                 ),
+                exception=(
+                    "ID の欠落・重複や読み取り制限などで、上記の形式では問題の発生箇所を一意に示せない場合は、その箇所の報告に限り、確認できたパス・branch・競合状態などで所在を示してよい",
+                ),
+                supplemental=(
+                    "記述を根拠として参照する場合には、この例外を適用しない",
+                ),
             ),
         ),
     )

@@ -87,6 +87,10 @@ def test_reference_policy_is_selected_independently(
         "「ファイルパス」「URL」などの、読むべきファイルのパス情報",
         "「見出し名」「参照先の記述の一部」",
         "詳細位置を特定出来る短いヒント",
+        "ID の欠落・重複や読み取り制限",
+        "問題の発生箇所を一意に示せない場合",
+        "その箇所の報告に限り、確認できたパス・branch・競合状態",
+        "記述を根拠として参照する場合には、この例外を適用しない",
     ):
         assert (requirement in rendered) == bool(reference_policy)
 
