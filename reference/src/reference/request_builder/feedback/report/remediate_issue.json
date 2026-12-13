@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "feedback issue remediation agent call の出力。",
+  "description": "入力された feedback issue への対応結果。自然言語は原則として日本語とする。識別子、path、command、ログ原文、引用は元の表記を維持してよい。秘密情報を含めない。",
   "additionalProperties": false,
   "required": [
     "result"
@@ -62,7 +62,7 @@
     },
     "current_evidence": {
       "type": "object",
-      "description": "issue の現在状態または結果分類を裏付ける evidence 1 件。",
+      "description": "issue の現在状態または結果分類を裏付ける根拠。作業用の一時ファイルがなくても対象と所見を確認できるように記す。",
       "additionalProperties": false,
       "required": [
         "path",
@@ -72,17 +72,17 @@
       "properties": {
         "path": {
           "type": "string",
-          "pattern": "^[\\s\\S]{1,1024}$",
+          "pattern": "^(?=\\s*\\S)[\\s\\S]{1,1024}$",
           "description": "evidence を確認した `{{work-root}}` 相対 path または識別可能な subject。"
         },
         "location": {
           "type": "string",
-          "pattern": "^[\\s\\S]{1,500}$",
+          "pattern": "^(?=\\s*\\S)[\\s\\S]{1,500}$",
           "description": "path 内の行、field、symbol、command、または inspection 対象。"
         },
         "finding": {
           "type": "string",
-          "pattern": "^[\\s\\S]{1,1200}$",
+          "pattern": "^(?=\\s*\\S)[\\s\\S]{1,1200}$",
           "description": "issue の現在状態または結果分類を示す具体的な所見。"
         }
       }
@@ -104,6 +104,16 @@
       },
       "description": "確認できた current evidence。確認できない場合は空配列。"
     },
+    "verification_method": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "検証に使った command または inspection。未実行の場合は予定していた確認方法。"
+    },
+    "verification_summary": {
+      "type": "string",
+      "pattern": "^(?=\\s*\\S)[\\s\\S]{1,1200}$",
+      "description": "検証で確認した結果。未実行の場合は実行できなかった具体的な理由。"
+    },
     "successful_verification": {
       "type": "object",
       "description": "成功した verification 1 件。",
@@ -115,9 +125,7 @@
       ],
       "properties": {
         "method": {
-          "type": "string",
-          "pattern": "^[\\s\\S]{1,1000}$",
-          "description": "実行した command または inspection。"
+          "$ref": "#/$defs/verification_method"
         },
         "status": {
           "type": "string",
@@ -127,9 +135,7 @@
           "description": "verification が成功した。"
         },
         "summary": {
-          "type": "string",
-          "pattern": "^[\\s\\S]{1,1200}$",
-          "description": "verification の観測結果。"
+          "$ref": "#/$defs/verification_summary"
         }
       }
     },
@@ -144,9 +150,7 @@
       ],
       "properties": {
         "method": {
-          "type": "string",
-          "pattern": "^[\\s\\S]{1,1000}$",
-          "description": "実行した command、inspection、または実行できなかった確認。"
+          "$ref": "#/$defs/verification_method"
         },
         "status": {
           "type": "string",
@@ -155,19 +159,16 @@
             "failed",
             "not_run"
           ],
-          "description": "verification の実行結果。"
+          "description": "検証に合格した場合は passed、不合格の場合は failed、実行できなかった場合は not_run。"
         },
         "summary": {
-          "type": "string",
-          "pattern": "^[\\s\\S]{1,1200}$",
-          "description": "verification の観測結果または実行できなかった理由。"
+          "$ref": "#/$defs/verification_summary"
         }
       }
     },
     "successful_verifications": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 8,
       "items": {
         "$ref": "#/$defs/successful_verification"
       },
@@ -176,7 +177,6 @@
     "verifications": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 8,
       "items": {
         "$ref": "#/$defs/verification"
       },
@@ -184,12 +184,12 @@
     },
     "reason": {
       "type": "string",
-      "pattern": "^[\\s\\S]{1,1200}$",
-      "description": "evidence と verification から status を導いた理由。"
+      "pattern": "^(?=\\s*\\S)[\\s\\S]{1,1200}$",
+      "description": "判定の具体的な理由。inconclusive では、何を確認できなかったかとその理由、または収束できないと判断した根拠を示す。現在の根拠を得られなかった場合はその旨と理由も記す。"
     },
     "human_action": {
       "type": "string",
-      "pattern": "^[\\s\\S]{1,1200}$",
+      "pattern": "^(?=\\s*\\S)[\\s\\S]{1,1200}$",
       "description": "現在の作業外にいる人間が取る必要のある具体的な対応。"
     },
     "no_human_action": {
@@ -398,7 +398,7 @@
     },
     "inconclusive_result": {
       "type": "object",
-      "description": "許可された情報では結果を判定できない診断。",
+      "description": "許可された情報だけでは判定できない場合、または再確認・再修正が同じ状態を往復して収束できない場合の診断。",
       "additionalProperties": false,
       "required": [
         "issue_id",

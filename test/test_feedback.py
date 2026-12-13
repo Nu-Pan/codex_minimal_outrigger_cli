@@ -844,6 +844,24 @@ def test_feedback_prompts_preserve_unicode_line_separators_in_json(
     assert f"```json\n{issue}\n```" in remediate.prompt
 
 
+def test_feedback_normalization_limits_identity_to_supplied_candidates(
+    feedback_prompt_directory: Path,
+) -> None:
+    """同一性だけを読み取り専用で判断し、候補検索用の情報は根拠から除く。"""
+    candidate = {"candidate_id": "fbi_" + "a" * 26}
+    request = _build_canonical_normalize_parameter(
+        "{}", json.dumps([candidate]), feedback_prompt_directory
+    )
+    assert request.file_access_mode == FileAccessMode.READONLY
+    assert not request.enable_feedback_reporting
+    prompt = request.prompt
+    assert prompt is not None
+    assert "比較対象は提示された既存候補だけ" in prompt
+    assert "重複判定ヒントを同一性の根拠に使わない" in prompt
+    assert "`existing_issue_id` をその候補の issue ID と完全一致" in prompt
+    assert "cmoc_feedback.submit_observation" not in prompt
+
+
 def test_feedback_normalization_preserves_json_and_excludes_search_hint(
     feedback_prompt_directory: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -958,6 +976,10 @@ def test_complete_prompt_includes_feedback_instruction_exactly_once(
     assert "再発を防止する" in criteria
     assert "反復的な浪費を減らす" in criteria
     assert "外部挙動を左右する人間意図を確定する" in criteria
+    assert "realization の作業中" in criteria
+    assert "要求同士が矛盾している" in criteria
+    assert "要求を実現できない" in criteria
+    assert "外部挙動を左右する人間意図の選択が必要" in criteria
 
     procedure = fundamental_policy.split("## 報告手順", 1)[1].split("\n# ", 1)[0]
     assert [line for line in procedure.splitlines() if line.startswith("**")] == [
@@ -986,6 +1008,9 @@ def test_feedback_remediate_builder_disables_reporting(
     assert "cmoc_feedback.submit_observation" not in prompt
     assert "# feedback observation reporting" not in prompt
     assert "報告手順" not in prompt
+    assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
+    assert "前回の判定とその根拠" in prompt
+    assert "同じ修正を繰り返さない" in prompt
     assert prompt.count("# realization policy\n") == 1
     assert "報告形式の指定がある場合はそれに従う" in prompt
     assert "この報告規則は realization policy よりも優越する" not in prompt
@@ -994,6 +1019,7 @@ def test_feedback_remediate_builder_disables_reporting(
     assert "すでに解消していた場合は `already_resolved`" in prompt
     assert "観測時点で報告対象であり、現在も残っている問題だけを修正対象" in prompt
     scope = prompt.split("# scope\n", 1)[1].split("</cmoc_block>", 1)[0]
+    assert "別の issue を探したり修正したりしない" in scope
     assert (
         "入力 issue の解消手段は、spec file と realization file の編集に限る" in scope
     )
@@ -1080,6 +1106,47 @@ def test_feedback_remediation_schema_checks_partial_fix_verification() -> None:
         assert validate(output, schema), checks
         result["changed_paths"] = ["README.md"]
         assert validate(output, schema) is accept_changes, checks
+
+
+@pytest.mark.parametrize("status", ["fixed", "human_required"])
+def test_feedback_remediation_schema_checks_all_verifications(status: str) -> None:
+    """長い command と 9 件以上の検証を記録でき、末尾の不合格も見落とさない。"""
+    schema = oracle_schema_path("feedback", "report", "remediate_issue.json")
+    validate = feedback_report_module._structured_output_matches_schema
+    output = _remediation_output("fbi_" + "a" * 26, status)
+    result = output["result"]
+    result["changed_paths"] = ["spec/feature.md", "src/feature.py"]
+    checks = [
+        {"method": f"pytest test/test_{i}.py", "status": "passed", "summary": "合格"}
+        for i in range(9)
+    ]
+    checks[0]["method"] = "pytest " + " ".join(f"test/test_{i}.py" for i in range(100))
+    result["verification"] = checks
+    assert validate(output, schema)
+    checks[-1].update(status="failed", summary="テスト失敗")
+    assert not validate(output, schema)
+    if status == "human_required":
+        result["changed_paths"] = []
+        assert validate(output, schema)
+
+
+def test_feedback_remediation_schema_rejects_blank_explanations() -> None:
+    """空白だけの判定理由、人間への依頼、根拠、検証記録を拒否する。"""
+    schema = oracle_schema_path("feedback", "report", "remediate_issue.json")
+    validate = feedback_report_module._structured_output_matches_schema
+    output = _remediation_output("fbi_" + "a" * 26, "human_required")
+    result = output["result"]
+    assert validate(output, schema)
+    for record, fields in (
+        (result, ("reason", "human_action")),
+        (result["current_evidence"][0], ("path", "location", "finding")),
+        (result["verification"][0], ("method", "summary")),
+    ):
+        for field in fields:
+            original = record[field]
+            record[field] = " \t\n　"
+            assert not validate(output, schema), field
+            record[field] = original
 
 
 def test_feedback_processing_versions_hash_canonical_builders() -> None:
