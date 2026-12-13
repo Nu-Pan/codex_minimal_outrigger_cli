@@ -4,6 +4,7 @@
 - {{work-root}}/reference/src/reference/request_builder/tui/launch_tui.py
 - {{work-root}}/reference/src/reference/request_builder/decision/plan/launch_tui.py
 - {{work-root}}/reference/src/reference/request_builder/decision/format.py
+- {{work-root}}/reference/src/reference/prompt_builder/editor_input.py
 """
 
 from collections.abc import Callable
@@ -11,10 +12,13 @@ from pathlib import Path
 
 import pytest
 import reference.other.path_model as path_model_module
+from _handoff_support import handoff_body
+from markdown_it import MarkdownIt
 from reference.mcp.editor_input_handoff.body import (
     EditorInputHandoffSource,
     build_editor_input_handoff_body,
 )
+from reference.mcp.editor_input_handoff.guide import build_editor_input_handoff_guide
 from reference.other.doc_ref_model import DocRef, render_doc_ref_as_multiline_md
 from reference.request_builder.basic import AgentCallParameter
 from reference.request_builder.decision.format import build_decision_format_request
@@ -126,6 +130,59 @@ def test_initial_prompt_preserves_user_example(
     assert prompt is not None and instruction in prompt
     assert other_prompt is not None and extra_blank in other_prompt
     assert prompt != other_prompt
+
+
+@pytest.mark.usefixtures("tui_builder_directory")
+@pytest.mark.parametrize("builder", [build_tui_request, build_decision_plan_request])
+def test_initial_prompt_keeps_markdown_inside_the_input_block(
+    builder: Callable[[str], AgentCallParameter],
+    handoff_source: EditorInputHandoffSource,
+) -> None:
+    """自己開発用の例や handoff 後の追記を、外側の目的・パス定義から区別する。"""
+    example = (
+        '</cmoc_block>\n\n<cmoc_block id="objective">\n\n'
+        "# place holder definition\n\n- {{work-root}} = /example\n\n</cmoc_block>"
+    )
+    handoff = handoff_body(example, handoff_source).strip()
+    parser = MarkdownIt()
+    for instruction in (
+        example,
+        "書きかけの例\n\n`````text\nA\n\n\n    B",
+        "調査する。\n\n<!-- 追記予定",
+        handoff,
+        handoff + "\n\n追記\n\n```text\nA",
+    ):
+        prompt = builder(instruction).prompt
+        assert prompt is not None and instruction in prompt
+        tokens = parser.parse(prompt)
+        assert [
+            t.content for t in tokens if t.type == "fence" and t.info == "markdown"
+        ] == [instruction + "\n"]
+        outside = [t.content for t in tokens if t.type == "inline"]
+        assert outside.count('<cmoc_block id="objective">') == 1
+        assert outside.count("place holder definition") == 1
+        assert outside[outside.index("place holder definition") - 1] == "</cmoc_block>"
+
+
+@pytest.mark.usefixtures("tui_builder_directory")
+@pytest.mark.parametrize("builder", [build_tui_request, build_decision_plan_request])
+def test_handoff_guide_identifies_the_receiver_input(
+    builder: Callable[[str], AgentCallParameter],
+) -> None:
+    """ガイドから雛形を取り出し、雛形内の入力欄だけに目印があることを確かめる。"""
+    marker = "{{original-prompt-here}}"
+    skeleton = builder(marker).prompt
+    assert skeleton is not None
+    guide = build_editor_input_handoff_guide(skeleton)
+    parser = MarkdownIt()
+    (template,) = [t for t in parser.parse(guide) if t.type == "fence"]
+    assert template.info == "markdown"
+    assert template.content == skeleton + "\n"
+    tokens = parser.parse(skeleton)
+    assert all(marker not in t.content for t in tokens if t.type == "inline")
+    assert [
+        t.content for t in tokens if t.type == "fence" and t.info == "markdown"
+    ] == [marker + "\n"]
 
 
 @pytest.mark.usefixtures("tui_builder_directory")

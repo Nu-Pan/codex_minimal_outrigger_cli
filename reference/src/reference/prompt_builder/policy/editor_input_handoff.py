@@ -37,7 +37,8 @@ def build_editor_input_handoff_policy() -> tuple[PlaceholderMap, SDHeader]:
                     "tool を利用できない場合や、ガイド取得・上書きに失敗した場合の代替手段として sandbox escalation を要求してはならない",
                 ),
                 supplemental=(
-                    "`overwrite` に渡した項目は、MCP が送信元情報とともに Markdown 本文へまとめ、受信先のエディタ入力を置き換えます。受信先で入力が確定すると、その内容がガイドの雛形の `{{original-prompt-here}}` に示された位置へ組み込まれます。",
+                    "`overwrite` に渡した項目は、MCP が送信元情報とともに Markdown 本文へまとめ、受信先のエディタ入力を置き換えます。",
+                    "受信先で入力が確定すると、ガイドで示した入力欄に依頼本文が Markdown のコードブロックとして組み込まれます。",
                     "上書きの成功は、受信先の入力確定を意味しません。",
                 ),
             ),

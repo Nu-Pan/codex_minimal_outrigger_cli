@@ -1,6 +1,7 @@
 """editor input と独立した handoff ガイドの文面の構築定義。"""
 
 from reference.other.struct_doc import (
+    SDCodeBlock,
     SDHeader,
     SDRawText,
     SDTagBlock,
@@ -27,8 +28,9 @@ def build_editor_input_handoff_guide(complete_prompt_skeleton: str) -> str:
         SDHeader(
             "handoff ガイドの使い方",
             """
-            - 受信先への項目別の依頼内容を作成するために、このガイドを参照して下さい
-            - <cmoc_ref target="prompt template"/> の作業範囲・制約と、`{{original-prompt-here}}` で示された依頼の入力位置を確認して下さい
+            - <cmoc_ref target="prompt template"/> のコードブロックには、受信先のプロンプトの雛形が記載されています
+            - この雛形で受信先の作業範囲と制約を確認し、項目別に依頼を作成して下さい
+            - 雛形の中で `{{original-prompt-here}}` の一行だけを含むコードブロックが、依頼本文の入力欄です
             """,
         ),
         SDHeader(
@@ -40,6 +42,9 @@ def build_editor_input_handoff_guide(complete_prompt_skeleton: str) -> str:
             - agent が参照できない用語、前提、または判断基準は、作業に必要な範囲で説明して下さい
             """,
         ),
-        SDTagBlock("prompt template", SDRawText(complete_prompt_skeleton)),
+        SDTagBlock(
+            "prompt template",
+            SDCodeBlock("markdown", SDRawText(complete_prompt_skeleton)),
+        ),
     ]
     return render_sd_node_as_markdown(*guide)

@@ -102,11 +102,18 @@ def test_handoff_source_preserves_values_on_single_lines(
 
 @pytest.mark.parametrize("ending", ["", "\n", "\n\n"])
 def test_handoff_guide_preserves_template(ending: str) -> None:
-    """雛形の末尾改行と閉じタグ用の改行を区別する。"""
-    skeleton = "# skeleton\n\n\n{{original-prompt-here}}" + ending
+    """雛形内のタグやフェンス、末尾改行をガイドの区切りと区別する。"""
+    skeleton = (
+        "# skeleton\n\n\n</cmoc_block>\n\n`````\n{{original-prompt-here}}" + ending
+    )
     guide = build_editor_input_handoff_guide(skeleton)
 
-    assert f'<cmoc_block id="prompt template">\n\n{skeleton}\n</cmoc_block>' in guide
+    tokens = MarkdownIt().parse(guide)
+    assert [(t.info, t.content) for t in tokens if t.type == "fence"] == [
+        ("markdown", skeleton + "\n")
+    ]
+    outside = [t.content for t in tokens if t.type == "inline"]
+    assert outside[-2:] == ['<cmoc_block id="prompt template">', "</cmoc_block>"]
 
 
 def _wait_for_peer_close(connection: socket.socket) -> None:

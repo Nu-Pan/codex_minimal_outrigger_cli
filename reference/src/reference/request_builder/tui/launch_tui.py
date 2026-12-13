@@ -2,13 +2,9 @@
 
 # cmoc
 from reference.other.path_model import AgentCallPathContext, resolve_repo_root
-from reference.other.struct_doc import (
-    SDHeader,
-    SDRawText,
-    SDTagBlock,
-    render_sd_node_as_markdown,
-)
+from reference.other.struct_doc import render_sd_node_as_markdown
 from reference.prompt_builder.complete_prompt import build_complete_prompt
+from reference.prompt_builder.editor_input import build_editor_input_block
 from reference.request_builder.basic import (
     AgentCallParameter,
     FileAccessMode,
@@ -46,12 +42,10 @@ def build_tui_request(
         else AgentCallPathContext(agent_call_cwd=resume.agent_call_cwd)
     )
     if original_prompt is not None:
-        original_prompt_block = SDTagBlock(
-            "original_prompt",
-            SDHeader(
-                "オリジナルプロンプト",
-                SDRawText(original_prompt),
-            ),
+        original_prompt_block = build_editor_input_block(
+            block_id="original_prompt",
+            title="オリジナルプロンプト",
+            original_prompt=original_prompt,
         )
         complete_prompt = build_complete_prompt(
             task=f"""

@@ -2,13 +2,9 @@
 
 # cmoc
 from reference.other.path_model import AgentCallPathContext, resolve_repo_root
-from reference.other.struct_doc import (
-    SDHeader,
-    SDRawText,
-    SDTagBlock,
-    render_sd_node_as_markdown,
-)
+from reference.other.struct_doc import render_sd_node_as_markdown
 from reference.prompt_builder.complete_prompt import build_complete_prompt
+from reference.prompt_builder.editor_input import build_editor_input_block
 from reference.request_builder.basic import (
     AgentCallParameter,
     FileAccessMode,
@@ -52,12 +48,10 @@ def build_decision_plan_request(
     if (user_instruction is None) == (resume is None):
         raise ValueError("specify exactly one of user_instruction and resume")
     elif user_instruction is not None:
-        original_user_instruction = SDTagBlock(
-            "original_user_instruction",
-            SDHeader(
-                "ユーザー指示",
-                SDRawText(user_instruction),
-            ),
+        original_user_instruction = build_editor_input_block(
+            block_id="original_user_instruction",
+            title="ユーザー指示",
+            original_prompt=user_instruction,
         )
         path_context = AgentCallPathContext.for_worktree_root(
             resolve_repo_root(), kind="main"
