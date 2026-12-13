@@ -133,6 +133,11 @@ def test_decision_plan_separates_formatting_from_the_proposal(
     assert formatting.agent_call_cwd == proposal.agent_call_cwd == tui_builder_directory
     assert formatting.file_access_mode == FileAccessMode.DECISION_WRITE
     assert formatting.enable_decision_validation_mcp is True
+    assert formatting.prompt is not None
+    assert "作業開始時点の decision 全体を基準" in formatting.prompt
+    assert "別ファイルの参照や表記を変更しない参照" in formatting.prompt
+    assert "その判断に依存する変更をすべて見送り" in formatting.prompt
+    assert "`status` が `ok` かつ `problems` が空配列" in formatting.prompt
     assert proposal.file_access_mode == FileAccessMode.DECISION_PLAN
     assert proposal.enable_decision_validation_mcp is False
     assert "decision, reference, spec は書き込み禁止" in proposal.prompt

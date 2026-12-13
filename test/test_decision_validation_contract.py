@@ -1,11 +1,19 @@
-"""decision 検証 MCP の入出力契約を検証する。検証器・stdio 通信は対象外。"""
+"""decision 検証 MCP の公開定義を検証する。検証器・stdio 通信は対象外。"""
 
 import pytest
 from jsonschema.validators import Draft202012Validator
 from reference.mcp.decision_validation import (
+    VALIDATION_TOOL_DESCRIPTION,
     VALIDATION_TOOL_INPUT_SCHEMA,
     VALIDATION_TOOL_OUTPUT_SCHEMA,
 )
+
+
+def test_validation_describes_the_limits_of_the_current_state_check():
+    """現在の形式検証に合格しても、修正による参照先の変化は検出できない。"""
+    description = VALIDATION_TOOL_DESCRIPTION
+    assert "保存済みの最新内容" in description
+    assert "修正前後で決定内容や参照先が保たれているかは検査しない" in description
 
 
 def test_decision_validation_schemas_are_valid():

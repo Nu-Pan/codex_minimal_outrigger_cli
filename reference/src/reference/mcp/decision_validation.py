@@ -31,6 +31,7 @@ VALIDATION_TOOL_DESCRIPTION = r"""
 - すべての参照は、形式が正しい実在する見出しの ID に一意に解決できること
 
 決定内容の意味の妥当性、SPC 参照、外部リンクは検査しない。
+修正前後で決定内容や参照先が保たれているかは検査しない。
 """
 
 VALIDATION_TOOL_ANNOTATIONS: dict[str, bool] = {

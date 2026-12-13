@@ -154,11 +154,31 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     assert "reference, spec, realization は読み書き禁止" in prompt
     assert "Git metadata は配置先によらず変更禁止" in prompt
     assert "`{{work-root}}/decision/**/*.md`" in prompt
-    assert "# decision policy" in prompt
-    assert "参照用 ID は decision 全体で一意" in prompt
+    policy = prompt.split("# decision policy\n", 1)[1].split(
+        '<cmoc_block id="objective">', 1
+    )[0]
+    assert "参照用 ID は decision 全体で一意" in policy
+    assert "最初に検証 MCP で decision 全体を検証" in policy
+    assert "形式違反が報告された場合に限り修正" in policy
+    assert "作業開始時点の decision 全体を基準" in policy
+    # 重複 ID の片方を振り直すだけで、本文を変えずに参照先を選べてしまう。
+    assert "新旧の ID に関係する decision 内のすべての参照を一体" in policy
+    assert "別ファイルの参照や表記を変更しない参照" in policy
+    assert "何を指すようになるかを修正前に確認" in policy
+    assert "修正後も同じ決定事項を指す" in policy
+    # 新規採番でも、参照切れの ID を無関係な見出しに割り当ててはいけない。
+    assert "ID の新規付与" in policy
+    assert "重複や参照切れ" in policy
+    assert (
+        "修正前の decision だけで意図された参照先を一意に特定できる場合に限り" in policy
+    )
+    assert "決定内容や参照先の推測が必要" in policy
+    assert "その判断に依存する変更をすべて見送り、独立して行える修正" in policy
+    assert "検証 MCP の合格を、参照先を選ぶ根拠にしてはいけない" in policy
     # 検証 MCP の引数と応答の形式は test_decision_validation_contract.py で検査する。
     objective = _objective_section(prompt)
     assert "decision file すべて" in objective
+    assert "決定内容と参照先を保ち" in objective.split("# scope", 1)[0]
     assert f"`{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}`" in objective
     assert (
         "検証 MCP が指摘した形式違反と、それに関連する decision 内の参照に限定"
@@ -166,14 +186,13 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     )
     assert "最後の修正後に検証 MCP を実行" in objective
     assert "`status` が `ok` かつ `problems` が空配列" in objective
-    assert "変更が不要な場合も検証 MCP を実行" in objective
+    assert "一部だけを修正した場合も" in objective
     assert "決定内容と意味" in objective
     assert "一意で形式が正しい既存 ID を保持" in objective
     assert "修正したファイルと ID" in objective
-    assert (
-        "決定内容や参照先を推測しなければ修正できない箇所は、そのまま残し" in objective
-    )
-    assert "場所と理由を未解消として報告" in objective
+    assert "問題ごとに該当箇所（関係する見出しや参照を含む）" in objective
+    assert "未解消の理由" in objective
+    assert "検証結果を取得できない" in objective
     assert "合格を確認できなかった場合は、作業が未完了" in objective
     assert "決定事項の追加・削除" in objective.split("# non-goals", 1)[1]
     assert "コマンドまたはスクリプトで機械的に検証" not in prompt
