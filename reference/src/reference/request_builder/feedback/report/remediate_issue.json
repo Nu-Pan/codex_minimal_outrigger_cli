@@ -41,13 +41,12 @@
     },
     "changed_path": {
       "type": "string",
-      "pattern": "^[\\s\\S]{1,1024}$",
+      "pattern": "^[\\s\\S]+$",
       "description": "spec file・realization file の net 差分を表す正規化済み `{{work-root}}` 相対 path。"
     },
     "changed_paths_required": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 64,
       "items": {
         "$ref": "#/$defs/changed_path"
       },
