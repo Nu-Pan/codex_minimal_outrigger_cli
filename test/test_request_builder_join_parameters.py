@@ -154,7 +154,11 @@ def test_join_preserves_reference_intent_from_both_branches(
     """同じ ID が別の項目を指す場合も、編集できない参照元を考慮して選択させる。"""
     prompt = join_request.prompt
     assert prompt is not None
+    assert "調査範囲内で読み取りを許された参照元に限る" in _policy(
+        prompt, "reference integrity"
+    )
     policy = _policy(prompt, "conflict resolution")
+    assert "調査範囲内で読み取りを許されたものがマージ前の各 branch" in policy
     assert "マージ前の各 branch で何を指していたかを確認" in policy
     assert "編集できない参照元も含め、両 branch の参照の意図を保てる" in policy
     assert "解決方法だけを妥当とする" in policy

@@ -63,8 +63,8 @@ def build_merge_conflict_resolution_request(
                 what_is_this="競合の解決と検証に関する規定を以下に示す",
                 require=(
                     "両 branch の両立可能な変更を保持しながら、編集対象の競合を可能な限り多く解決すること",
-                    "spec の編集で影響を受ける参照が、マージ前の各 branch で何を指していたかを確認すること",
-                    "編集できない参照元も含め、両 branch の参照の意図を保てる解決方法だけを妥当とすること",
+                    "spec の編集で影響を受ける参照のうち、調査範囲内で読み取りを許されたものがマージ前の各 branch で何を指していたかを確認すること",
+                    "確認対象のうち編集できない参照元も含め、両 branch の参照の意図を保てる解決方法だけを妥当とすること",
                     "編集対象の競合に妥当な解決方法が複数ある場合、両 branch の変更を踏まえ、自身の裁量でそのうち 1 つを選択・反映すること",
                     "未解決のまま残す競合がある場合も、その解決方法に依存しない作業だけを可能な限り進め、部分成果を残すこと",
                     "可能な限り、検証・テストに合格する状態にすること",
@@ -119,6 +119,7 @@ def build_merge_conflict_resolution_request(
         },
         cmoc_basic_instruction=True,
         reference_policy=True,
+        reference_integrity_policy=True,
         spec_policy=True,
         realization_policy=True,
         routing_policy=True,

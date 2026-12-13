@@ -81,12 +81,16 @@ def _build_decision_apply_request_impl(
             """,
         ),
     )
-    # 同期元・同期先の名前を解決する
+    # 同期元の差分と、影響を確認する参照元の範囲を区別する。
     match step_name:
         case "to_spec":
             apply_from = "decision, reference"
             apply_to = "spec"
-            impact_criterion = "decision の変更が spec 内の既存の参照に及ぼす影響も確認し、周辺との整合性が取れていること"
+            reference_scope = (
+                "decision の変更については spec、"
+                "spec の編集については decision, reference, spec に限る。"
+                "realization 内の参照は対象外とする"
+            )
             file_access_mode = FileAccessMode.SPEC_WRITE
             spec_policy = True
             realization_policy = False
@@ -94,7 +98,9 @@ def _build_decision_apply_request_impl(
         case "to_realization":
             apply_from = "decision, reference, spec"
             apply_to = "realization"
-            impact_criterion = "変更への追従によって発生する周辺への影響についても整合性が取れていること"
+            reference_scope = (
+                "decision と spec のどちらの変更についても realization に限る"
+            )
             file_access_mode = FileAccessMode.REALIZATION_WRITE
             spec_policy = False
             realization_policy = True
@@ -110,11 +116,14 @@ def _build_decision_apply_request_impl(
         - {apply_to} すべてが修正対象である
         - 「{apply_from} の今回の変更箇所」と直接対応しない {apply_to} も、同期に必要であれば修正してよい
         - reference の差分のうち decision から委ねられていない箇所は {apply_to} に反映する対象ではない
+        - 変更の影響を確認する参照元は、{reference_scope}
         """,
         completion_criteria=f"""
         - {decision_apply_change.ref_tag} が示す始点と終点の commit で、その時点の {apply_from} に属するファイルに範囲を絞り、両者のパスと内容の差分を Git で確認していること
         - 反映対象とした範囲内について、終点の {apply_from} と作業結果の {apply_to} との間に齟齬がないこと
-        - {impact_criterion}
+        - 追従対象の変更は始点と終点の commit で、今回の編集は作業ツリーの編集前後で原文を照合していること
+        - 確認対象の参照元について、差分に現れないファイルも含め、影響を受ける参照の整合性を確認していること
+        - 変更への追従によって発生する周辺への影響についても整合性が取れていること
         - 差分を取得できない場合は失敗として報告し、正常に取得できた空差分とは区別すること
         - 最終応答で、{apply_to} への反映を完了できたかと、実際に行った確認・検証の結果を報告すること
         - {apply_to} を変更しなかった場合は、その理由を示すこと
@@ -127,6 +136,7 @@ def _build_decision_apply_request_impl(
         aux_dynamic_prompt=[decision_apply_change],
         cmoc_basic_instruction=True,
         reference_policy=True,
+        reference_integrity_policy=True,
         spec_policy=spec_policy,
         realization_policy=realization_policy,
         routing_policy=True,

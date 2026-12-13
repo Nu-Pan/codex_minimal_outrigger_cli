@@ -78,6 +78,7 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     for heading in (
         "# cmoc basic instruction",
         "# reference policy",
+        "# reference integrity policy",
         "# spec policy",
         "# realization policy",
         "# routing policy",
@@ -102,7 +103,10 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     assert "このセッションの各規定に反しない範囲で" in task
     assert '<cmoc_ref target="original_prompt"/> の要求を満たすこと' in task
     assert "作業範囲はユーザーの依頼に従い、各規定を根拠に広げてはいけない" in scope
-    assert "spec policy と realization policy は、その作業範囲内で適用する" in scope
+    assert (
+        "reference integrity policy、spec policy、realization policy は、その作業範囲内で適用する"
+        in scope
+    )
     assert "# completion criteria" not in objective
     assert "# non-goals" not in objective
     assert complete_prompt.index('<cmoc_block id="objective">') < (

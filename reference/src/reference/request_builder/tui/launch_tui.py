@@ -53,7 +53,7 @@ def build_tui_request(
             """,
             scope="""
             - 作業範囲はユーザーの依頼に従い、各規定を根拠に広げてはいけない
-            - spec policy と realization policy は、その作業範囲内で適用すること
+            - reference integrity policy、spec policy、realization policy は、その作業範囲内で適用すること
             """,
             file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
             path_context=path_context,
@@ -61,6 +61,7 @@ def build_tui_request(
             aux_dynamic_prompt=[original_prompt_block],
             cmoc_basic_instruction=True,
             reference_policy=True,
+            reference_integrity_policy=True,
             spec_policy=True,
             realization_policy=True,
             routing_policy=True,

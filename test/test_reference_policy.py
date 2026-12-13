@@ -74,6 +74,7 @@ def test_reference_policy_is_selected_independently(
     assert headings.count("# reference policy") == bool(reference_policy)
     assert headings.count("# cmoc basic instruction") == cmoc_basic_instruction
     assert not set(headings) & {
+        "# reference integrity policy",
         "# spec policy",
         "# realization policy",
         "# routing policy",
@@ -96,22 +97,53 @@ def test_reference_policy_is_selected_independently(
         assert (requirement in rendered) == bool(reference_policy)
 
 
-def test_spec_policy_preserves_reference_intent_within_scope(prompt_repository):
+@pytest.mark.parametrize("reference_integrity_policy", [False, True])
+def test_reference_integrity_is_independent_of_editing_policies(
+    prompt_repository, reference_integrity_policy
+):
+    """参照の確認基準と、形式・編集の規定は互いを自動で有効化しない。"""
+    prompt = build_complete_prompt(
+        task="参照の整合性を確認すること",
+        file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
+        path_context=AgentCallPathContext(agent_call_cwd=prompt_repository),
+        reference_integrity_policy=reference_integrity_policy,
+        spec_policy=not reference_integrity_policy,
+        realization_policy=not reference_integrity_policy,
+    )
+    rendered = render_sd_node_as_markdown(*prompt)
+    assert (
+        rendered.count("# reference integrity policy\n") == reference_integrity_policy
+    )
+    assert "# reference policy\n" not in rendered
+    for heading in ("# spec policy", "# realization policy"):
+        assert rendered.count(heading) == (not reference_integrity_policy)
+
+
+def test_reference_integrity_preserves_intent_within_scope(prompt_repository):
     """見出しの編集に伴い、変更しない参照の意味も変わり得ることを扱う。"""
     prompt = build_tui_request("spec の見出しを整理すること").prompt
     assert prompt is not None
-    policy = prompt.split("# spec policy\n", 1)[1].split("\n# ", 1)[0]
-    state, references = policy.split("spec の編集で影響を受ける参照の扱い", 1)
+    state = prompt.split("# spec policy\n", 1)[1].split("\n# ", 1)[0]
     assert "見出しを改題するとき、見出し単位で項目を移動するとき" in state
     assert "既存の一意な ID を引き継ぐ" in state
+    assert "realization を spec の根拠にしてはいけない" in state
+    references = prompt.split("# reference integrity policy\n", 1)[1]
+    references = references.split("\n# ", 1)[0]
     required, prohibited = references.split("**禁止**", 1)
+    # 調査できるが編集できない参照元と、確認対象外の参照元を区別する。
+    assert "調査範囲内で読み取りを許された参照元に限る" in required
+    assert "編集できない参照元では、元の記述のまま意図した項目を指せる" in required
+    assert (
+        "対象外の参照元を確認済みと扱ったり、その確認を作業の完了条件にしたり"
+        in prohibited
+    )
     # 統合・分割・削除時に参照元を取り残さず、新規採番で参照切れの意味を変えない。
     assert "新設・変更・削除" in required
     assert "見出しと新旧の ID に関係するすべての参照を一体" in required
-    assert "別ファイルの参照や、編集できない参照、表記を変えない参照" in required
+    assert "別ファイルの参照や表記を変えない参照" in required
     assert "何を指すようになるかを編集前に確認" in required
-    assert "ID の重複や参照切れ" in required
-    assert "編集前の原文から既存の参照の意図を特定" in required
+    assert "ID の重複や参照切れがあっても、参照先を推測で決めてはいけない" in prohibited
+    assert "変更前の原文から既存の参照の意図を特定" in required
     assert "編集後もその意図を保つ" in required
     assert "参照先の変更や参照の削除" in required
     assert "その根拠と、必要な編集がすべて許されていることを確認" in required
@@ -125,18 +157,23 @@ def test_spec_policy_preserves_reference_intent_within_scope(prompt_repository):
 
 
 @pytest.mark.parametrize(
-    ("build_request", "reference_enabled", "decision_validation_enabled"),
+    ("build_request", "reference_policies", "decision_validation_enabled"),
     [
-        pytest.param(lambda root: build_tui_request("task"), True, False, id="tui"),
+        pytest.param(
+            lambda root: build_tui_request("task"),
+            ("reference", "reference integrity"),
+            False,
+            id="tui",
+        ),
         pytest.param(
             lambda root: build_decision_plan_request("task"),
-            True,
+            ("reference",),
             False,
             id="decision-plan",
         ),
         pytest.param(
             lambda root: build_decision_format_request(root, command="plan"),
-            False,
+            (),
             True,
             id="decision-format",
         ),
@@ -144,7 +181,7 @@ def test_spec_policy_preserves_reference_intent_within_scope(prompt_repository):
             lambda root: build_decision_apply_spec_request(
                 "before", "after", root / "run"
             ),
-            True,
+            ("reference", "reference integrity"),
             False,
             id="decision-apply-spec",
         ),
@@ -152,7 +189,7 @@ def test_spec_policy_preserves_reference_intent_within_scope(prompt_repository):
             lambda root: build_decision_apply_realization_request(
                 "before", "after", root / "run"
             ),
-            True,
+            ("reference", "reference integrity"),
             False,
             id="decision-apply-realization",
         ),
@@ -160,7 +197,7 @@ def test_spec_policy_preserves_reference_intent_within_scope(prompt_repository):
             lambda root: build_realization_refactor_request(
                 root / "run/src/example.py", root / "run"
             ),
-            True,
+            ("reference",),
             False,
             id="realization-refactor",
         ),
@@ -171,13 +208,13 @@ def test_spec_policy_preserves_reference_intent_within_scope(prompt_repository):
                 merge_worktree=root,
                 worktree_kind="any",
             ),
-            True,
+            ("reference", "reference integrity"),
             False,
             id="merge-conflict",
         ),
         pytest.param(
             lambda root: build_primary_report_review_request(root / "report.md", root),
-            True,
+            ("reference",),
             False,
             id="primary-report-review",
         ),
@@ -185,32 +222,33 @@ def test_spec_policy_preserves_reference_intent_within_scope(prompt_repository):
             lambda root: build_feedback_issue_normalization_request(
                 "{}", "[]", root / "run"
             ),
-            True,
+            ("reference",),
             False,
             id="feedback-normalize",
         ),
         pytest.param(
             lambda root: build_feedback_issue_remediation_request("{}", root / "run"),
-            True,
+            ("reference", "reference integrity"),
             False,
             id="feedback-remediate",
         ),
         pytest.param(
-            build_quota_availability_probe_request, False, False, id="quota-probe"
+            build_quota_availability_probe_request, (), False, id="quota-probe"
         ),
     ],
 )
 def test_request_builders_select_reference_policy_and_decision_validation(
-    prompt_repository, build_request, reference_enabled, decision_validation_enabled
+    prompt_repository, build_request, reference_policies, decision_validation_enabled
 ):
     """参照規定を重複なく選択し、decision 形式修正だけに検証 MCP を提供する。"""
     request = build_request(prompt_repository)
-    assert request.prompt.count("# reference policy\n") == reference_enabled
+    for name in ("reference", "reference integrity"):
+        count = request.prompt.count(f"# {name} policy\n")
+        assert count == (name in reference_policies)
     edits_spec = request.file_access_mode in {
         FileAccessMode.SPEC_WRITE,
         FileAccessMode.SPEC_AND_REALIZATION_WRITE,
     }
     assert request.prompt.count("# spec policy\n") == edits_spec
-    assert request.prompt.count("spec の編集で影響を受ける参照の扱い") == edits_spec
     assert "referenece format" not in request.prompt
     assert request.enable_decision_validation_mcp is decision_validation_enabled

@@ -16,7 +16,7 @@ from .policy.feedback_reporting import build_feedback_reporting_policy
 from .policy.file_access import build_file_access_policy
 from .policy.fundamental import build_fundamental_policy
 from .policy.realization import build_realization_policy
-from .policy.reference import build_reference_policy
+from .policy.reference import build_reference_integrity_policy, build_reference_policy
 from .policy.routing import build_routing_policy
 from .policy.spec import build_spec_policy
 
@@ -70,6 +70,7 @@ def build_complete_prompt(
     aux_placeholder_def: PlaceholderMap = dict(),
     cmoc_basic_instruction: bool = False,
     reference_policy: bool = False,
+    reference_integrity_policy: bool = False,
     spec_policy: bool = False,
     realization_policy: bool = False,
     routing_policy: bool = False,
@@ -85,6 +86,8 @@ def build_complete_prompt(
         completion_criteria: agent call 終了後に検証可能な call 固有の状態。
         non_goals: 逸脱が予想される隣接作業のうち call 固有の対象外。
         reference_policy: 情報源への参照形式を定める文面を含めるか。
+        reference_integrity_policy: 変更の影響を受ける参照の確認・修正基準を含めるか。
+        spec_policy: spec が満たすべき状態を定める文面を含めるか。
         realization_policy: realization が満たすべき状態とその確認方法を含めるか。
         routing_policy: repository 内の参照先を選ぶ routing 文面を含めるか。
         enable_document_search_mcp: その call で文書検索 MCP を有効にするか。
@@ -178,6 +181,11 @@ def build_complete_prompt(
     # NOTE
     #   指定された通りに規定の有効・無効を反映する。
     #   依存先規定の自動注入みたいな余計なことはしない
+    if reference_integrity_policy:
+        _append(
+            full_prompt,
+            build_reference_integrity_policy(),
+        )
     if spec_policy:
         _append(
             full_prompt,

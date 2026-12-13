@@ -198,6 +198,7 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     assert "コマンドまたはスクリプトで機械的に検証" not in prompt
     for heading in (
         "# reference policy",
+        "# reference integrity policy",
         "# spec policy",
         "# realization policy",
         "# routing policy",
@@ -252,14 +253,26 @@ def test_decision_apply_builder_passes_commit_references(
     objective = _objective_section(parameter.prompt)
     assert "# task" in objective
     assert f"{source} の変更を {target} に反映" in objective
-    assert "# scope" in objective
-    assert f"{target} すべてが修正対象" in objective
-    assert "# completion criteria" in objective
-    assert f"終点の {source} と作業結果の {target} との間に齟齬がない" in objective
-    assert ("decision の変更が spec 内の既存の参照に及ぼす影響も確認" in objective) == (
-        target == "spec"
-    )
-    assert "必要な確認・検証が残った場合は、未完了の範囲と理由を示す" in objective
+    scope, criteria = objective.split("# scope", 1)[1].split("# completion criteria", 1)
+    assert f"{target} すべてが修正対象" in scope
+    # Git 差分を取る同期元と、影響を確認する参照元の範囲は異なる。
+    assert parameter.prompt.count("# reference integrity policy\n") == 1
+    for instruction in (
+        "変更の影響を確認する参照元は、decision の変更については spec、",
+        "spec の編集については decision, reference, spec に限る",
+        "realization 内の参照は対象外",
+    ):
+        assert (instruction in scope) == (target == "spec")
+    assert (
+        "変更の影響を確認する参照元は、decision と spec のどちらの変更についても realization に限る"
+        in scope
+    ) == (target == "realization")
+    assert f"終点の {source} と作業結果の {target} との間に齟齬がない" in criteria
+    assert "追従対象の変更は始点と終点の commit で" in criteria
+    assert "今回の編集は作業ツリーの編集前後で原文を照合" in criteria
+    assert "差分に現れないファイルも含め、影響を受ける参照の整合性" in criteria
+    assert "周辺への影響についても整合性が取れている" in criteria
+    assert "必要な確認・検証が残った場合は、未完了の範囲と理由を示す" in criteria
     assert f"# {target} policy" in parameter.prompt
     assert parameter.prompt.count("# realization policy\n") == (target == "realization")
     assert ("変更後の検証と報告" in parameter.prompt) == (target == "realization")

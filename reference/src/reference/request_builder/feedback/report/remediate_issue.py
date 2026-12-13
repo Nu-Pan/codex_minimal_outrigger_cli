@@ -80,7 +80,7 @@ def build_feedback_issue_remediation_request(
                 SDHeader(
                     "判定結果に添える検証記録",
                     """
-                    - spec を変更した場合は、decision の要求への適合、変更の影響を受ける参照の整合性、関連する realization との整合性を確認する
+                    - spec を変更した場合は、入力 issue の調査範囲内で、decision の要求への適合、変更の影響を受ける参照の整合性、関連する realization との整合性を確認する
                     - 差分全体に必要な検証を最後の修正後に実行し、すべてに合格した場合だけ差分を残す
                     - 差分を残す場合は、`result.verification` にその検証だけを記録する。必要な検証を一つも省かない
                     - 差分を残さない場合は、`result.verification` に判定の根拠となった command または inspection とその成否を記録する
@@ -119,6 +119,7 @@ def build_feedback_issue_remediation_request(
         ],
         cmoc_basic_instruction=True,
         reference_policy=True,
+        reference_integrity_policy=True,
         spec_policy=True,
         realization_policy=True,
         routing_policy=True,
