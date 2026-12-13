@@ -143,6 +143,30 @@ def test_decision_plan_separates_formatting_from_the_proposal(
         assert heading not in proposal.prompt
 
 
+@pytest.mark.usefixtures("tui_builder_directory")
+def test_decision_plan_requires_investigation_and_evidence() -> None:
+    """調査結果と編集の要否を、根拠をたどれる形で回答するよう求める。"""
+    prompt = build_decision_plan_request(
+        "自動再試行の上限を3回としたい。既にそう決まっているなら変更は不要。"
+    ).prompt
+    assert prompt is not None
+    objective = prompt.split('<cmoc_block id="objective">', 1)[1].split(
+        "</cmoc_block>", 1
+    )[0]
+    task, rest = objective.split("# scope", 1)
+    scope, criteria = rest.split("# completion criteria", 1)
+
+    assert '<cmoc_ref target="original_user_instruction"/>' in task
+    assert "調査し、その結果に基づいて" in task
+    assert "decision, reference の編集プランを提案する" in task
+    assert "decision, reference, spec の原文を調査の根拠とする" in scope
+    assert "調査結果と編集の要否を説明" in criteria
+    assert "根拠とした記述を回答から特定できる" in criteria
+    assert "decision の要求として確定している事項" in criteria
+    assert "spec 上で補われている事項を区別" in criteria
+    assert "判断できなかった点は、調査した範囲とともに示す" in criteria
+
+
 @pytest.mark.parametrize(
     "builder",
     [build_tui_request, build_decision_plan_request],

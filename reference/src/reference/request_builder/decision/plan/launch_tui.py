@@ -1,4 +1,4 @@
-"""`cmoc decision plan` の編集プランの提案と対話再開用のリクエスト。"""
+"""`cmoc decision plan` の調査・編集プランの提案と対話再開用のリクエスト。"""
 
 # cmoc
 from reference.other.path_model import AgentCallPathContext, resolve_repo_root
@@ -21,7 +21,7 @@ def build_decision_plan_request(
     *,
     resume: TuiResumeTarget | None = None,
 ) -> AgentCallParameter:
-    """編集プランの提案・対話を読み取り専用で行うリクエストを構築する。
+    """調査・編集プランの提案・対話を読み取り専用で行うリクエストを構築する。
 
     新規起動時は、`build_decision_format_request` で構築した別の call で
     形式検証に合格してから、ユーザー指示を渡して初回 exec を行う。
@@ -62,14 +62,18 @@ def build_decision_plan_request(
         path_context = AgentCallPathContext(agent_call_cwd=resolve_repo_root())
         complete_prompt = build_complete_prompt(
             task=f"""
-            - {original_user_instruction.ref_tag} で述べられているユーザー要求を実現するのに必要な decision, reference の編集プランを提案すること
+            - {original_user_instruction.ref_tag} の要求に関係する事項を調査し、その結果に基づいて decision, reference の編集プランを提案すること
             """,
             scope="""
-            - あなたの担当は編集プランの提案までであり、編集プランの実行は人間の担当である
+            - 関連する decision, reference, spec の原文を調査の根拠とすること
+            - あなたの担当は調査と編集プランの提案までであり、編集プランの実行は人間の担当である
             """,
             completion_criteria="""
+            - 調査結果と編集の要否を説明し、その根拠とした記述を回答から特定できること
+            - decision の要求として確定している事項と、spec 上で補われている事項を区別していること
+            - 判断できなかった点は、調査した範囲とともに示すこと
             - 第一原理思考に基づいて既存の前提を問い直し、decision, reference をよりシンプルに保てる編集プランであること
-            - decision, reference のうち、ユーザー要求を満たすために編集が必要な箇所と、その編集後の状態を示すこと (どちらも編集不要であれば、その理由を示すこと)
+            - decision, reference のうち、ユーザー要求を満たすために編集が必要な箇所と、その編集後の状態を示すこと
             - 提案した編集によって spec に変更が見込まれる場合は、何がどう変わるかを示すこと (変更が見込まれない場合は、その旨を示すこと)
             - 人間にとって解釈しやすい編集プランの文言になっていること
             - 既存の委任に基づいて reference の変更を spec に反映する場合、または既存の委任自体を変更する場合は、委任元の decision の ID と、委任先の reference の該当箇所を示すこと
