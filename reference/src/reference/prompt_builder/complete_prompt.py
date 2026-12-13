@@ -1,7 +1,10 @@
 """完全 prompt の構築定義。"""
 
+import json
+import re
+
 from reference.other.path_model import AgentCallPathContext
-from reference.other.struct_doc import SDHeader, SDTagBlock
+from reference.other.struct_doc import SDCodeBlock, SDHeader, SDRawText, SDTagBlock
 from reference.request_builder.basic import FileAccessMode
 
 from .basic import PlaceholderMap
@@ -35,6 +38,23 @@ def _merge_placeholder_definitions(
                 f"(name={name}, current={destination[name]}, new={value})"
             )
         destination.setdefault(name, value)
+
+
+def _placeholder_definitions(ph_map: PlaceholderMap) -> SDHeader:
+    """置換値を固定文の整形に通さず、値と定義の区切りを一意に保つ。"""
+    # そのまま一行で読める値だけなら、通常の箇条書きを使う。
+    values = {f"{{{{{name}}}}}": str(value) for name, value in ph_map.items()}
+    title = "place holder definition"
+    if all(re.fullmatch(r"[\w./:-]+", value) for value in values.values()):
+        lines = (f"- {key} = {value}" for key, value in values.items())
+        return SDHeader(title, SDRawText("\n".join(lines)))
+
+    # 改行・空白・Markdown 記号を含む値は、定義全体を一つの規則で読めるようにする。
+    return SDHeader(
+        title,
+        "値の中にあるプレースホルダは再置換しないこと。",
+        SDCodeBlock("json", SDRawText(json.dumps(values, indent=2))),
+    )
 
 
 def build_complete_prompt(
@@ -194,11 +214,6 @@ def build_complete_prompt(
     # placeholder 定義
     # NOTE
     #   特にパスはものすごく変動するので、絶対にプロンプト末尾に置く。
-    full_prompt.append(
-        SDHeader(
-            "place holder definition",
-            "\n".join(f"- {{{{{k}}}}} = {v}" for k, v in ph_map.items()),
-        )
-    )
+    full_prompt.append(_placeholder_definitions(ph_map))
 
     return full_prompt

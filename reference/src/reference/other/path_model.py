@@ -14,9 +14,8 @@
 ## パスの表記例
 
 - ユーザーは `{{repo-root}}` をカレントとして `{{cmoc-root}}/bin/cmoc` を呼び出す
-- `cmoc oracle edit` は main worktree から呼び出され、`{{repo-root}}` を agent call の cwd とする 2 回の `codex exec` を直列に起動する
-- `cmoc realization apply`, `cmoc realization refactor` は `{{repo-root}}` を cmoc process の cwd として呼び出され、run の作業隔離のために `{{run-root}}` を git linked worktree として作成する
-- realization の各 workload が起動する本命の編集用 `codex exec` は `{{run-root}}` を agent call の cwd とする
+- `cmoc decision plan` と `cmoc tui` の初回は所属 repository の main worktree を agent call の cwd とし、再開時は保存済みの cwd を使う
+- `cmoc decision apply` や `cmoc realization refactor` の編集用 agent call は、作業を隔離する linked worktree の `{{run-root}}` を cwd とする
 - 編集 run の自動 join と明示 join の競合解消 call は、session を統合中の run worktree を agent call の cwd とする
 - agent call の call-scoped path context は `AgentCallPathContext` を正本とする
 
@@ -46,7 +45,6 @@ class RootPathPlaceHolder(StrEnum):
     REPO = "{{repo-root}}"
 
     # cmoc が run の隔離作業用に作る linked worktree のルートを指す
-    # 直下に `.git` ファイルを持つ
     RUN = "{{run-root}}"
 
     # AgentCallPathContext.work_root に対応する placeholder
@@ -88,7 +86,7 @@ class AgentCallPathContext:
                 f"(agent_call_cwd={resolved_agent_call_cwd})"
             )
 
-        # 同じ Git metadata 応答から worktree root と main worktree root を決める
+        # 同じ repository の Git metadata から両 root を決める
         work_root, repo_root = _resolve_git_worktree_roots(resolved_agent_call_cwd)
         object.__setattr__(self, "agent_call_cwd", resolved_agent_call_cwd)
         object.__setattr__(self, "work_root", work_root)
@@ -126,7 +124,9 @@ def resolve_real_path(
                 return resolve_repo_root()
             case RootPathPlaceHolder.RUN:
                 if path_context is not None:
-                    return resolve_run_root(path_context.agent_call_cwd)
+                    return _require_linked_worktree(
+                        path_context.work_root, path_context.repo_root
+                    )
                 return resolve_run_root()
             case RootPathPlaceHolder.WORK:
                 if path_context is not None:
@@ -181,73 +181,172 @@ def resolve_cmoc_root(
         raise ValueError("`{{cmoc-root}}` was not found")
 
 
+def _git_output(git_cwd: Path, env: dict[str, str], *args: str) -> bytes:
+    """Git が付けた区切りと path 内の改行を区別できるよう、バイト列で受け取る。"""
+    # 失敗したコマンドの部分出力は使わない。
+    result = subprocess.run(["git", *args], cwd=git_cwd, capture_output=True, env=env)
+    result.check_returncode()
+    return result.stdout
+
+
+def _directory(raw_path: bytes) -> Path:
+    """空の応答や相対 path を process cwd で補完せず拒否する。"""
+    # Git が返した絶対 path だけを正規化する。
+    path = Path(os.fsdecode(raw_path))
+    if not path.is_absolute() or not path.is_dir():
+        raise ValueError(f"Invalid Git directory path: {path!r}")
+    return path.resolve()
+
+
+def _git_search_start(start: Path) -> tuple[Path, Path | None]:
+    """Git を起動する位置と、探索で越えてはいけない最寄りの境界を返す。"""
+    # 未作成の起点や file では、最寄りの既存 directory から探索する。
+    git_cwd = next((path for path in (start, *start.parents) if path.is_dir()), start)
+    for ancestor in (git_cwd, *git_cwd.parents):
+        marker = ancestor / ".git"
+        if marker.is_file():
+            # 通常ファイルは Git の探索を遮る。壊れた gitfile は飛ばさない。
+            with marker.open("rb") as stream:
+                if stream.read(7) == b"gitdir:":
+                    return git_cwd, ancestor
+            git_cwd = ancestor.parent
+        elif marker.is_dir() and any(
+            (marker / name).exists() for name in ("HEAD", "objects", "refs")
+        ):
+            return git_cwd, ancestor
+    return git_cwd, None
+
+
+def _discover_worktree(start: Path, env: dict[str, str]) -> tuple[Path, Path, Path]:
+    """最寄りの worktree とその git dir・common dir を一組として確定する。"""
+    # 内側の metadata が壊れていて Git が親を返す場合も検出する。
+    git_cwd, boundary = _git_search_start(start)
+    if boundary is None:
+        raise ValueError("No Git worktree metadata")
+
+    def query(*fields: str) -> bytes:
+        # rev-parse が末尾に加えた LF だけを除く。
+        data = _git_output(git_cwd, env, "rev-parse", "--path-format=absolute", *fields)
+        if not data.endswith(b"\n"):
+            raise ValueError("Incomplete Git worktree metadata")
+        return data[:-1]
+
+    # 通常は一度で取得する。LF が path に含まれるときだけ各値を個別に取得する。
+    options = ("--show-toplevel", "--absolute-git-dir", "--git-common-dir")
+    data = query(*options)
+    paths = data.split(b"\n")
+    if len(paths) > len(options):
+        paths = [query(option) for option in options]
+        if b"\n".join(paths) != data:
+            raise ValueError("Inconsistent Git worktree metadata")
+    if len(paths) != len(options):
+        raise ValueError("Incomplete Git worktree metadata")
+    work_root, git_dir, common_dir = map(_directory, paths)
+    if work_root != boundary:
+        raise ValueError("Git worktree does not match the nearest repository")
+    return work_root, git_dir, common_dir
+
+
+def _listed_main(work_root: Path, common_dir: Path, env: dict[str, str]) -> Path:
+    """現在の linked worktree が登録された一覧から先頭の path を取得する。"""
+    # 一覧は確定済みの common dir に限定する。先頭の path はまだ候補にすぎない。
+    listing = _git_output(
+        work_root,
+        env,
+        f"--git-dir={common_dir}",
+        "worktree",
+        "list",
+        "--porcelain",
+        "-z",
+    )
+    records = listing.split(b"\0\0")
+    first, _, details = records[0].partition(b"\0")
+    linked = b"worktree " + os.fsencode(work_root) + b"\0"
+    if (
+        records[-1]
+        or not first.startswith(b"worktree ")
+        or not details.startswith(b"HEAD ")
+        or not any(record.startswith(linked) for record in records[1:])
+    ):
+        raise ValueError("Invalid Git worktree list")
+    return _directory(first.removeprefix(b"worktree "))
+
+
+def _is_main_worktree(main: Path, common_dir: Path, env: dict[str, str]) -> bool:
+    """候補が同じ repository の main worktree root か Git に問い合わせる。"""
+    # main 自身であること（worktree 内かつ prefix が空）と、両管理先の一致を検査する。
+    actual = _git_output(
+        main,
+        env,
+        "rev-parse",
+        "--is-inside-work-tree",
+        "--show-prefix",
+        "--path-format=absolute",
+        "--absolute-git-dir",
+        "--git-common-dir",
+    )
+    # 既知の path で応答全体を照合すれば、path 中の LF を分割せずに済む。
+    return actual == os.fsencode(f"true\n\n{common_dir}\n{common_dir}\n")
+
+
+def _main_worktree(work_root: Path, common_dir: Path, env: dict[str, str]) -> Path:
+    """同じ repository の main worktree を一意に検証できた場合だけ返す。"""
+    # 一覧には管理先自体が出ることがある。管理先の名前が .git ならその親が出る。
+    listed = _listed_main(work_root, common_dir, env)
+    _, enclosing = _git_search_start(work_root.parent)
+    main = enclosing if listed == common_dir else listed
+    if listed != enclosing and (listed == common_dir or listed / ".git" == common_dir):
+        # submodule などの core.worktree は Git の管理先を基準に解釈する。
+        configured = _git_output(
+            common_dir,
+            env,
+            "config",
+            "--path",
+            "-z",
+            "--default",
+            "",
+            "--get",
+            "core.worktree",
+        )
+        if not configured.endswith(b"\0"):
+            raise ValueError("Invalid Git core.worktree")
+        if configured[:-1]:
+            main = (common_dir / os.fsdecode(configured[:-1])).resolve()
+
+    # 一覧と run を内包する worktree が異なり、両方が main として通るなら選べない。
+    if (
+        main is None
+        or main == work_root
+        or not _is_main_worktree(main, common_dir, env)
+    ):
+        raise ValueError("Could not verify the main Git worktree")
+    if (
+        enclosing is not None
+        and enclosing != main
+        and _is_main_worktree(enclosing, common_dir, env)
+    ):
+        raise ValueError("Ambiguous main Git worktree")
+    return main
+
+
 def _resolve_git_worktree_roots(
     start_path: Path | None = None,
 ) -> tuple[Path, Path]:
-    """Git repository metadata から worktree root と main worktree root を返す。
+    """最寄りの worktree を確定し、同じ repository の main だけを返す。"""
+    # repository 選択用の環境変数で cwd 起点の探索を上書きさせない。
+    env = os.environ.copy()
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
+        env.pop(name, None)
 
-    最寄りの worktree を Git discovery で特定する。linked worktree の場合は、
-    `git worktree list --porcelain -z` の先頭 record を main worktree とする。
-    """
-    resolved_start_path = (Path.cwd() if start_path is None else start_path).resolve()
-    # repository 選択用の環境変数で cwd 起点の探索を上書きさせない
-    git_environment = os.environ.copy()
-    for variable_name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
-        git_environment.pop(variable_name, None)
-
-    for candidate in _enumerate_candidates(start_path, Path.cwd()):
-        git_result = subprocess.run(
-            [
-                "git",
-                "rev-parse",
-                "--show-toplevel",
-                "--absolute-git-dir",
-                "--path-format=absolute",
-                "--git-common-dir",
-            ],
-            cwd=candidate,
-            text=True,
-            capture_output=True,
-            env=git_environment,
-        )
-        if git_result.returncode != 0:
-            continue
-
-        path_lines = git_result.stdout.splitlines()
-        if len(path_lines) != 3:
-            continue
-        worktree_root, git_dir, common_dir = (
-            Path(path_line).resolve() for path_line in path_lines
-        )
-        if not worktree_root.is_dir() or not resolved_start_path.is_relative_to(
-            worktree_root
-        ):
-            continue
+    # 取得・検証に失敗しても、外側の別 repository から探索をやり直さない。
+    try:
+        start = (Path.cwd() if start_path is None else start_path).resolve()
+        work_root, git_dir, common_dir = _discover_worktree(start, env)
         if git_dir == common_dir:
-            return worktree_root, worktree_root
-
-        worktree_list_result = subprocess.run(
-            [
-                "git",
-                f"--git-dir={common_dir}",
-                "worktree",
-                "list",
-                "--porcelain",
-                "-z",
-            ],
-            text=True,
-            capture_output=True,
-            env=git_environment,
-        )
-        main_record = worktree_list_result.stdout.split("\0", maxsplit=1)[0]
-        if worktree_list_result.returncode != 0 or not main_record.startswith(
-            "worktree "
-        ):
-            continue
-        main_worktree_root = Path(main_record.removeprefix("worktree ")).resolve()
-        return worktree_root, main_worktree_root
-
-    raise ValueError("`{{work-root}}` was not found")
+            return work_root, work_root
+        return work_root, _main_worktree(work_root, common_dir, env)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError("Could not resolve Git worktree roots") from exc
 
 
 def resolve_repo_root(
@@ -267,22 +366,22 @@ def resolve_repo_root(
     return repo_root
 
 
-def resolve_run_root(
-    start_path: Path | None = None,
-) -> Path:
-    """
-    `{{run-root}}` を返す。
-    これは内部実装であり、`resolve_real_path` からのみ呼び出される想定。
-    start_path が指定されていれば、その探索開始 path を起点とする。
-    start_path が省略されていれば、cmoc process の cwd を探索開始 path とする。
-    「`.git` ファイルを直下に持つディレクトリ」を探索する。
-    """
-    # 指定された探索開始 path または cmoc process の cwd から探索する
-    for candidate in _enumerate_candidates(start_path, Path.cwd()):
-        if (candidate / ".git").is_file():
-            return candidate
-    else:
+def _require_linked_worktree(work_root: Path, repo_root: Path) -> Path:
+    """最寄りが main なら、外側に linked worktree があっても採用しない。"""
+    # 同じ repository について検証済みの両 root だけを使う。
+    if work_root == repo_root:
         raise ValueError("`{{run-root}}` was not found")
+    return work_root
+
+
+def resolve_run_root(start_path: Path | None = None) -> Path:
+    """起点を含む最寄りの worktree が linked の場合だけ `{{run-root}}` を返す。"""
+    # context がない呼び出しでも、他の root と同じ探索結果から判定する。
+    try:
+        roots = _resolve_git_worktree_roots(start_path)
+    except ValueError:
+        raise ValueError("`{{run-root}}` was not found") from None
+    return _require_linked_worktree(*roots)
 
 
 def resolve_work_root(
@@ -295,7 +394,11 @@ def resolve_work_root(
     start_path が省略されていれば、cmoc process の cwd を探索開始 path とする。
     Git repository metadata から、探索開始 path を含む最寄りの worktree を特定する。
     """
-    return _resolve_git_worktree_roots(start_path)[0]
+    # 他の root と同様に、解決できなかった placeholder を呼び出し元へ伝える。
+    try:
+        return _resolve_git_worktree_roots(start_path)[0]
+    except ValueError:
+        raise ValueError("`{{work-root}}` was not found") from None
 
 
 def resolve_ph_path(
