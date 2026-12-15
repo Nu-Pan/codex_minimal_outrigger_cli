@@ -1,6 +1,6 @@
-# oracle file と realization file の列挙方法
+# [SPC-000274] oracle file と realization file の列挙方法
 
-## 分類結果
+## [SPC-000275] 分類結果
 
 oracle file または realization file の列挙結果は、`{{work-root}}` 配下の全 file を拡張子で制限せず glob し、本節の条件で分類した結果と完全に一致させる。この full glob は結果の契約であり、検証済みの常時対象外 subtree まで物理的に traversal することは要求しない。
 
@@ -37,7 +37,7 @@ doctor preprocess と realization refactor の refactor state 同期は、この
 
 列挙順、repository context の検出手段、一括判定に使用する具体的な command または API、および call-local cache の内部構造は定義しない。
 
-## traversal と事前 pruning
+## [SPC-000276] traversal と事前 pruning
 
 常時対象外 root は、descendant の traversal 前に pruning する。一方、nested の `.git` path は、実際の repository metadata であると確認できた場合だけ pruning 境界とする。
 
@@ -65,7 +65,7 @@ symlink の参照先は `{{work-root}}` 内外のどちらにあっても、trav
 
 directory が Git ignore 対象であることだけを理由に pruning してはならない。`.venv` などの ignored directory も traversal し、その中で owning repository が tracked とする file を列挙結果に保持する。
 
-## Git ignore 判定の性能不変条件
+## [SPC-000277] Git ignore 判定の性能不変条件
 
 Git ignore 判定では、regular file の分類候補と pruning されなかった領域の symlink の各 path を、owning repository ごとに一括処理する。本書の「分類結果」が定める通常の index-aware な意味を維持し、次の性能不変条件を満たす。
 
@@ -78,7 +78,7 @@ Git ignore 判定では、regular file の分類候補と pruning されなか�
 
 repository ごとの `git check-ignore --stdin -z` は許容する実現方法の一例であり、必須の内部 API とはしない。
 
-## 回帰検証
+## [SPC-000278] 回帰検証
 
 分類結果の回帰検証では、full glob による基準結果と最適化後の列挙結果を比較する。fixture は少なくとも次の境界を扱う。
 

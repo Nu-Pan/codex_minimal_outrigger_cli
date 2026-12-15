@@ -1,12 +1,12 @@
-# cmoc 専用文書検索
+# [SPC-000147] cmoc 専用文書検索
 
-## 目的と責務
+## [SPC-000148] 目的と責務
 
 agent が必要な正本の原文へ到達するため、cmoc は日本語を含む embedding による意味検索を提供する。待ち時間と応答量を抑えるため、再ランキングは行わず、候補位置と読取り優先度を判断する材料となる類似度をまとめて返す。原文の選択・確認と判断は agent が担う。
 
 本書は検索の意味仕様を所有する。本書と参照先で定める契約を満たす範囲で、本文の分割、cache の管理、process 構成、排他・停止などの内部方式は実装に委ねる。QMD は実行時依存に含めない。HTTP 待受、共有推論サーバー、独立した query expansion model、QMD 全機能との互換性、推論エンジンやベクトル演算の自作、および既存のキーワード検索の再実装は目的に含めない。
 
-## 対象と信頼境界
+## [SPC-000149] 対象と信頼境界
 
 検索対象は、call の `{{work-root}}/spec` 内の Markdown（拡張子 `.md`）のうち、oracle file と分類される文書に限る。分類・安全な列挙・性能条件は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md` の「分類結果」「traversal と事前 pruning」「Git ignore 判定の性能不変条件」に従う。
 
@@ -14,7 +14,7 @@ work-root は `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「agent cal
 
 索引を検索へ公開する前に、再利用する文書埋め込みを含め、接続先 worktree の現在の検索対象・本文・path・位置情報との対応を確認する。再利用元の索引 identity や検索対象集合をそのまま採用してはならない。検索の提供や cache の共有によって agent のファイルアクセス権限を拡張しない。
 
-## 検索と routing
+## [SPC-000150] 検索と routing
 
 agent が oracle doc の仕様文章を検索するときは、キーワード検索と文書検索 MCP を併用する。検索結果にもファイルアクセス制限を適用し、返された位置を手掛かりに現在の原文を読んで判断する。検索失敗と成功ゼロ件を区別し、ゼロ件だけを根拠に仕様の不存在や調査完了と判断してはならない。検索が無効な call、または検索に失敗した場合は、許可された手段で調査を続けてよい。
 
@@ -28,7 +28,7 @@ agent が oracle doc の仕様文章を検索するときは、キーワード�
 
 agent の検索・原文確認・判断規則を伝える routing policy の正確な文面は、`{{cmoc-root}}/reference/src/reference/prompt_builder/policy/routing.py` の `build_routing_policy` へ委譲する。完全 prompt への組込みは、`{{cmoc-root}}/reference/src/reference/prompt_builder/complete_prompt.py` の `build_complete_prompt` へ委譲し、検索の有効状態を実際の call と一致させる。公開 tool 定義との分担は、本書の「stdio MCP と失敗の公開」に従い、その内容を routing policy へ重複させない。
 
-## 同期と cache
+## [SPC-000151] 同期と cache
 
 検索要求ごとに、現在の検索対象と保存済み本文に索引を同期してから検索する。索引がなければ構築し、対象外になった箇所や変更前の本文を検索に使わない。本節は、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「検索索引の同期」にも適用する。
 
@@ -42,7 +42,7 @@ agent の検索・原文確認・判断規則を伝える routing policy の正�
 
 診断記録は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「索引同期の診断記録」に従う。
 
-## 初期方式と推論の失敗
+## [SPC-000152] 初期方式と推論の失敗
 
 検索に用いる類似度は、query と文書入力片の embedding のコサイン類似度とする。値は有限の数値で値域は [-1, 1]、高いほど類似する。候補の採用と返却には同じ尺度を使い、返却件数に応じて値を再調整しない。
 
@@ -60,7 +60,7 @@ agent の検索・原文確認・判断規則を伝える routing policy の正�
 
 モデル入力・推論結果と類似度が検索に利用できることを検証する。非数値・非有限値・値域外の類似度は推論失敗（`MODEL_FAILURE`）とする。入力の切捨て、不正な推論結果や類似度、推論処理の失敗を、成功ゼロ件や旧結果による成功へ変換しない。
 
-## 検索用コンポーネントの検証契約
+## [SPC-000153] 検索用コンポーネントの検証契約
 
 採用した runtime・ライブラリの具体版と依存関係は実装側で固定・記録し、準備済みコンポーネントを識別・再構築できるようにする。記録には実際に使用する llama.cpp の revision を含める。使用するコンポーネントは、この採用記録と、本書の「初期方式と推論の失敗」の委譲先が定めるモデルの詳細・入力条件に適合すること。採用記録の保存形式や依存関係の固定方式は実装に委ねる。
 
@@ -70,7 +70,7 @@ agent の検索・原文確認・判断規則を伝える routing policy の正�
 
 準備・修復と通常起動時の検査の分担は、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「検索用コンポーネントの準備と検査」に従う。
 
-## identity と保存先
+## [SPC-000154] identity と保存先
 
 索引は、当該 worktree の現在の検索対象集合、本文と文書入力片との対応、および path・位置情報を所有する。索引 identity は worktree の実体と索引としての互換性を識別し、同じ path の別 worktree や、互換性のない索引の取り違えを防ぐ。
 
@@ -92,7 +92,7 @@ agent の検索・原文確認・判断規則を伝える routing policy の正�
 
 互換性を失った管理物は検索へ公開せず、前段の保持条件を満たし、使用中の資源を保護しながら不要な管理物を回収する。worktree 終了時は、その処理を停止して当該 worktree 固有の管理物を削除し、repository 単位の cache、共有コンポーネント、および他の worktree の索引を保持する。異常終了後も安全に復旧できるようにする。
 
-## 排他、期限、終了
+## [SPC-000155] 排他、期限、終了
 
 同じ cmoc installation の検索・同期・doctor 検証で同時に常駐するモデルは、合計一つまでとする。索引、文書埋め込みの cache、およびコンポーネントの並行利用・更新・回収で、資源の破損、準備途中の公開、停止不能を起こさない。準備に失敗しても既存の正常なコンポーネントを保持する。
 
@@ -117,7 +117,7 @@ doctor preprocess の索引同期には、初回構築や大量の差分を処�
 
 失敗・取消・期限超過・接続終了では、処理を有限時間で停止・回収し、後続処理が資源を安全に再利用できる状態にする。親の異常終了時も、子 process やモデルを孤立させない。これは doctor の処理にも適用する。
 
-## stdio MCP と失敗の公開
+## [SPC-000156] stdio MCP と失敗の公開
 
 公開 tool は検索だけとし、query と任意の候補数上限 `limit` を受け取る。`tools/list` の公開定義では、説明文が検索機能の概要を、入出力 schema が引数・結果の構造や値の意味を伝える。agent の検索・原文確認・判断規則は、本書の「検索と routing」に従う。
 
@@ -136,7 +136,7 @@ doctor preprocess の索引同期には、初回構築や大量の差分を処�
 
 公開定義へ agent の判断に不要な内部説明を含めない。stdio の stdout は MCP protocol 専用とする。接続の起動・固定 context・終了は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「文書検索 MCP」に従う。
 
-## 設定と未確定事項
+## [SPC-000157] 設定と未確定事項
 
 tuning 設定の field・型・数値制約・項目間制約・暫定既定値は、`{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `DocumentSearchConfig`、新規生成時の検索設定は同ファイルの `CmocConfig.document_search` へ委譲する。`candidate_count` と `limit` に共通する指定範囲は、`{{cmoc-root}}/reference/src/reference/mcp/document_search.py` の `SEARCH_CANDIDATE_COUNT_MIN` と `SEARCH_CANDIDATE_COUNT_MAX` へ委譲する。検索設定と call ごとの有効化は区別する。
 
@@ -144,7 +144,7 @@ tuning 設定の field・型・数値制約・項目間制約・暫定既定値�
 
 暫定既定値は利用開始のための値であり、性能保証ではない。全体負荷での時間・メモリ・検索品質の測定と tuning は後続の調整事項とし、数値の合格基準は定めない。
 
-## 製品受入条件
+## [SPC-000158] 製品受入条件
 
 本書と委譲先の契約を、正常系・境界値・失敗・編集競合・並行利用・異常終了からの復旧について検証する。正規の cmoc 起動環境と採用する Codex CLI で、tool の公開・検索・期限・取消・接続終了の連携を確認する。doctor による新環境での準備と再実行、通常起動の未準備検出も対象とする。
 
@@ -177,6 +177,6 @@ tuning 設定の field・型・数値制約・項目間制約・暫定既定値�
 
 過去の PoC の結果を製品での検証完了や性能保証とは扱わず、未検証の環境や条件は区別する。
 
-## 設計判断の経緯
+## [SPC-000159] 設計判断の経緯
 
 以前の routing 方式から文書検索へ切り替えた理由は、`{{cmoc-root}}/spec/considered_alternative/index_md_routing.md` の「廃止した INDEX routing」に記録する。

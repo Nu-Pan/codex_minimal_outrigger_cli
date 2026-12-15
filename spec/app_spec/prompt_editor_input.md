@@ -1,12 +1,12 @@
-# プロンプトのエディタ入力
+# [SPC-000279] プロンプトのエディタ入力
 
-## 概要
+## [SPC-000280] 概要
 
 本書は、オリジナルプロンプトを受け取る本文ファイル（editor input file）の lifecycle を定める。editor input file は依頼本文を受け取るために使い、人間向けの案内を入力に混入させない。
 
 editor の待機中は、人間の直接入力に加え、共通の editor input handoff による editor input file 全体の上書きも受け付ける。どちらの入力も、本書の「editor input の確定手順」に従って保存・確定する。
 
-## 構築定義の参照
+## [SPC-000281] 構築定義の参照
 
 - 人間が直接記入する場合に向けた console 案内は、入力する内容を示す、長くても数行程度の簡単な説明とする。正確な文面は、`{{cmoc-root}}/reference/src/reference/prompt_builder/editor_input.py` の `build_prompt_editor_input_console_guidance` へ委譲する。
 - editor input handoff の target lifecycle、handoff ガイドの生成・保持・取得、および上書きは、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「handoff target」「handoff ガイド」「MCP interface」、失敗時の責務は同文書の「agent の責務と権限」を正本とする。
@@ -15,7 +15,7 @@ editor の待機中は、人間の直接入力に加え、共通の editor input
 
 skeleton 構築時と実行時のパラメータについて、全 field の比較は行わない。exec 専用の prompt 一致検査も行わない。
 
-## ファイルの役割
+## [SPC-000282] ファイルの役割
 
 editor input 1 回につき、`{{repo-root}}/.cmoc/gu/log/editor_input/{{execution-id}}_orig.md` を本文ファイルとして 1 つ使用し、編集開始から入力確定後の保存まで同じパスを共用する。`{{execution-id}}` は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」で確定した値を引き継ぐ。編集対象と保存記録を別ファイルに分けない。
 
@@ -30,18 +30,18 @@ editor input 1 回につき、`{{repo-root}}/.cmoc/gu/log/editor_input/{{executi
 - 保存記録は編集対象から独立していない。確定後に人間が同じパスを再編集すれば、残した記録も変わり得るため、本文ファイル自体の不変性は保証しない。
 - agent による直接編集の禁止と書き込み主体の責任分界は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「詳細なファイルアクセス制限」と「書き込み主体の責任分界」に従う。
 
-## エディタの選択
+## [SPC-000283] エディタの選択
 
 起動するエディタは、利用可能なものを優先度が高い順に `code`、`nano`、`vim`、`vi` から選ぶ。
 
-## エディタの起動
+## [SPC-000284] エディタの起動
 
 - エディタの起動前に、人間向けの console 案内を stderr に表示する。出力先と TUI への通知境界は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「出力先の責務」と「TUI と自動補完の境界」に従う。
 - `code` で起動する場合は、必ず `--wait` を付ける。
 - エディタの編集対象は、editor input file とする。
 - エディタから cmoc に処理が戻った時点で、ユーザー入力が完了したとみなす。
 
-## editor input の確定手順
+## [SPC-000285] editor input の確定手順
 
 1. cmoc は、本書の「ファイルの役割」で定める path に、空の editor input file を作成する。
 2. cmoc は、受信先の agent call に対応する完全 prompt skeleton から handoff ガイドを生成し、共通の handoff target lifecycle を適用する。

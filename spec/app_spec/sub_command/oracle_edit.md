@@ -1,6 +1,6 @@
-# `cmoc oracle edit`
+# [SPC-000411] `cmoc oracle edit`
 
-## 目的
+## [SPC-000412] 目的
 
 `cmoc oracle edit` は、oracle file の最終状態に関するユーザー指示を受け取り、その指示から導かれる目標状態への編集を行う。同じ目的・入力・設定の agent call を、固定で 2 回、直列に実行する。
 
@@ -10,13 +10,13 @@
 
 このサブコマンドは編集 run ではないため、fork、join、abandon lifecycle、run branch、linked worktree、および session state の `run` section は使用しない。
 
-## 引数
+## [SPC-000413] 引数
 
 - 引数なし。
 
-## ユーザー指示と prompt の構築
+## [SPC-000414] ユーザー指示と prompt の構築
 
-### 入力の確定と構築時点
+### [SPC-000415] 入力の確定と構築時点
 
 editor input handoff を含むエディタ入力は、`{{cmoc-root}}/spec/app_spec/prompt_editor_input.md` の「プロンプトのエディタ入力」が定める共通 lifecycle を使用する。editor 終了後に抽出して確定したオリジナルのユーザー指示から、両回で使用する完全 prompt と `AgentCallParameter` を一度だけ構築する。
 
@@ -24,19 +24,19 @@ editor input handoff を含むエディタ入力は、`{{cmoc-root}}/spec/app_sp
 
 handoff を受けた場合も、入力確定後は本書の「実行順序」に従って編集へ進む。送信元 Codex process の終了や最終結果の確定を開始条件にしない。
 
-### 両回で共用する設定
+### [SPC-000416] 両回で共用する設定
 
 完全 prompt と `AgentCallParameter` の構築時に、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」に従って、model provider、Model、Reasoning Effort、および使用する provider-local 設定の値を取得して確定する。設定キーと既定値を含む正確な定義は、`{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `CmocConfigCodex.agent_calls` と `CmocConfigCodex.model_providers` を参照する。
 
 `AgentCallParameter` の全内容と、人間が調整した値を含む確定済みの設定値は、変更せず両回で使用する。そのため、1 回目が cmoc 自身の builder や設定定義を編集しても、再構築・再取得しない。
 
-### agent へ渡す指示
+### [SPC-000417] agent へ渡す指示
 
 prompt は両回に共通とし、実行回に依存する役割や前提を設けない。agent 向け文面に 2 回実行の内部制御や設計仮説を含めない。
 
 両回の編集に対して cmoc が自動構築する方針・指示文は、過去の agent の会話、最終回答、および実行ログへの参照について言及しない。ただし、この構築上の規則を、人間が入力した作業指示の内容を削除する処理として適用しない。
 
-## agent call 前の条件
+## [SPC-000418] agent call 前の条件
 
 - 本書の「実行順序」で定める時点で次の条件を検査し、満たさない場合は agent call を開始せずエラー終了する。
     - 呼び出し元の worktree が main worktree であり、`{{work-root}}` と `{{repo-root}}` が一致する。
@@ -46,14 +46,14 @@ prompt は両回に共通とし、実行回に依存する役割や前提を設�
 - doctor preprocess による変更と commit は、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「実行手順」に従う。
 - 起動可否の判定では、session state の `run` section を読み書きしない。`run.state` を排他条件にしない。
 
-## agent call の構成
+## [SPC-000419] agent call の構成
 
 - 各回は、別の新しい Codex session に対する `codex exec` の初回 call とする。2 回目を、1 回目の session に対する `codex exec resume` として起動してはならない。
 - 2 回の agent call は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」に従い、同じ親の実行 ID に対応付ける。各回を独立して識別・管理するため、agent call ID、Codex call ID、session ID、ログ保存先、および call-scoped な管理情報を分ける。識別とログの共通規約は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼び出し単位と ID」「Codex CLI 呼び出し情報の保存」「Codex session ID」を参照する。
 - 各 agent call 内の retry、quota または一時障害の回復待ち後の再開、および失敗処理には、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「`codex exec` が失敗した場合」を適用し、正常系の 2 回実行とは区別する。
 - 実行パラメータを決めるための追加 agent call は行わない。
 
-## 編集目的と判断材料
+## [SPC-000420] 編集目的と判断材料
 
 - 各 agent は、ユーザー指示、現在の関連 oracle file、および oracle file に関する現在の Git 未コミット差分を照合し、目標状態との差を判断する。
 - 作業範囲は目標状態の達成に必要な関連仕様のまとまりとし、指示に明記された箇所や既に差分がある箇所だけに限定せず、必要な追加・削除・統合・再構成を選べるようにする。ユーザー指示が要求する人間意図と実装差を許容しない境界を満たし、対象外の既存仕様の意味を維持する。
@@ -62,7 +62,7 @@ prompt は両回に共通とし、実行回に依存する役割や前提を設�
 - 完了条件は、関連する oracle file が目標状態を満たしていることとする。既に満たしていれば不必要に変更せず完了することを目指す。2 回目の追加変更、文字数の削減、または品質の向上は完了条件にしない。
 - oracle file と installed skill の共通判断基準は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md` の「oracle file を扱う判断基準」に従う。file access、oracle、routing などの共通 policy は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「caller 固有の objective」が定める責務分担に従って組み込む。
 
-## 実行順序
+## [SPC-000421] 実行順序
 
 1. doctor preprocess を呼び出す。
 2. prompt editor input の共通 lifecycle に従って、oracle file の最終状態に関するオリジナルのユーザー指示を確定する。
@@ -74,14 +74,14 @@ prompt は両回に共通とし、実行回に依存する役割や前提を設�
 
 - 2 回の編集の間に、明示的な索引同期、自動 commit、または別の補完用 agent call を挟まない。各回の文書検索 MCP は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「文書検索 MCP」に従う。
 
-## agent の編集境界
+## [SPC-000422] agent の編集境界
 
 - agent が編集する作業成果物は oracle file だけとする。realization file および `AGENTS.md` を編集させてはならない。
 - 一時作業領域の利用は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「一時作業領域」に従う。
 - agent には `git add`、`git commit`、`git stash`、branch 切替、および worktree 操作を禁止する。
 - このサブコマンドの oracle file 編集権限によって、`cmoc oracle investigation` の file access 権限を拡張しない。
 
-## 終了と差分
+## [SPC-000423] 終了と差分
 
 - 2 回の agent call が成功した場合だけ、`natural_completion` とする。いずれかが失敗した場合は `error` とする。
 - 終了状態にかかわらず、それまでに filesystem 上へ残った差分を維持する。
@@ -90,7 +90,7 @@ prompt は両回に共通とし、実行回に依存する役割や前提を設�
 - 終了後に自動 commit、rollback、stash、差分修正、branch または worktree の作成、変更 path の成果物認定、および明示的な索引同期を行わない。
 - oracle edit 固有の `result` または `completion_reason` を新設しない。
 
-## primary report
+## [SPC-000424] primary report
 
 実行 ID と primary report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。
 
@@ -105,14 +105,14 @@ prompt は両回に共通とし、実行回に依存する役割や前提を設�
     - 1 回目・2 回目の agent call の実行状況。それぞれについて、未開始、開始済み、成功、および失敗を判別可能にする。
 - 詳細結果には、各 agent call の実行状況と確定結果、warning またはエラー、および実行した agent call に対応する Codex call log を含める。差分と成果の帰属は、本書の「終了と差分」に従う。
 
-## console、ログ、および Windows toast
+## [SPC-000425] console、ログ、および Windows toast
 
 - console、サブコマンドログ、および terminal result は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「コンソール・ファイル、ログ出力規則」を正本とする。
 - console とログで編集の実行状況を示す場合は、共通の agent call 種別とは別に、1 回目と 2 回目を識別できるようにする。
 - Windows toast の通知境界と内容は、`{{cmoc-root}}/spec/app_spec/windows_toast_notification.md` の「Windows toast 通知」を正本とする。
 - 共通 reporter が受理した feedback observation は oracle edit の差分または成果物ではない。`{{cmoc-root}}/spec/app_spec/feedback.md` の「既存 workload との境界」に従う独立した実行記録とする。
 
-## 中断と排他制御
+## [SPC-000426] 中断と排他制御
 
 - このサブコマンドは中断可能サブコマンドに含めない。
 - 編集 workload 全体に対する lock file、process 重複検出、active または running 状態の永続化、および editor input file の排他的 writer 管理を導入しない。文書検索の索引操作と資源調停は、`{{cmoc-root}}/spec/app_spec/document_search.md` の「排他、期限、終了」に従う。

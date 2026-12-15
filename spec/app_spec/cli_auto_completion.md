@@ -1,4 +1,4 @@
-# CLI 自動補完規則
+# [SPC-000000] CLI 自動補完規則
 
 - 公開 command の候補は、各サブコマンドの CLI 契約に一致させる。apply/refactor の入口と旧入口の廃止は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「公開コマンド名」に従う。
 - `_CMOC_COMPLETE` が環境変数として存在する呼び出しは、ユーザーによる通常の `cmoc` 実行ではなく、自動補完用プローブとして扱う

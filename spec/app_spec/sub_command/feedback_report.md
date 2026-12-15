@@ -1,4 +1,4 @@
-# `cmoc feedback report`
+# [SPC-000376] `cmoc feedback report`
 
 `cmoc feedback report` は、同一 invocation 内で feedback remediation run を作成する。安全な realization file の修正を issue 単位で commit した後、session branch へ自動 join する。自然完了では join 後も判定入力が有効なら最新状態を publication し、入力が変わっていれば再確認待ちとして公開を保留する。正常なユーザー中断では確定済み commit の取り込みだけを行う。通常の確認対象には、その時点の active の案件を提示する。
 
@@ -8,14 +8,14 @@
 - 結果分類：`{{cmoc-root}}/spec/app_spec/feedback.md` の「用語と結果分類」
 - repository-local state：`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「feedback の repository-local state」
 
-## CLI 契約
+## [SPC-000377] CLI 契約
 
 - 位置引数を受け取らない。
 - サブコマンド固有 option を受け取らない。
 - 正常経路では、利用者に別の fork、join、または remediation 操作を要求しない。
 - session branch 上の既存の git 未コミット差分を、自動 stash、commit、revert、または破棄してはならない。ただし、doctor preprocess がその仕様に従って作成する commit は許容する。
 
-## 事前条件と run の開始または再開
+## [SPC-000378] 事前条件と run の開始または再開
 
 共通の開始処理は、次の順序で行う。
 
@@ -38,7 +38,7 @@ recovery 対象ではない active run が残っている場合、または事�
 
 run の branch、commit、および worktree の定義は、`{{cmoc-root}}/spec/branch_model.md` の「cmoc の branch model」を正本とする。run の一般 lifecycle と隔離境界は、`{{cmoc-root}}/spec/app_spec/run_isolation.md` の「run 作業隔離規則」を正本とする。
 
-## feedback remediation run
+## [SPC-000379] feedback remediation run
 
 run branch 上の想定内差分を次に示す。
 
@@ -50,7 +50,7 @@ repository-local feedback state、subcommand log、および Codex call log は 
 
 自然完了・正常中断時の自動 join、異常時の `cmoc run join` と `cmoc run abandon`、想定内差分、および recovery の共通境界は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「編集 run の共通仕様」を正本とする。
 
-## issue 処理 call の observation 報告
+## [SPC-000380] issue 処理 call の observation 報告
 
 normalization と issue remediation では、調査対象の再報告が追加 evidence として同じ issue の再確認を誘発する経路を止めるため、feedback reporter の提供を無効にする。対象は、本書の「agent observation と normalization」「issue remediation agent call」で委譲する `build_feedback_issue_*_request` 系とし、現在は `build_feedback_issue_normalization_request` と `build_feedback_issue_remediation_request` の 2 種類である。判定根拠の変化に伴う再確認 call も対象に含む。
 
@@ -60,15 +60,15 @@ normalization と issue remediation では、調査対象の再報告が追加 e
 
 他の作業から受理された observation の取り込みと、実際の判定根拠の変化に伴う再確認は、本書の「intake wave loop」に従って継続する。
 
-## intake の validation と normalization
+## [SPC-000381] intake の validation と normalization
 
-### validation
+### [SPC-000382] validation
 
 各 raw observation の schema、path、および canonical hash は、対応する intake wave または wave 終了時の追加入力記録と一致しなければならない。同じ observation ID で hash が異なる場合は corruption とする。
 
 1 件でも validation を通過できない input がある場合は、publication を行わない。invalid input を処理済みとして削除せず、path と理由を invocation report と subcommand log に示す。
 
-### machine observation
+### [SPC-000383] machine observation
 
 machine observation は、detector rule が定める canonical key、recurrence window、および distinct dimension だけで集約する。自由文や AI 判断を identity または threshold 判定に使用してはならない。
 
@@ -76,7 +76,7 @@ threshold 未満の aggregate は、人間向け issue や remediation call の�
 
 既存の active issue は、追加 observation や新たな threshold 到達の有無によらず再確認する。終了した案件への再統合は行わず、案件の対応は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「案件 ID と状態遷移」に従う。
 
-### agent observation と normalization
+### [SPC-000384] agent observation と normalization
 
 agent observation は、観測日時と observation ID による安定した順序で処理する。比較対象には、run 開始時の active issue と、同じ run で先に形成した issue candidate を含める。history の案件は比較対象にしない。
 
@@ -103,9 +103,9 @@ normalization agent は独立した原因診断や、summary、impact、現在�
 
 normalization と remediation の agent 入出力は、引き続き issue ID を使用する。案件 ID との対応付け・採番・手動クローズは cmoc が管理し、agent の結果分類や Structured Output へ追加しない。
 
-## 1 issue identity の処理単位
+## [SPC-000385] 1 issue identity の処理単位
 
-### call 回数と順序
+### [SPC-000386] call 回数と順序
 
 正規化済み issue identity の初回処理と、同じ run 内で判定根拠の変化に伴って行う各再確認を、それぞれ独立した論理 issue remediation agent call とする。
 
@@ -115,7 +115,7 @@ normalization と remediation の agent 入出力は、引き続き issue ID を
 
 各 wave 内の issue identity は、安定した issue ID 順で処理する。
 
-### issue remediation agent call
+### [SPC-000387] issue remediation agent call
 
 issue remediation agent call は、1 issue について次の処理を同じ call 内で行う。
 
@@ -140,13 +140,13 @@ call の境界を次に示す。
 
 issue remediation call の設定選択は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」に従う。provider、model、および reasoning effort の既定値を含む正確な設定値は、`{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `CmocConfigCodex.agent_calls["realization_edit"]` へ委譲する。設定値を prompt 文面へ注入してはならない。
 
-### Structured Output と結果分類
+### [SPC-000388] Structured Output と結果分類
 
 agent は、`{{cmoc-root}}/spec/app_spec/feedback.md` の「用語と結果分類」に従って issue remediation result を 1 つ返す。
 
 `inconclusive` があっても、残りの issue は可能な限り処理する。
 
-### net 差分と機械的受理条件
+### [SPC-000389] net 差分と機械的受理条件
 
 cmoc は、論理 agent call の開始時点から正式な終了時点までの realization file の net 差分を算出する。Structured Output correction 中の差分不変性は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「補正 turn の実行条件」を正本とする。
 
@@ -171,7 +171,7 @@ agent が返した `fixed` の自己申告だけを、意味的な正しさの�
 - agent が必要な検証を実行し、結果を報告している。
 - cmoc が、schema、決定論的事後条件、差分、および検証記録を照合できる。
 
-### issue 単位の commit と rollback
+### [SPC-000390] issue 単位の commit と rollback
 
 受理済み結果ごとに、cmoc は次の処理を 1 つの整合した issue 単位として行う。
 
@@ -188,7 +188,7 @@ commit が成功する前に `fixed` として publication、active state から
 
 refactor state または巡内の unresolved target 集合を feedback issue state として流用してはならない。refactor の継続反復や終了条件も feedback report には適用せず、本書の「intake wave loop」「ユーザー中断」に従う。
 
-## intake wave loop
+## [SPC-000391] intake wave loop
 
 intake wave と high-watermark の state 契約は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「intake wave と high-watermark」、report cut の封印条件は同文書の「report cut」を正本とする。
 
@@ -216,19 +216,19 @@ quiet period、directory の列挙タイミング、または一定時間 observ
 
 新しい異なる issue が継続的に発生する限り自然完了しない。issue 数、wave 数、または実行時間による任意の上限を設けない。ユーザー中断と続行不能な失敗だけを別の停止経路とする。
 
-## 自動 join と join 後の確定
+## [SPC-000392] 自動 join と join 後の確定
 
 本節は自然完了の経路に適用する。wave loop が自然完了した場合は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「report cut」に従って report cut を封印し、`run.state=joinable` とする。その後、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「正常終了時の自動 join」に従う共通 join を行う。正常なユーザー中断では、本書の「publication を行わない feedback join」を適用する。
 
 自動 join 前に、`fixed` としての publication または observation cleanup を行ってはならない。
 
-### 封印後のマージ調整
+### [SPC-000393] 封印後のマージ調整
 
 競合解消には、`{{cmoc-root}}/spec/app_spec/merge_conflict_resolution.md` の「join の競合解消」を適用する。agent による内容統合と可能な範囲の検証の後、cmoc が機械検査を行い、後続の commit として確定する。封印済み report cut や採用結果を agent への参照入力に加えず、feedback の結果分類の維持・再判定を依頼しない。元の issue commit と封印済み artifact は保持する。
 
 封印後は issue 処理の新しい wave、remediation call、または結果分類のためのレビュー call を開始しない。元の issue 処理の差分受理条件と、共通 join の統合・検証・復旧条件は維持する。
 
-### join 後の検証と記録
+### [SPC-000394] join 後の検証と記録
 
 session への取り込み成立後、issue commit と準備完了 run HEAD の到達可能性、issue 処理の差分・checkpoint・call log の hash、および共通 join が記録した session commit と tree の対応を機械的に検査する。準備完了時の run tree と取り込み成立時の session tree は一致しなければならない。対応する記録は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「publication completion record」に従って保存する。
 
@@ -238,7 +238,7 @@ artifact の hash 一致は記録の不変性を示す検査であり、マー�
 
 未解消競合、差分・hash の不整合、または検査・保存の失敗は invocation error とする。取り込み前の失敗は共通 join の復旧条件に従い、取り込み後の失敗は本書の「join 後の publication failure」に従う。判定入力の変化を検出して再確認待ちへ移すこと自体は、検査失敗にしない。
 
-### 再確認待ち
+### [SPC-000395] 再確認待ち
 
 採用結果の判定入力が変わった場合、cmoc は今回の report cut 全体を `recheck_pending` として扱う。取り込み済みのコードと過去の判定記録を保持し、同じ invocation 内での再確認・再修正・判定更新は行わない。再確認待ちは「現在の内容では判定を確認できていない」ことを意味し、問題の存在や修正の失敗を断定しない。
 
@@ -248,25 +248,25 @@ artifact の hash 一致は記録の不変性を示す検査であり、マー�
 
 終了処理中に失敗した場合は、`run.state=error` と復旧記録を保持し、本書の「join 後の publication failure」に従って残る処理だけを再開する。一度再確認待ちとした cut を、同じ run の recovery で公開へ戻してはならない。再確認待ちの終了処理と次の新規 report は、別の invocation とする。
 
-## publication
+## [SPC-000396] publication
 
 wave loop の自然完了によって封印した全 issue の採用結果が有効であり、自動 join と join 後検査が成功した場合だけ publication を行う。`inconclusive` も、その判定不能の根拠が有効であることを確認する。state の確定と cleanup の順序は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「最新状態の atomic publication」に従う。
 
 report の `result` と invocation の成否の区別は、`{{cmoc-root}}/spec/app_spec/feedback.md` の「最新状態の要約」に従う。
 
-### 正常 publication
+### [SPC-000397] 正常 publication
 
 採用結果に `inconclusive` がなければ、正常 report として `ok` または `attention` を publication する。
 
 issue commit ID、変更 path、agent verification、および cmoc の機械検査結果は、history から参照できる run report、invocation report、または subcommand log に残してよい。自動修正済み issue の詳細を現在の案件一覧へ掲載してはならない。
 
-### `incomplete`
+### [SPC-000398] `incomplete`
 
 採用する有効な結果に `inconclusive` が 1 件以上ある場合も、残りの issue の処理と必要な再確認を経て wave loop を自然完了し、安全な issue commit を自動 join する。自動 join と join 後検査が成功し、全判定入力の有効性を確認した後に、`incomplete` 診断 report と、採用結果を反映した active・history・入力消費記録を publication する。`incomplete` を理由に直前の正常 publication へ current を戻したり、更新を凍結したりしない。
 
 validation 失敗、agent call failure、Structured Output 受理失敗、差分検査失敗、commit 失敗、state corruption、merge 失敗、または durable report 保存失敗を `incomplete` として扱ってはならない。
 
-### join 後の publication failure
+### [SPC-000399] join 後の publication failure
 
 自然完了経路で session への取り込みが成立した後に、post-join、検証、publication、再確認待ちの終了処理、結果保存、state 更新、または cleanup に失敗した場合は、`run.state=error` とする。取り込み直後で join 結果の保存前に停止した場合も、共通 join の復旧情報から成立を確認できればこの経路とする。取り込み済みの session commit と publication point を巻き戻さず、未 cleanup の raw observation、current pointer、および recovery に必要な run artifact と診断を保持する。共通 join の確定済み処理を重複適用せず、未完了の後処理を特定して再開する。重要事項確認の未完了には、本書の「invocation report」が参照する共通規約の例外を適用する。
 
@@ -292,7 +292,7 @@ recovery で判定入力の変化を検出した場合も、封印済みの結�
 
 手動 close は、この run の入力・採用結果を書き換える recovery 手段にはしない。close の開始条件は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「事前条件」に従う。
 
-## ユーザー中断
+## [SPC-000400] ユーザー中断
 
 本コマンドは中断可能サブコマンドとする。共通動作は、`{{cmoc-root}}/spec/app_spec/subcommand_interruption.md` の「サブコマンドのユーザー中断」を正本とする。
 
@@ -310,7 +310,7 @@ finalization 中の process interruption、取消、または操作失敗は、�
 
 invocation report の重要事項確認は、この不可分な finalization の終了後に行う。確認の停止要求を、issue 処理の再開や publication の取消として扱わない。
 
-### publication を行わない feedback join
+### [SPC-000401] publication を行わない feedback join
 
 正常なユーザー中断後の自動 join と、ユーザー中断・エラーで残った run の `cmoc run join` は、確定済み issue commit を成果として、共通 join の「run 側での準備 → session への取り込み → 後処理」を行う。統合・競合解消・同期による後続の変更も共通契約に従い、新しい issue 処理は始めない。自然完了時の封印済み採用結果の検証は、この経路の publication 条件として適用しない。
 
@@ -320,7 +320,7 @@ feedback の publication、`incomplete` 診断 report の生成、active・histo
 
 自然完了経路ですでに自動 join した run は、本節の明示 join の対象にせず、「join 後の publication failure」に従う。
 
-## 続行不能な失敗
+## [SPC-000402] 続行不能な失敗
 
 本節は本命の issue 処理と join・publication の失敗を扱う。primary report の重要事項確認用 call の停止・失敗は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認の停止・失敗と保存」「確認結果と終了結果の分離」に従う。
 
@@ -332,13 +332,13 @@ agent call failure、tool 失敗、validation 失敗、差分検査失敗、comm
 
 quota と一時障害の分類・回復待ち・再開は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「`codex exec` が失敗した場合」に従う。Structured Output の補正と受理条件は、同文書の「Structured Output」に従う。これらの処理でも続行できない場合に、本節の終了処理へ移る。
 
-## report の保存と表示
+## [SPC-000403] report の保存と表示
 
 実行 ID と、本節の各 report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。最外側の実行結果を示す invocation report を primary report とし、publication で current pointer に結び付ける immutable な report とは役割を分ける。共通掲載内容の実行記録は、以下の issue 一覧とは区別する。
 
 自動 join の競合解消については、`{{cmoc-root}}/spec/app_spec/merge_conflict_resolution.md` の「受理と報告」に従い、call の回答原文と cmoc が観測した付随編集・処理結果を実行記録に含める。判定入力の照合結果、publication completion record との対応、および再確認待ちまたは invocation error によって公開しなかった理由も判別可能にする。自動修正済み issue を人間向け issue 一覧に再掲載するためには用いない。
 
-### publication report と終了時の記録
+### [SPC-000404] publication report と終了時の記録
 
 current pointer に結び付ける report は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「最新状態の atomic publication」に従って、切替前に保存する immutable な publication artifact である。掲載する一覧は publication 対象の generation に対応させ、冒頭の要約にも report 保存時点の記録であることを明示する。要約と実行記録には保存時点までに確定した処理を載せ、保存後に行う publication、cleanup、および run state の終了処理を、実行済みの成功として先取りして記載してはならない。
 
@@ -348,7 +348,7 @@ publication artifact の不変性と掲載時点は、正常 report、`incomplet
 
 本コマンドの publication report は primary report を兼ねないため、重要事項確認用 call とその結果欄を追加しない。重要事項の確認は、保存後の処理結果まで含めた今回の invocation report に対して行う。primary report を兼ねる close の publication report には、この省略を適用しない。
 
-### 現在の案件一覧
+### [SPC-000405] 現在の案件一覧
 
 通常の問題一覧は、publication した generation の active issue だけから作る。案件 ID 順に並べ、案件 ID、issue ID、最新の判定と確認時点、category、summary、impact、reason、確認できた current evidence、occurrence 集計、観測期間、および bounded representative evidence を示す。`human_required` には human action を、`inconclusive` には確認できなかった内容と具体的な理由を示す。
 
@@ -356,7 +356,7 @@ current evidence には、人間が report から確認できる path、subject�
 
 generation ID、確定日時と作成元、入力の確認境界、および history の保存先・該当履歴への参照を示す。未取り込みの観測や確定後の変化まで確認済みとは表示しない。旧判定や終了案件は現在の一覧へ混在させず、経緯は history から確認できるようにする。
 
-### 再開時の report と実行記録
+### [SPC-000406] 再開時の report と実行記録
 
 再確認待ちの終了処理を再開する場合は、今回の invocation report に保持した cut と元の実行を対応付ける。公開を保留した report の再利用や新規 publication は行わない。
 
@@ -366,7 +366,7 @@ publication report の保存段階では、未保存なら固定済み target �
 
 再開した実行の作業内容、終端結果、および共通掲載対象の本文を含む実行記録は、再開した実行のサブコマンドログと「invocation report」へ残す。成功・失敗にかかわらず今回の invocation report を primary report とし、今回の実行 ID、引き継いだ publication report と元の実行への参照、再開した処理、および最終 state・cleanup を示す。引き継ぐ publication report に今回の実行記録を追記してはならない。
 
-### 正常 report
+### [SPC-000407] 正常 report
 
 正常 report の保存先は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「report cut」に従って次に固定する。
 
@@ -384,7 +384,7 @@ publication report の保存段階では、未保存なら固定済み target �
 
 案件一覧は本書の「現在の案件一覧」に従う。正常 report では `human_required` の案件だけが残る。
 
-### `incomplete` 診断 report
+### [SPC-000408] `incomplete` 診断 report
 
 `incomplete` 診断 report の durable 保存と state 境界は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「`incomplete` 診断 report」を正本とする。保存した診断 report を publication artifact とし、invocation report と terminal result に `result: incomplete` を含める。
 
@@ -397,7 +397,7 @@ publication report の保存段階では、未保存なら固定済み target �
 
 各項目は、診断 report 単独で reason と確認できた current evidence を読める内容にする。外部解決を人間が確認した場合の操作は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「CLI 契約」に従って案内する。自動 join 済み修正の監査情報は、run report または subcommand log に保持する。
 
-### invocation report
+### [SPC-000409] invocation report
 
 `natural_completion`、`user_interruption`、`error` のすべてで、今回の invocation report を primary report として次へ保存する。run 成立前の中断、事前条件違反などの開始前エラー、および同じ feedback run の recovery も対象とする。
 
@@ -428,7 +428,7 @@ invocation report は feedback publication または active state の一部で�
 
 `error` では、今回完了できなかった処理と、最後に確定した generation・report を区別して示す。publication 前に失敗した場合は、今回の最新状態の確認・確定が成立していないことを示す。publication 後に失敗した場合は、成立済みの更新と残った処理を示す。未確定の結果を `incomplete` や解決済みへ変換しない。
 
-## 終了コード
+## [SPC-000410] 終了コード
 
 以下は本命処理と必要な確定・保存処理の結果を表す。重要事項確認自体の未完了には、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認結果と終了結果の分離」の例外を適用する。
 

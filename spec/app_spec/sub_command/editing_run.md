@@ -1,6 +1,6 @@
-# 編集 run の共通仕様
+# [SPC-000337] 編集 run の共通仕様
 
-## 対象
+## [SPC-000338] 対象
 
 編集 run を開始する workload と終了方法を次に示す。
 
@@ -22,13 +22,13 @@ feedback report の自然完了と正常なユーザー中断は、いずれも�
 
 run の隔離資源と一般 lifecycle は、`{{cmoc-root}}/spec/app_spec/run_isolation.md` の「run 作業隔離規則」を正本とする。session と run の永続 state は、`{{cmoc-root}}/spec/app_spec/session_state.md` の `{{cmoc-session-state-file}}` を正本とする。
 
-## 公開コマンド名
+## [SPC-000339] 公開コマンド名
 
 apply と refactor の公開入口は、それぞれ `cmoc realization apply` と `cmoc realization refactor` とする。旧 `cmoc realization apply fork` と `cmoc realization refactor fork` は廃止し、alias としても受け付けない。help、自動補完、report、console、およびログの command 表記には公開コマンド名を使う。
 
 run の分岐を表す fork、`run.fork_commit`、branch model の commit 名、および委譲先の builder・agent call 種別・設定 key は、公開 CLI の階層とは区別する。
 
-## 同時実行の境界
+## [SPC-000340] 同時実行の境界
 
 1 session に active な編集 run は高々 1 つとする。active run の state field は、`{{cmoc-root}}/spec/app_spec/session_state.md` の「run field」を正本とする。
 
@@ -38,13 +38,13 @@ run の分岐を表す fork、`run.fork_commit`、branch model の commit 名、
 
 停止して残った `joinable` または `error` の run では、その run に対する `cmoc run join` と `cmoc run abandon` を許可する。ただし、封印済み report cut を持つ自動 join 済み `feedback_report` では、workload 固有の `cmoc feedback report` recovery だけを許可する。
 
-## 共通事前条件
+## [SPC-000341] 共通事前条件
 
 editing run を開始する workload 固有コマンドは、doctor preprocess と workload が必要とする preflight の後に、`{{cmoc-root}}/spec/app_spec/session_state.md` の「active session context と編集 run 開始・session 終了の共通事前条件」を検査する。満たさない場合はエラー終了する。
 
 workload 固有仕様が preflight 後の staging area も clean とする場合は、その条件を追加で検査する。未コミット差分を自動 stash、commit、revert、または破棄して事前条件を満たしてはならない。
 
-## 共通開始処理
+## [SPC-000342] 共通開始処理
 
 `{{run-id}}` は、隔離して作業する 1 つの編集 run を識別する。書式と採番は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」に従う。同じ run の作業、workload が許可する再開、join、および abandon では、発行済みの run ID を保持する。
 
@@ -56,7 +56,7 @@ workload は、write 権限を持つ本命 agent call の開始前に、次の�
 
 準備後、workload の編集作業を `{{cmoc-run-worktree}}` 上で行う。
 
-## 編集責務と想定内差分
+## [SPC-000343] 編集責務と想定内差分
 
 - agent が編集してよい file と cmoc が機械的に更新してよい file は、workload 固有仕様で定義する。
 - agent が変更した file と workload 固有の tracked state 更新は、workload 固有仕様が定める整合した処理単位で `{{cmoc-run-branch}}` に commit する。
@@ -67,7 +67,7 @@ workload は、write 権限を持つ本命 agent call の開始前に、次の�
 
 各 workload と join の call に提供する文書検索は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「文書検索 MCP」に従う。検索の管理物は、`{{cmoc-root}}/spec/app_spec/document_search.md` の「identity と保存先」に従って成果差分から分離し、cleanup 時は同節の回収責務を適用する。
 
-## 正常終了時の自動 join
+## [SPC-000344] 正常終了時の自動 join
 
 run を作る workload は、個別仕様に従って本命処理の成果を確定した後、`run.state=joinable` にして、同じ invocation 内で自動 join する。正常系として定義されたユーザー中断では、子 process の停止と未確定処理単位の整合化を終えてから、この境界へ進む。本命処理の続行不能な失敗では自動 join しない。
 
@@ -81,21 +81,21 @@ feedback の自然完了では、`incomplete` を含む publication と workload
 
 run 成立前に終了した場合は、作成途中の資源を個別仕様に従って整合させ、存在しない run、`joinable` state、または join を作らない。中断後に許す処理と自動 join 自体の取消・失敗の区別は、`{{cmoc-root}}/spec/app_spec/subcommand_interruption.md` の「共通動作」に従う。
 
-## join と abandon の共通事前条件
+## [SPC-000345] join と abandon の共通事前条件
 
 自動 join、`cmoc run join`、および `cmoc run abandon` は、次の条件を共通して検査する。
 
 - 現在の branch が `{{cmoc-session-branch}}` または active な `{{cmoc-run-branch}}` のいずれかである。
 - 対応する `session.state` は、`{{cmoc-root}}/spec/app_spec/session_state.md` の「`session.state`」が定める `active` である。
 
-## `cmoc run join`
+## [SPC-000346] `cmoc run join`
 
-### active workload の解決
+### [SPC-000347] active workload の解決
 
 - join 対象の workload と branch は session state の `run.kind` と `run.branch` から解決する。
 - 位置引数や workload を指定する option は受け取らず、想定外差分への対応用 option `--force-resolve` を受け取る。
 
-### 事前条件
+### [SPC-000348] 事前条件
 
 取り込み前の join では、次の場合はエラー終了する。
 
@@ -107,7 +107,7 @@ run 成立前に終了した場合は、作成途中の資源を個別仕様に�
 
 workload または join の停止失敗後は、書き込み得る process の停止と未確定処理単位の整合化を確認してから join する。realization refactor 固有の停止確認は、`{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「その他のエラー」に従う。
 
-### 差分検査
+### [SPC-000349] 差分検査
 
 - 検査範囲は `run.fork_commit`（`{{cmoc-run-fork-commit}}`）から、本書の「merge と post-join」が定める統合前 run HEAD までとする。active workload の想定内差分だけを許可する。
 - 通常モードでは、この範囲の想定外差分を report して join を中止する。
@@ -118,7 +118,7 @@ workload または join の停止失敗後は、書き込み得る process の�
 
 競合解消の付随編集は、`{{cmoc-root}}/spec/app_spec/merge_conflict_resolution.md` の「受理と報告」に従って検査し、元の workload の変更 path 集合へ限定しない。cmoc の管理更新は各管理物の規則で検証する。`feedback_report` の issue 単位差分検査など、本命作業の受理条件をこれらの処理で省略・緩和しない。
 
-### merge と post-join
+### [SPC-000350] merge と post-join
 
 自動 join と明示 join は、全 workload で「run 側での準備 → session への取り込み → 後処理」の順とする。統合と同期の変更を run 側の履歴に残し、準備済みの tree を session へ取り込む。同期 commit を取り込み後の session branch に直接追加する処理は行わない。merge 後の到達可能履歴から同期 commit を除くことは目的にしない。
 
@@ -132,7 +132,7 @@ workload または join の停止失敗後は、書き込み得る process の�
 
 基準と処理結果の永続化は、`{{cmoc-root}}/spec/app_spec/session_state.md` の「join の復旧情報」に従う。`run.fork_commit` はこれらの HEAD で置き換えない。
 
-#### run 側での準備
+#### [SPC-000351] run 側での準備
 
 準備・取り込み・復旧の共通処理は、`{{cmoc-root}}/spec/app_spec/merge_conflict_resolution.md` の「共通の準備・取り込み・復旧」に従う。run join は取り込み元を run、取り込み先を session とする。
 
@@ -141,11 +141,11 @@ workload または join の停止失敗後は、書き込み得る process の�
 3. doctor preprocess と事前条件を検査し、対象 run と今回の開始時の state を確定する。基準 session HEAD を記録し、「差分検査」と必要な `--force-resolve` の取消を終える。doctor の同期境界は、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「editing run の join での同期時点」に従う。
 4. 共通処理で session を run へ統合し、競合解消後の機械検査、および refactor state の同期を完了する。準備完了 run HEAD とその検査結果を保存する。
 
-#### session への取り込み
+#### [SPC-000352] session への取り込み
 
 共通の取り込み条件を満たす場合だけ、準備完了 run HEAD を session へ取り込む。その取り込み commit を `{{cmoc-run-join-commit}}` とし、no-op の場合は `null` とする。session の更新を検出した場合は同じ試行で取り込み直さず、共通の復旧と再試行に従う。
 
-#### 後処理
+#### [SPC-000353] 後処理
 
 1. active workload が定める join 後 hook を実行する。apply の比較始点は、`{{cmoc-root}}/spec/app_spec/sub_command/decision_apply.md` の「join 後 hook」に従う。
 2. workload 固有の取り込み後処理を完了する。feedback の自然完了では join 後検査・publication・入力と work artifact の cleanup、中断後または明示 join では publication 未実施の記録を行う。
@@ -156,7 +156,7 @@ refactor state の同期保証は、取り込み成立時の tree に対する�
 
 自然完了した feedback の publication artifact は immutable のまま保ち、最外側の実行結果は `{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「invocation report」に保存する。
 
-### 競合解消
+### [SPC-000354] 競合解消
 
 判断基準、agent と cmoc の責務、受理、および報告は、`{{cmoc-root}}/spec/app_spec/merge_conflict_resolution.md` の「join の競合解消」に従う。
 
@@ -164,7 +164,7 @@ refactor state の同期保証は、取り込み成立時の tree に対する�
 
 run 固有の入力対応は、`{{cmoc-root}}/reference/src/reference/request_builder/run/join/conflict_resolution.py` の `build_run_join_conflict_resolution_request` へ委譲する。この builder は「join の競合解消」で定める共通 request builder を呼び出す。すべての自動 join と明示 join で同じ call を使用する。feedback の封印後の入力・調整範囲は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「自動 join と join 後の確定」に従う。
 
-### join の失敗と復旧
+### [SPC-000355] join の失敗と復旧
 
 本節の失敗・取消による state と終了結果の扱いに対し、primary report の重要事項確認の未完了には、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認結果と終了結果の分離」の例外を適用する。
 
@@ -182,11 +182,11 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 
 封印済み report cut を持つ自動 join 済み feedback run は、この手動 join・abandon による復旧の対象外とし、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「join 後の publication failure」に従う。
 
-### feedback run の取り込み後処理
+### [SPC-000356] feedback run の取り込み後処理
 
 自然完了時の自動 join は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「自動 join と join 後の確定」「publication」に従う。ユーザー中断後の自動 join と、停止 run の明示 join は、同文書の「publication を行わない feedback join」に従う。
 
-### 使用済み branch と worktree の cleanup
+### [SPC-000357] 使用済み branch と worktree の cleanup
 
 次の条件をすべて確認できた場合だけ、`{{cmoc-run-branch}}` と `{{cmoc-run-worktree}}` を削除してよい。
 
@@ -196,15 +196,15 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 
 確認に失敗した場合は削除せず、warning として report する。cleanup の保留と、削除操作自体の失敗を区別し、後者は「join の失敗と復旧」に従う。`ready` であることだけで、資源削除まで完了したとは表示しない。
 
-## `cmoc run abandon`
+## [SPC-000358] `cmoc run abandon`
 
-### active workload の解決と引数
+### [SPC-000359] active workload の解決と引数
 
 - abandon 対象の workload と branch は session state から解決する。
 - worktree は branch に含まれる session ID と run ID から、`{{cmoc-root}}/spec/branch_model.md` の「`{{cmoc-run-worktree}}`」に従って決定する。
 - 引数は受け取らない。
 
-### 事前条件
+### [SPC-000360] 事前条件
 
 次の場合はエラー終了する。
 
@@ -212,7 +212,7 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 - active run の kind、branch、または branch に対応する worktree を特定できない。
 - `{{cmoc-session-branch}}` 側の worktree に git 未コミット差分がある。
 
-### 破棄と cleanup
+### [SPC-000361] 破棄と cleanup
 
 - run worktree、その未コミット差分、run branch、および session state 上の active run 情報を破棄してよい。
 - session branch、その commit、session home branch、保存済み report、session state file 自体を破棄してはいけない。
@@ -227,15 +227,15 @@ active workload が `feedback_report` の場合は、abandon する commit に�
 
 封印済み report cut を持つ自動 join 済み `feedback_report` は、`cmoc run abandon` の対象にしない。公開・再確認待ちの終了処理または cleanup が未完了であれば、`cmoc feedback report` recovery を要求する。publication を行わない中断経路の失敗では、共通の「join の失敗と復旧」に従う。
 
-## report と terminal result
+## [SPC-000362] report と terminal result
 
 実行 ID と primary report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。
 
-### 共通内容
+### [SPC-000363] 共通内容
 
 workload、明示 join、および abandon の report から、run kind、branch、worktree、fork commit、実行前後の state、warning、および cleanup 結果を判別可能にする。同じ commit を workload 固有の別名でも重複掲載してはいけない。
 
-### join の共通記録
+### [SPC-000364] join の共通記録
 
 自動 join を含む workload と明示 join の primary report は、次を判別可能にする。
 
@@ -250,7 +250,7 @@ workload、明示 join、および abandon の report から、run kind、branch
 
 競合解消 call の回答原文と cmoc が観測した付随編集・処理結果は、`{{cmoc-root}}/spec/app_spec/merge_conflict_resolution.md` の「受理と報告」に従って記録する。競合解消を行わなかった場合は、その旨を示す。
 
-### workload の report
+### [SPC-000365] workload の report
 
 workload の report の実行情報には、少なくとも次の項目を含める。
 
@@ -270,7 +270,7 @@ workload の report の実行情報には、少なくとも次の項目を含め
 
 feedback の publication または cleanup の再開では、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「再開時の report と実行記録」に従って、引き継ぐ report と再開した実行の記録を対応付ける。
 
-### join と abandon の report
+### [SPC-000366] join と abandon の report
 
 明示 join と abandon は、`natural_completion` と `error` のすべての終了経路で report を保存する。共通事前条件に違反して開始できなかった場合も対象とする。両 report の実行情報には、少なくとも次の項目を含める。
 
@@ -289,7 +289,7 @@ join report には「join の共通記録」を含める。確定できない項
 
 join または abandon を開始できなかった場合は、確定できた active workload と state、事前条件違反、および未実行の処理を report する。実行していない merge、hook、破棄、または cleanup の結果を作ってはならない。
 
-### terminal result
+### [SPC-000367] terminal result
 
 terminal result の出力先、共通 field、および表示順序は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「コンソール・ファイル、ログ出力規則」を正本とする。各 lifecycle 操作では、次の内容を示す。
 

@@ -1,10 +1,10 @@
-# `cmoc feedback close`
+# [SPC-000368] `cmoc feedback close`
 
 人間が外部で解決を確認した `inconclusive` 案件を、理由を伴う宣言によって終了する。close の本処理では agent を呼ばず、外部解決の妥当性を再判定しない。primary report の重要事項確認は、本書の「primary report と終了結果」に従う資料の確認であり、close の判定には関与しない。
 
 用語と agent の結果分類は、`{{cmoc-root}}/spec/app_spec/feedback.md` の「用語と結果分類」、保存と状態遷移は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「案件 ID と状態遷移」「最新状態の atomic publication」を正本とする。
 
-## CLI 契約
+## [SPC-000369] CLI 契約
 
 ```text
 cmoc feedback close <案件ID> --reason "外部で修正し、人間が解決を確認した"
@@ -15,13 +15,13 @@ cmoc feedback close <案件ID> --reason "外部で修正し、人間が解決を
 - `--report` は要求せず、受け取らない。対象は repository の最新状態と、指定した案件 ID の確定済み履歴から解決する。
 - 本処理は feedback state と report・log を更新する機械的な操作であり、編集 run、issue commit、または join を作らない。
 
-## 対象と理由
+## [SPC-000370] 対象と理由
 
 新しく close できるのは、current pointer が選ぶ active generation に存在し、最新の agent 判定が `inconclusive` である案件だけとする。理由は、その案件を人間が外部で解決したという宣言として受理し、妥当性の agent 検証は要求しない。
 
 保存する人間の理由と、直前の agent result・reason・根拠を分ける。`fixed` や `already_resolved` の agent result を生成せず、他の案件の判定も変更しない。
 
-## 事前条件
+## [SPC-000371] 事前条件
 
 1. `{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「概要」「成功条件と保証範囲」に従い doctor preprocess を完了する。
 2. 対象 repository を特定し、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「JSON と排他制御」に従う writer 排他を取得する。
@@ -33,7 +33,7 @@ close は編集 run を開始しないため、active session branch と worktre
 
 進行中、自動 join 前に停止中、または recovery 待ちの feedback run が同じ repository にある場合は、close を開始しない。その run の状態に応じた join・abandon または feedback report recovery を案内する。close を使って run の固定入力や封印済み結果を変更してはならない。
 
-## 対象不在・対象外・再実行・競合
+## [SPC-000372] 対象不在・対象外・再実行・競合
 
 事前条件の検証後、次のように扱う。
 
@@ -49,7 +49,7 @@ close は編集 run を開始しないため、active session branch と worktre
 
 同時実行は共通の writer 排他で直列化し、取得後の current を使って対象条件を再検証する。準備した base current pointer と現在の pointer が一致しなければ、その更新を公開せず競合として扱う。別の writer の結果を上書きしない。
 
-## close の確定と最新状態
+## [SPC-000373] close の確定と最新状態
 
 対象案件 ID、直前の record とその hash、base current pointer、人間の理由・日時、元の実行 ID、および publication target を、再開できる作業記録へ固定する。保存の途中で固定入力を別の対象や理由へ付け替えない。
 
@@ -59,7 +59,7 @@ close 後の一覧の表示は、`{{cmoc-root}}/spec/app_spec/sub_command/feedba
 
 入力の消費・保持・cleanup は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「入力の消費と cleanup」に従う。close のために pending observation を取り込んだり、collector の新しい high-watermark を消費境界にしたりしない。
 
-## 保存失敗と recovery
+## [SPC-000374] 保存失敗と recovery
 
 確定点前後の保持、atomicity、および再適用防止は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「最新状態の atomic publication」に従う。保存に失敗した invocation はエラー終了し、確定済みの内容と未完了処理を report・log に示す。
 
@@ -69,7 +69,7 @@ publication 済みで cleanup などが未完了の場合は、同じ案件 ID �
 
 固定入力や確定状況を一意に検証できない場合は、資源を保持してエラー終了する。別の close と新しい feedback report は未完了操作を飛び越えて開始しない。recovery に agent の再判定、raw observation の再取り込み、または履歴の推測を使わない。
 
-## primary report と終了結果
+## [SPC-000375] primary report と終了結果
 
 実行 ID、本節の各 report の共通表示契約、および terminal result の共通規則は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」「terminal result」に従う。エラーの分類と report 保存自体の失敗は、`{{cmoc-root}}/spec/app_spec/error_handling.md` の「エラーハンドリング規則」に従う。
 

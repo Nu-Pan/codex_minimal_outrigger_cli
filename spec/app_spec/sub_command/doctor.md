@@ -1,29 +1,29 @@
-# `cmoc doctor`
+# [SPC-000330] `cmoc doctor`
 
-## 概要
+## [SPC-000331] 概要
 
 `cmoc doctor` は、各サブコマンドに必要な共通実行環境・設定・検索用コンポーネントを準備・修復・検証し、文書検索索引を手動で更新する公開入口とする。処理内容と正常終了で保証する範囲は、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「成功条件と保証範囲」「共通実行環境の検証」「実行手順」を正本とする。
 
-## 引数
+## [SPC-000332] 引数
 
 - 引数なし
 
-## 事前条件
+## [SPC-000333] 事前条件
 
 - `cmoc doctor` 固有の branch や clean 状態の事前条件はない。起動基盤の境界は、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「共通実行環境の検証」に従う。
 
-## 実行手順
+## [SPC-000334] 実行手順
 
 1. doctor preprocess を明示 doctor の準備・修復経路で呼び出す。
 2. 検証・修復・索引同期の結果と保証範囲を primary report に保存し、終了結果を確定する。
 
-## 終了結果
+## [SPC-000335] 終了結果
 
 doctor preprocess の成功条件を満たし、終了処理を完了した場合に限り、`natural_completion`・終了コード 0 とする。未解決または未検証の必須条件が残る場合は、`error`・非ゼロの終了コードとし、完了した一部の準備だけを根拠に正常終了してはならない。
 
 失敗の診断・終了処理は、`{{cmoc-root}}/spec/app_spec/error_handling.md` の「エラー終了の確定」「handled failure の表示」「internal failure の表示」に従う。primary report の保存を確認できない場合も、この共通規則を適用する。
 
-## primary report
+## [SPC-000336] primary report
 
 実行 ID と primary report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。
 

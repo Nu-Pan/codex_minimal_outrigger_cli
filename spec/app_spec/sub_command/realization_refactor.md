@@ -1,6 +1,6 @@
-# `cmoc realization refactor`
+# [SPC-000427] `cmoc realization refactor`
 
-## 目的
+## [SPC-000428] 目的
 
 realization refactor は、仕様への適合と必要な回帰検出能力を保ちながら、テストと実装のムダをファイル単位で網羅的に調査・削減し、テスト実行時間の短縮を図る workload である。全 oracle file と全 realization file を調査の起点にし、人間が `Ctrl+C` で止めるまで一巡を繰り返す。変更がない巡も継続する。
 
@@ -8,17 +8,17 @@ realization refactor は、仕様への適合と必要な回帰検出能力を�
 
 適合性の共通基準と refactor 固有の改善基準は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md` の「oracle file に対する realization file の適合性」「realization refactor の改善判断」を正本とする。installed skill の有無で判断基準を変えない。直近の oracle 変更へ素早く追従する realization apply の目的は拡張しない。
 
-## agent call への委譲
+## [SPC-000429] agent call への委譲
 
 所見調査・修正 call の正確な prompt 文面、prompt part の選択、workload 固有の起動パラメータ、およびその選択理由は、`{{cmoc-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py` の `build_realization_refactor_request` へ委譲する。所見、対応結果、および処理単位全体の検証結果を返す Structured Output の構造と field の意味は、`{{cmoc-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.json` のルート object へ委譲する。
 
 fork、join、abandon の共通 lifecycle は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「編集 run の共通仕様」を正本とする。
 
-## refactor state
+## [SPC-000430] refactor state
 
 refactor state は、run をまたいで未調査・長く調査していない対象を優先し、短い run を繰り返しても同じ先頭対象ばかりを調査しないための永続情報である。
 
-### 保存先と JSON schema
+### [SPC-000431] 保存先と JSON schema
 
 refactor state の保存先は `{{work-root}}/.cmoc/gt/realization/refactor/state.json` とする。
 
@@ -34,7 +34,7 @@ JSON のトップレベルは、正規化済みの `{{work-root}}` 相対 path �
 - JSON object の記載順に意味を持たせない。
 - state file は agent ではなく cmoc が更新する。
 
-### entry 集合の同期
+### [SPC-000432] entry 集合の同期
 
 - entry の対象は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md` の「分類結果」に従い、同期時点で存在する全 oracle file と全 realization file の和集合とする。
 - 対象 file と entry の過不足のない一致は、cmoc が同期を完了した時点の不変条件とする。同期時点には、通常の doctor preprocess、refactor の各処理単位、および run join の準備完了時点がある。join の同期場所と取り込み成立時の保証、初回 no-op・復旧の扱いは、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「merge と post-join」に従う。人間の編集直後を含め、常時一致することは要求しない。
@@ -43,17 +43,17 @@ JSON のトップレベルは、正規化済みの `{{work-root}}` 相対 path �
 - 同じ path の既存 entry は、file 内容の変更にかかわらず日時を保持する。同期のための内容 hash の保存・比較は行わない。
 - 同期だけで調査日時を進めたり、一巡を開始・完了したことにしたりしない。
 
-### join での統合
+### [SPC-000433] join での統合
 
 run join の準備と、各 join での refactor state の競合解消では、cmoc が両 branch の確定済み state を path ごとに統合する。同じ path の値が異なる場合は、`null` より日時を採用し、日時同士なら新しい方を残す。片側だけに entry があればその値を使い、統合後の tree に対して「entry 集合の同期」を行う。merge や競合解消自体を調査実績にせず、新たな調査日時を付けない。
 
-### 永続情報と巡回管理の区別
+### [SPC-000434] 永続情報と巡回管理の区別
 
 state は選択順序のために使い、内容変更の検知、再調査要求の保持、所見別の結果や個々の調査結果の詳細履歴の保存は行わない。日時があることは、現在の内容を調査済みであること、改善余地の不存在、または将来の巡での調査不要を意味しない。
 
 各巡の対象集合、処理済み集合、および unresolved target の保留集合は実行中だけ管理する。新しい run はこれらの集合を引き継がず、現時点の全対象から新しい巡を始める。所見や検証結果の報告は、本書の「保存と掲載内容」「変更要約」が定める確定記録を使い、state や過去 run の report から今回の調査実績を作らない。
 
-## 引数と想定内差分
+## [SPC-000435] 引数と想定内差分
 
 - 引数なし。
 - 公開入口と help・補完・command 表記は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「公開コマンド名」に従う。
@@ -61,7 +61,7 @@ state は選択順序のために使い、内容変更の検知、再調査要�
 - agent が変更する realization file と cmoc が更新する refactor state を想定内差分とする。
 - 一時作業領域の利用は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「一時作業領域」に従う。
 
-## 一巡の境界
+## [SPC-000436] 一巡の境界
 
 一巡は、列挙した対象を一通り調査する区切りであり、改善余地の不存在を判定する区切りではない。
 
@@ -73,21 +73,21 @@ state は選択順序のために使い、内容変更の検知、再調査要�
 
 一巡を管理する内部表現と、追加・削除・変更を反映する細かな scheduling は、この網羅性と公平な処理機会を満たす範囲で実装に委ねる。一巡の途中を同じ run で復元する永続 checkpoint は設けない。
 
-## refactor loop
+## [SPC-000437] refactor loop
 
-### 調査対象の選択
+### [SPC-000438] 調査対象の選択
 
 - その巡の対象集合から、処理済みの対象を除いて選ぶ。
 - `last_investigated_at=null` の未調査対象を先に選び、その後は日時の古い順、同値なら path の昇順とする。未調査対象同士も path の昇順とし、日時の比較には保存したミリ秒精度の値を使う。内容の変更、所見の有無、または unresolved を理由とする優先付けは行わない。
 - 関連 file を編集・参照しただけでは、その file 自身を起点とする調査機会を与えたことにしない。
 
-### 一巡内の unresolved target
+### [SPC-000439] 一巡内の unresolved target
 
 処理単位の確定結果に `resolution.status=unresolved` の所見が残る target を、その巡の unresolved target として保留する。保留は一巡内だけで有効とし、次巡では再検討する。current run 全体や次の run の選択対象から除外してはならない。
 
 保留対象も、その調査を確定した処理済み対象として扱う。終了時には、確定済みの未解決理由を report に残し、次の run では現時点の原文を調べ直す。
 
-### 1 処理単位
+### [SPC-000440] 1 処理単位
 
 1. `build_realization_refactor_request` の作業入力には対象 path だけを渡す。一つの起点に関係し、検証・確定・rollback を一体として扱える小さなまとまりを選び、所見調査、realization file の修正、および検証を 1 回の agent call で行う。全 repository の改善を一つの call で完遂することは要求しない。
 2. agent call が正常終了した後、「Structured Output の受理と正規化」に従って処理結果を決め、「確定前の検証」を満たすことを確認する。
@@ -95,7 +95,7 @@ state は選択順序のために使い、内容変更の検知、再調査要�
 4. 「不可分な確定区間」に従い、realization file の差分と refactor state の更新を同じ処理単位の commit として確定する。所見、変更 path、検証結果、および commit の対応を、その後の進捗と report に利用できるよう記録する。
 5. 対象をその巡の処理済み集合に加え、unresolved が残れば保留集合にも加える。停止要求がなければ、次の対象または次巡へ進む。
 
-#### Structured Output の受理と正規化
+#### [SPC-000441] Structured Output の受理と正規化
 
 cmoc は、申告された変更 path 集合と実際の変更 path 集合が一致する場合だけ Structured Output を受理する。両集合は次のように定め、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「機械的検証と正式な結果」に従って照合する。
 
@@ -114,7 +114,7 @@ cmoc は、申告された変更 path 集合と実際の変更 path 集合が一
 
 `resolution.status=fixed` と検証結果は agent の申告であり、それだけで修正の意味的な正しさを証明したことにはならない。所見なしへの正規化は cmoc の処理判定だけに適用し、元の Structured Output と Codex call log を改変・破棄せず保持する。synthetic `unresolved` への変換や、この正規化のための手動承認 workflow は追加しない。
 
-#### 確定前の検証
+#### [SPC-000442] 確定前の検証
 
 realization file の変更は、対象 repository が定める品質検証を、処理単位内の最後の変更後に通してから確定する。cmoc 自身の code 変更では、`{{cmoc-root}}/spec/dev_rule/test_execution.md` の「fresh な完了ゲートを実行する」「完了を判定する」に従い、full test を含む所定のゲートを各変更単位の確定前に完了する。focused test だけで変更を積み上げ、全体検証を一巡後へ先送りしてはならない。
 
@@ -124,7 +124,7 @@ cmoc は、realization file の net 差分がある場合、処理単位全体�
 
 差分がなく state だけを更新する単位には、変更のための full test を新たに要求しない。必要な回帰検出能力とテスト削除・統合の判断は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md` の「realization refactor の改善判断」と、cmoc 自身については `{{cmoc-root}}/spec/dev_rule/test_rule.md` の「テストの削除・統合」を参照する。
 
-#### 処理単位の境界
+#### [SPC-000443] 処理単位の境界
 
 cmoc は、想定外 path の変更と変更禁止対象への書き込みを、`changed_paths` の照合とは別に検査する。共通規則は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「agent call の差分検証」を正本とする。
 
@@ -132,19 +132,19 @@ cmoc は、想定外 path の変更と変更禁止対象への書き込みを、
 
 agent call には commit 差分、変更 commit の列、または変更要約を注入しない。
 
-#### 不可分な確定区間
+#### [SPC-000444] 不可分な確定区間
 
 検証と state 更新の準備を終えた後、未処理の停止要求がないことを確認してから、成果物・state の commit と対応する確定記録を一体として確定する。この短い区間だけは、開始後に停止要求を受けても次の整合した境界まで完了させる。
 
 agent 作業、全件テスト、計測、全対象の列挙・同期などの長い処理を、この区間に含めてはならない。巡の開始に伴う state だけの確定にも同じ境界を適用する。
 
-## 終了理由
+## [SPC-000445] 終了理由
 
 通常の終了経路はユーザー中断とする。全件処理、数値目標の達成、改善の停滞、周回数、または実行予算による自動停止条件を設けない。改善余地の不存在や反復の収束を自動判定することも要求しない。対象が空でも、停止要求を受け付けながら再同期して継続する。
 
 継続不能なエラーは、通常の終了と区別して停止する。ファイル単位調査で全問題を発見できること、LLM の回答品質、または agent の申告・作業内容の意味的な正しさは保証しない。
 
-## ユーザー中断
+## [SPC-000446] ユーザー中断
 
 本コマンドは中断可能サブコマンドとし、共通動作は `{{cmoc-root}}/spec/app_spec/subcommand_interruption.md` の「サブコマンドのユーザー中断」を正本とする。
 
@@ -158,7 +158,7 @@ agent 作業、全件テスト、計測、全対象の列挙・同期などの�
 - 自動 join と必要な後処理が完了した場合に、`user_interruption` として終了コード 0 で終える。自動 join またはその必須後処理の取消・失敗は、最初の停止要求による正常中断とは区別し、共通 join の復旧契約に従って `error` とする。本命の調査・改善を再開してはならない。
 - 続ける場合は正常終了後に新しい `cmoc realization refactor` を開始し、取り込まれた refactor state を選択順序に使う。同じ run branch または worktree の実行途中を復元する仕組みは設けない。
 
-## その他のエラー
+## [SPC-000447] その他のエラー
 
 本節は本命処理とその停止・確定・join の失敗を扱う。primary report の重要事項確認自体の停止・失敗と終了結果への影響は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認の停止・失敗と保存」「確認結果と終了結果の分離」に従う。
 
@@ -171,7 +171,7 @@ agent 作業、全件テスト、計測、全対象の列挙・同期などの�
 
 本命処理の失敗時は自動 join しない。確定済み成果の手動 join・abandon と、自動 join の取り込み前後の失敗に対する復旧は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「join の失敗と復旧」に従う。
 
-## 改善の計測
+## [SPC-000448] 改善の計測
 
 テスト時間は、比較基準となる revision、検証範囲、実行環境、command、および計測条件を固定して実測する。比較対象でも同じ条件と必要な検出能力を維持し、変更した test の件数だけで検証範囲の同等性を判断しない。比較条件を満たす通常の検証結果は計測にも再利用してよい。
 
@@ -181,7 +181,7 @@ full test 1 回の所要時間と、検査の実行回数などによる orchest
 
 数値目標は改善の評価と人間の停止判断に使う。例えば 10% は固定必須値ではなく、各巡での短縮も義務としない。具体的な目標値、その指定方法、計測回数・統計方法・頻度は未定義とする。
 
-## 実行中の進捗
+## [SPC-000449] 実行中の進捗
 
 `{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「非対話サブコマンドの console 出力」に従い、stderr に次を簡潔に表示する。
 
@@ -193,13 +193,13 @@ full test 1 回の所要時間と、検査の実行回数などによる orchest
 
 調査数は各巡の確定実績で数え、state の日時の有無や単なる関連 file の参照で進捗を増やさない。表示のために新しい agent call を行わない。
 
-## feedback との境界
+## [SPC-000450] feedback との境界
 
 成果物と feedback の境界は、`{{cmoc-root}}/spec/app_spec/feedback.md` の「既存 workload との境界」を正本とする。
 
-## report、終了 log、および終了コード
+## [SPC-000451] report、終了 log、および終了コード
 
-### 保存と掲載内容
+### [SPC-000452] 保存と掲載内容
 
 実行 ID と primary report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。
 
@@ -219,18 +219,18 @@ full test 1 回の所要時間と、検査の実行回数などによる orchest
 
 確定していない項目は `null`、未実行、または未完了として区別する。失敗した処理段階、エラー、および関連ログを記録する。
 
-### 変更要約
+### [SPC-000453] 変更要約
 
 変更要約は、各処理単位で確定した変更 path、所見、対応結果、および検証記録から cmoc が作成する。取り消した単位を成果に含めず、確定済み成果物の net 差分と、途中の変更履歴を区別する。確定済み成果物に差分がなければ変更なしと示す。
 
 終了時専用の変更要約 agent call は設けず、保存済みの記録を用いて report を作る。primary report の重要事項確認は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「重要事項確認用 call」に従い、本文の注意点を抽出する範囲とする。この確認を変更要約や成果の再認定へ広げない。ユーザー中断後に許す call と検証は、本書の「ユーザー中断」に従う。join の調整結果は本命の調査実績と区別して記録する。
 
-### 終了 log と終了コード
+### [SPC-000454] 終了 log と終了コード
 
 サブコマンド終了イベントには `completion_reason`、巡内の unresolved target の件数、および report のフル path を含める。report、terminal result、および終了イベントからユーザー中断とエラーを判別可能にする。
 
 本書の「ユーザー中断」の完了条件を満たした `user_interruption` は正常系の終了コード 0、`error` は非 0 とする。本命処理を停止できても自動 join または必要な後処理が失敗した場合は `error` とし、停止要求を受けた事実も report に残す。一巡完了や unresolved の存在に対応する独立した終了理由は設けない。
 
-## join 後 hook
+## [SPC-000455] join 後 hook
 
 workload 固有の hook は持たない。join に必要な refactor state 同期は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「run 側での準備」が所有する共通処理とする。

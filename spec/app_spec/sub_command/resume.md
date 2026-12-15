@@ -1,6 +1,6 @@
-# `cmoc resume <exec-id>`
+# [SPC-000456] `cmoc resume <exec-id>`
 
-## 目的と公開入口
+## [SPC-000457] 目的と公開入口
 
 終了済みの cmoc 実行を実行 ID で指定し、その実行で固定した Codex session ID の会話を、元の TUI workload の制約で続ける。公開再開入口は `cmoc resume <exec-id>` だけとする。`cmoc tui` と `cmoc oracle investigation` に個別の再開オプションを設けない。
 
@@ -8,7 +8,7 @@
 
 本書で TUI 種別とは、会話を続ける workload の種類を指す。今回実際に呼び出された最外側のサブコマンドは常に `cmoc resume` であり、解決した TUI 種別でその記録を置き換えない。
 
-## ログからの種別解決
+## [SPC-000458] ログからの種別解決
 
 cmoc は、呼び出し元と同じ repository の指定実行 ID に対応するサブコマンドログを読む。保存先と機械可読な記録の意味は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「サブコマンドログファイル」「TUI 再開のための実行記録」を正本とする。
 
@@ -21,7 +21,7 @@ cmoc は、呼び出し元と同じ repository の指定実行 ID に対応す�
 
 解決は構造化された記録だけで決定論的に行う。サブコマンドと保存された TUI 種別の矛盾、未知の種別、必要な情報の欠落を推測で補わない。agent による推論、自由文の解析、ファイルの時刻順、または非対話の `codex exec resume` の実行歴を判定根拠にしない。
 
-## 対象の適格性と会話選択
+## [SPC-000459] 対象の適格性と会話選択
 
 再開する会話は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「TUI の固定 session ID」に従って選ぶ。対象は、次のすべてを確認できる実行とし、満たさない場合は拒否する。
 
@@ -36,7 +36,7 @@ cmoc は、呼び出し元と同じ repository の指定実行 ID に対応す�
 - 同じ実行 ID を後日再指定した場合は、そこに記録された会話のその時点の続きへ戻る。指定した cmoc 実行の終了時点へ会話や作業状態を巻き戻す意味ではない。
 - 機能導入前の実行も、必要な記録が存在する場合だけ対象とする。不足情報を推測する互換処理は要求しない。
 
-## workload と起動環境の保持
+## [SPC-000460] workload と起動環境の保持
 
 汎用 TUI の制約は、`{{cmoc-root}}/spec/app_spec/sub_command/tui.md` の「全バックエンド共通」を正本とする。oracle 調査 TUI の制約は、`{{cmoc-root}}/spec/app_spec/sub_command/decision_plan.md` の「TUI 起動パラメータ」「調査結果と変更の扱い」を正本とする。再開によって、これらの作業範囲やファイルアクセスの権限を拡張しない。
 
@@ -51,7 +51,7 @@ cwd は、ログに保存された実際の cwd を照合して明示設定す�
 
 model provider・Model・Reasoning Effort・provider-local 設定の取得は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「TUI 起動での設定の確定」に従う。内部の自動移行と後日の公開 resume の取得時点を混同しない。sandbox と承認設定も、対話 resume に適用する共通規則に従って明示設定する。
 
-## 実行手順
+## [SPC-000461] 実行手順
 
 1. 新しい最外側の invocation を開始し、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」に従って新しい実行 ID とログを用意する。指定された再開元実行 ID との対応を記録する。
 2. `{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「Doctor Preprocess」に従う doctor preprocess と、本書の種別解決・対象検査・環境照合を行う。doctor の処理対象には、照合した保存 cwd から導出する work-root を含める。
@@ -60,19 +60,19 @@ model provider・Model・Reasoning Effort・provider-local 設定の取得は、
 5. 入力エディタを開かず、指定した会話の対話 resume を起動する。追加指示は、再開した TUI でユーザーから受け取る。
 6. 新しい process の終了を待ち、その結果を記録する。その process 用の MCP 接続・capability・通知 context を終了処理で回収する。起動失敗の場合も、確保済みの資源を回収する。会話の使用の解放は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「会話の使用と排他」に従う。
 
-## 失敗条件と表示
+## [SPC-000462] 失敗条件と表示
 
 対象検査・環境照合の不合格、同じ固定 session ID の使用中、対話 resume の生成失敗、および生成後の異常終了は、理由の分かる失敗にする。指定した会話の削除・利用不能で再開できない場合も、新規会話や「最新の会話」へ自動で切り替えてはならない。対象実行 ID、失敗した条件、関係する記録や path を診断可能にする。
 
 ログと console の扱いは、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「TUI と自動補完の境界」、通知は、`{{cmoc-root}}/spec/app_spec/windows_toast_notification.md` の「TUI の通知境界」に従う。非 TUI の対象を拒否した場合も、今回の `cmoc resume` には TUI の起動前エラーの境界を適用する。エラー分類は、`{{cmoc-root}}/spec/app_spec/error_handling.md` の「エラー分類」に従う。
 
-## 検証の分担
+## [SPC-000463] 検証の分担
 
 Fake Codex CLI による通常検証は、`{{cmoc-root}}/spec/dev_rule/test_rule.md` の「TUI の二段階起動と公開 resume」に従う。新規起動から後日の公開再開までの制御を同じ検証範囲として扱う。
 
 Fake による成功は、Codex CLI が必要な外部契約を満たす証明にはしない。実装前に確認する外部契約は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「実装前に検証する TUI の外部契約」に集約する。検証手段の選択と Real Codex CLI を使うテストの実行条件は、`{{cmoc-root}}/spec/dev_rule/test_execution.md` の「通常検証と追加検証を選択する」に従う。
 
-## 対象外
+## [SPC-000464] 対象外
 
 - cmoc の workflow session や編集 run の処理途中の再開、Git 作業状態の巻き戻し。
 - Codex 以外の TUI の再開、任意の外部会話 ID を直接指定する入口。

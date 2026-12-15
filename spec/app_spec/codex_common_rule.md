@@ -1,6 +1,6 @@
-# Codex CLI 共通呼び出し規約
+# [SPC-000001] Codex CLI 共通呼び出し規約
 
-## 適用範囲と正本の分担
+## [SPC-000002] 適用範囲と正本の分担
 
 cmoc からの Codex CLI 呼び出しは、原則として `codex exec` で行う。本書は、非対話の exec と対話型の TUI に共通する契約を、各節の対象条件に従って適用する。実行形式に固有の契約は次の文書を正本とする。
 
@@ -9,7 +9,7 @@ cmoc からの Codex CLI 呼び出しは、原則として `codex exec` で行�
 | TUI | `{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「Codex TUI 呼び出し規約」。新規起動の二段階実行、対話 resume、および TUI process の管理。 |
 | exec | `{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「`codex exec` 呼び出し規約」。非対話の入出力、Structured Output、成功・失敗判定、および回復。 |
 
-## 呼び出し単位と ID
+## [SPC-000003] 呼び出し単位と ID
 
 論理的な実行単位と個々の CLI 呼び出しを次のように区別する。
 
@@ -30,11 +30,11 @@ agent call ID と Codex call ID の書式と採番は、`{{cmoc-root}}/spec/app_
 
 `AgentCallParameter` の field 名、型、既定値、および初期 prompt と対話再開の排他条件を含む正確な構造は、`{{cmoc-root}}/reference/src/reference/request_builder/basic.py` の `AgentCallParameter` と `TuiResumeTarget` へ委譲する。
 
-## Codex session ID
+## [SPC-000004] Codex session ID
 
 Codex session ID は、Codex が返す外部の識別子をそのまま使用する。cmoc の session ID、agent call ID、および Codex call ID とは区別する。
 
-## agent call の path context
+## [SPC-000005] agent call の path context
 
 agent call の path context は、その call に設定する cwd を起点に決める。
 
@@ -52,7 +52,7 @@ path context に関する正確な定義は、次の oracle src へ委譲する�
 - prompt part との受け渡し：`{{cmoc-root}}/reference/src/reference/prompt_builder/basic.py` の `PlaceholderMap`
 - 完全 prompt への統合：`{{cmoc-root}}/reference/src/reference/prompt_builder/complete_prompt.py` の `build_complete_prompt`
 
-### `{{work-root}}` に対する仮定
+### [SPC-000006] `{{work-root}}` に対する仮定
 
 cmoc による操作対象 worktree である `{{work-root}}` は、次の要件を満たすものと仮定する。
 
@@ -60,7 +60,7 @@ cmoc による操作対象 worktree である `{{work-root}}` は、次の要件
 - `{{work-root}}/oracle` 配下に断片的な正本情報が記載されている（`{{cmoc-root}}` 配下がそうであるように）
 - `{{work-root}}` 固有の作業のノウハウと、言語、framework、tool 固有の手順は、Codex CLI が参照可能な追跡対象の文書、設定、script、または skill として対象リポジトリが用意する。配置先は `.agents/skills` に限定しない
 
-### cmoc process の cwd との関係
+### [SPC-000007] cmoc process の cwd との関係
 
 - cmoc process は、対象 Git repository のいずれかの worktree root をカレントディレクトリとして実行する
 - cmoc process の cwd と `AgentCallParameter.agent_call_cwd` は、異なる値を許容する
@@ -73,23 +73,23 @@ call-scoped path context の適用範囲を次に示す。
 - call-scoped path context の構築に process-global な `chdir` を使用してはならない
 - 並列 agent call は call-scoped path context を共有または変更してはならない
 
-### non-goal
+### [SPC-000008] non-goal
 
 - `{{repo-root}}`、`{{run-root}}`、および `{{cmoc-run-worktree}}` の既存の意味や配置は変更しない
 - 全 agent call で `{{work-root}} != {{repo-root}}` とすることは目的としない
 - agent call のためだけに新しい root placeholder を追加しない
 
-## 環境変数 `$CODEX_HOME`
+## [SPC-000009] 環境変数 `$CODEX_HOME`
 
 cmoc 呼び出し時点で `$CODEX_HOME` が設定済みなら、その値をそのまま Codex CLI に渡す。未設定なら、`CODEX_HOME=${HOME}/.codex` 相当の絶対パスを設定して渡す。
 
-## preflight validation
+## [SPC-000010] preflight validation
 
 cmoc は Codex CLI 呼び出し前に、Codex CLI が実際に参照する `$CODEX_HOME` がディレクトリとして存在することを検証する。この preflight validation に失敗した場合は、cmoc の実行を即時失敗させる。model provider 固有の認証要件を cmoc が一律に検証してはならない。
 
 ただし、primary report の重要事項確認用 call の開始不能には、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認の停止・失敗と保存」「確認結果と終了結果の分離」を適用する。上記の即時失敗を最外側の終了結果へ適用する際は、この例外に従う。
 
-## Codex CLI 引数による設定上書き
+## [SPC-000011] Codex CLI 引数による設定上書き
 
 cmoc は、`AgentCallParameter`、`CmocConfig` などから決まる呼び出し単位の設定を、Codex CLI の argv で明示的に上書きする。cmoc が上書きする設定については、`$CODEX_HOME/config.toml` や project config の値に依存してはならない。
 
@@ -106,9 +106,9 @@ cmoc は、`AgentCallParameter`、`CmocConfig` などから決まる呼び出し
     - `approvals_reviewer`: `"auto_review"`
 - Codex CLI 呼び出しにおける Windows toast 通知の effective configuration、`codex exec` と TUI の境界、および callback の検証条件は、`{{cmoc-root}}/spec/app_spec/windows_toast_notification.md` の「Windows toast 通知」を正本とする
 
-## ファイルアクセス制限
+## [SPC-000012] ファイルアクセス制限
 
-### Codex CLI sandbox
+### [SPC-000013] Codex CLI sandbox
 
 すべての Codex CLI 呼び出しで、専用引数 `--sandbox` を明示する。`AgentCallParameter` を使う呼び出しでは、すべての有効な file access mode に `workspace-write` を使う。
 
@@ -122,7 +122,7 @@ cmoc は、`AgentCallParameter`、`CmocConfig` などから決まる呼び出し
 
 sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_mode` を上書きしてはならない。`workspace-write` を使う呼び出しでは、`/tmp` を書き込み対象に含める補助設定として、`sandbox_workspace_write.exclude_slash_tmp=false` を呼び出し単位で明示的に上書きする。この補助設定には、本書の「Codex CLI 引数による設定上書き」に従って `--config` を使う。
 
-### command 単位の sandbox 外実行
+### [SPC-000014] command 単位の sandbox 外実行
 
 - `--sandbox` は agent call 内で実行する command の既定境界を定めるものとし、承認済みの command 単位 sandbox escalation まで禁止するものではない
 - command 単位 sandbox escalation は、作業固有の oracle file が sandbox 外実行を必要条件として明示し、agent が対象 command と理由を限定して要求する場合に限り許容する
@@ -130,17 +130,17 @@ sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_m
 - command 単位 escalation のために `--sandbox danger-full-access` または `--dangerously-bypass-approvals-and-sandbox` を agent call 全体へ指定してはならない
 - cmoc は command 単位 escalation のための Codex exec rule を生成せず、永続的な prefix allow rule に依存しない
 
-### model provider transport と Codex sandbox のネットワークアクセス
+### [SPC-000015] model provider transport と Codex sandbox のネットワークアクセス
 
 - Codex CLI と model provider の間の transport は、Codex agent が sandbox 内で実行する command のネットワークアクセスとは別のものとして扱う
 - model provider の選択または provider-local 設定を理由に、Codex sandbox のネットワークアクセス設定を追加または変更してはならない
 - agent が実行する command にネットワークアクセスが必要な場合は、model provider 設定とは独立して扱う
 
-### 詳細なファイルアクセス制限
+### [SPC-000016] 詳細なファイルアクセス制限
 
 詳細なファイルアクセス制限は、agent が直接行うファイルアクセスに適用する deny-list とする。共通制限または各 mode の追加制限で禁止されていない読み書きは許可する。個別 agent call の file access mode は、対応する oracle doc の作業範囲と一致させ、AgentCallParameter builder が正確な選択値を構築する。
 
-#### 共通制限と mode 別の追加制限
+#### [SPC-000017] 共通制限と mode 別の追加制限
 
 agent による `.agents` ツリー内の編集は、file access mode にかかわらず禁止する。
 
@@ -164,19 +164,19 @@ agent による `.agents` ツリー内の編集は、file access mode にかか�
 
 `NO_POLICY` は、共通 file access policy が存在しない有効な特殊 mode とする。必要な instruction は個別の `AgentCallParameter` builder がすべて構築する。
 
-#### 一時作業領域
+#### [SPC-000018] 一時作業領域
 
 `NO_POLICY` 以外の agent call では、共通 file access policy の例外として `/tmp` と `%TMPDIR` のツリー内の読み書きを許可し、一時作業領域として使ってよい。例外の優先関係は、本書の「SDPolicy の例外」に従う。
 
 一時作業領域を、禁止・制限事項の迂回に使ってはならない。
 
-#### 読み取りの範囲
+#### [SPC-000019] 読み取りの範囲
 
 `{{work-root}}` ツリー外であることだけを理由に読み取りを禁止しない。外部ログ、設定、ライブラリ、Git metadata も読み取りを許可する。ただし、この許可は、明示的な読み取り禁止、mode 別のアクセス制限、および workload 固有の閲覧・判断材料の制限を解除しない。MCP や Git の履歴・差分を経由しても、明示的な読み取り禁止を迂回してはならない。
 
 一度読んだ情報の影響を排除できないため、realization file の読み取り禁止は、判断の根拠への採用だけでなく閲覧自体に適用する。また、外部読み取りの許可によって、対象 worktree の正本、追従対象 revision、作業範囲、または編集対象を変更してはならない。
 
-#### prompt の構築と sandbox との関係
+#### [SPC-000020] prompt の構築と sandbox との関係
 
 `build_file_access_policy` の結果は、共通 file access policy の有無を表す。Python 上の正確な不在値と戻り値型、および各 mode の正確な prompt 文面は、`{{cmoc-root}}/reference/src/reference/prompt_builder/policy/file_access.py` の `build_file_access_policy` へ委譲する。一時作業領域の読み書きの例外は、対象の禁止と同じ file access policy 内で表現する。
 
@@ -184,7 +184,7 @@ agent による `.agents` ツリー内の編集は、file access mode にかか�
 
 path ごとの読み書き可否などの詳細な制限を sandbox に反映しようとしてはならない。詳細なファイルアクセス制限がプロンプトだけで指示され、sandbox では強制されないことを許容する。
 
-### 書き込み主体の責任分界
+### [SPC-000021] 書き込み主体の責任分界
 
 agent の直接ファイルアクセス制限は、次の書き込みには適用しない。
 
@@ -202,14 +202,14 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 
 この責任分界を理由に、sandbox、permission profile、network access、または承認設定を拡張してはならない。必要性が確定していない MCP、汎用ファイル操作 MCP、または将来用の管理機構を追加しない。
 
-### permission profile の不使用と動的生成禁止
+### [SPC-000022] permission profile の不使用と動的生成禁止
 
 - cmoc は、入力の種類や伝達経路を問わず、permission profile の生成（動的生成を含む）、更新、選択、Codex CLI への注入、および事前作成された permission profile への依存を行ってはならない
 - oracle file が特定の path に対するアクセス制限を要求する場合も、その制限はプロンプトへ反映し、permission profile や path 単位の sandbox 設定へ変換してはならない
 - agent-facing な分類文面で伝える Git ignore 判定は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md` の「分類結果」が定める境界だけを表す
 - `git check-ignore` の判定結果をファイル分類や対象ファイルの選別に使用してよいが、Codex CLI の sandbox または permission profile を組み立てる入力にしてはならない
 
-## agent call の差分検証
+## [SPC-000023] agent call の差分検証
 
 仕様にない検証の追加によって、正常な作業が停止することを防ぐ。
 
@@ -218,7 +218,7 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 
 本節は、agent 自身が守るファイルアクセス制限を緩和せず、通常の実装修正やテスト実行一般を新たに禁止しない。
 
-## Model provider、Model、Reasoning Effort
+## [SPC-000024] Model provider、Model、Reasoning Effort
 
 - agent call ごとの直接設定、値の意味、検証境界、および provider に対する cmoc の責務境界は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「Codex model provider」を正本とする
 - cmoc は各 agent call に使用する設定を、同仕様の「agent call ごとの直接設定」が定める設定取得キーの選択規則と、「回復確認 probe の設定例外」に従って取得する
@@ -240,11 +240,11 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 - 実経路統合テストで使用する `CmocConfig` の要件は、`{{cmoc-root}}/spec/dev_rule/test_rule.md` の「実経路統合テスト」を正本とする
 - cmoc は Model provider、Model、Reasoning Effort の設定情報を Codex CLI プロンプトに注入しない
 
-## prompt の共通原則
+## [SPC-000025] prompt の共通原則
 
 prompt の一般規則は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md` の「oracle doc と oracle src の正本責務」から「正本責務に基づく優先関係」までを正本とする。本節は prompt 固有の規則だけを定義する。
 
-### prompt literal の役割と制限
+### [SPC-000026] prompt literal の役割と制限
 
 prompt literal は、受信 agent がその agent call を実行するために必要な情報を伝える agent-facing な表現とする。含めてよい内容は、次の範囲に限定する。
 
@@ -260,7 +260,7 @@ prompt literal に、次の内容を正本として置いてはならない。
 - 正本を prompt literal 側へ移すことを目的とする詳細説明
 - oracle doc との競合時に prompt literal を優先させる規定
 
-### caller 固有の objective
+### [SPC-000027] caller 固有の objective
 
 caller 固有の objective は、名目的な担当 role ではなく、その agent call 固有の目的を伝える。
 
@@ -281,19 +281,19 @@ objective は、専用機構が所有する次の内容を重複させない。
 
 objective の外側の block、正確な引数、項目名、構築順序、任意項目の省略条件、および rendering は、`{{cmoc-root}}/reference/src/reference/prompt_builder/complete_prompt.py` の `build_complete_prompt` へ委譲する。
 
-### call 固有の実行時指示の優先関係
+### [SPC-000028] call 固有の実行時指示の優先関係
 
 `prompt > oracle file > installed skill` と表現される優先関係は、cmoc の恒常的な意味仕様ではなく、call 固有の目的、作業範囲、入力、および権限に適用する。この正確な agent-facing literal は、`{{cmoc-root}}/reference/src/reference/prompt_builder/policy/oracle.py` の `build_oracle_policy` へ委譲する。
 
 call 固有の実行時指示の優先関係は、prompt literal に cmoc の新しい意味仕様を作る権限を与えない。prompt literal と oracle doc が所有する意味仕様が食い違う場合は、prompt literal による仕様変更とは扱わず、oracle file 間の不整合として扱う。
 
-### SDPolicy の例外
+### [SPC-000029] SDPolicy の例外
 
 `SDPolicy.exception` は、同じ `SDPolicy` 内の「必須」「禁止」「許容」に優越する。他の policy、個別機能の利用条件、または workload 全体の制限を解除するものではない。
 
 カテゴリの正確な構造と agent 向け表示は、`{{cmoc-root}}/reference/src/reference/other/struct_doc.py` の `SDPolicy` と `_render_sd_policy_as_markdown` へ委譲する。
 
-### Git 差分の参照入力
+### [SPC-000030] Git 差分の参照入力
 
 初期 prompt の文字数を差分本文の大きさや変更 path 数に比例させないため、cmoc が Git 差分を agent の判断材料として自動付加する場合は、取得に必要な参照情報だけを渡す。差分本文や変更 path 一覧は渡さない。agent が取得した差分も会話の入力となるため、総トークン数の削減は保証しない。
 
@@ -303,7 +303,7 @@ call 固有の実行時指示の優先関係は、prompt literal に cmoc の新
 - ユーザー自身が入力する文章に差分を含めることは禁止しない
 - Git command の具体的な組み合わせ、差分を読む回数・分割方法、および表示形式は固定しない。新しい汎用の差分入力 schema、永続 state、差分保存ファイル、root placeholder の追加は目的としない
 
-### prompt の構築と受け渡し
+### [SPC-000031] prompt の構築と受け渡し
 
 初期入力を伴う呼び出しでは、`AgentCallParameter.prompt` に完全 prompt 本文を設定する。cmoc は、builder が生成して確定した値を変更せず、初回 Codex call に渡す。realization implementation は、prompt 本文に独自の指示、注意書き、説明、整形、要約、補完、翻訳、補助文脈、モデル・reasoning effort 情報、その他の意味変更を加えてはならない。
 
@@ -317,7 +317,7 @@ prompt の確定前後に行う処理は、次のように区別する。
 
 プロンプト本文を argv に載せてはならない。argv に載せてよいのは、フラグ、モデル名、設定上書き値、Codex session ID、短い固定文字列、短いファイルパスのみとする。
 
-## feedback reporter と collector context
+## [SPC-000032] feedback reporter と collector context
 
 - reporting の意味は `{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「agent による報告」を正本とする。正確な agent 向け文面と完全 prompt への配置は、同文書が参照する oracle src を正本とする
 - `AgentCallParameter` は、reporter の提供を有効にするかを agent call 単位で保持する。正確な field 名、型、および既定値は、`{{cmoc-root}}/reference/src/reference/request_builder/basic.py` の `AgentCallParameter` へ委譲する
@@ -335,7 +335,7 @@ prompt の確定前後に行う処理は、次のように区別する。
 - 通常の `cmoc_feedback.submit_observation` は、human approval、auto-review、または command sandbox escalation を要求せずに実行できるよう設定する
 - reporter と collector の残りの lifecycle、および意図的な非提供と利用不能な障害の扱いは、`{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「agent による報告」「collector と transport」「rule registry」を正本とする
 
-## editor input handoff MCP
+## [SPC-000033] editor input handoff MCP
 
 editor input handoff の提供対象、利用条件、および agent の責務は、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「概要」「agent の責務と権限」を正本とする。
 
@@ -347,7 +347,7 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 - 有効な各 Codex process について、cmoc の起動・呼び出し管理経路が、実際の送信元情報を MCP の呼び出し元コンテキストへ供給する。情報の意味、process 間の分離、および正確な構造の委譲は、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「送信元情報」と「正本の分担」に従う
 - 各 process の起動前に、その process の Codex call ID の確保、MCP への送信元情報の供給、および `{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「handoff 送信元情報の記録」に従う記録と flush を完了する。ログの対応付けと MCP への供給には同じ実際の値を使い、別の call の ID を代用せず、当該 process の起動時に別の ID を再発行しない
 
-## 文書検索 MCP
+## [SPC-000034] 文書検索 MCP
 
 検索の対象、信頼境界、同期、結果、失敗、および資源管理は、`{{cmoc-root}}/spec/app_spec/document_search.md` の「cmoc 専用文書検索」を正本とする。本節は call と MCP 接続の責務を所有する。
 
@@ -362,7 +362,7 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 - `$CODEX_HOME/config.toml` を書き換えない。既存 feedback/handoff MCP の設定と接続を保持して共存させ、検索設定の注入で上書き・無効化しない。
 - Codex process の終了時は起動管理側が接続を閉じ、検索側の子 process 回収まで確認する。TUI と `codex exec` のどちらにも同じ接続境界を適用する。
 
-## Codex CLI 呼び出し情報の保存
+## [SPC-000035] Codex CLI 呼び出し情報の保存
 
 - Codex CLI 呼び出しに関する情報は `{{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_call.json` に保存すること
 - 呼び出し記録から、親の実行 ID、agent call ID、および個々の Codex call ID の対応を追跡可能にする

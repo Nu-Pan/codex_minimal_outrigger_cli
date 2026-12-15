@@ -1,4 +1,4 @@
-# AI-generated kaizen を自動的に次回実行へ反映しない理由
+# [SPC-000573] AI-generated kaizen を自動的に次回実行へ反映しない理由
 
 AI-generated kaizen は、AI が実行結果を振り返り、「次回以降はこう改善すべき」として生成する改善案を指す。この改善案を後続の Codex CLI 呼び出しへ自動注入しない規則は、`{{cmoc-root}}/spec/app_spec/feedback.md` の「共通原則」を正本とする。本書は、その判断理由を説明する。
 

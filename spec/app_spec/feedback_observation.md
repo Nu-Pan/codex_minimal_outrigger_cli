@@ -1,16 +1,16 @@
-# feedback observation の収集
+# [SPC-000206] feedback observation の収集
 
 本書は、observation の報告基準、収集経路、受け入れ検査、機械的検出、および raw 保存を定める。収集時には、issue identity、remediation の可否、および問題の現在状態を判断しない。
 
-## agent による報告
+## [SPC-000207] agent による報告
 
-### 報告の適用範囲
+### [SPC-000208] 報告の適用範囲
 
 本節の報告義務は、reporter の提供を有効にした agent call に適用する。意図的な非提供は、提供が有効な call で reporter を利用できない障害とは区別する。
 
 提供判断、無効化対象への参照、prompt 注入の整合、および実効設定の管理は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「feedback reporter と collector context」に従う。意図的に無効にした call に、報告義務や代替の報告経路を要求しない。
 
-### 報告基準
+### [SPC-000209] 報告基準
 
 agent は、次の条件をすべて満たす問題だけを報告する。
 
@@ -28,11 +28,11 @@ agent は、次の条件をすべて満たす問題だけを報告する。
 
 報告の成功・失敗を、セッションの中断・続行の判断根拠にしてはならない。reporter の利用不能または submission の拒否は、本命 workload の成功条件を変更しない。
 
-### prompt instruction
+### [SPC-000210] prompt instruction
 
 報告基準の意味は本書を正本とする。正確な agent 向け文面は、`{{cmoc-root}}/reference/src/reference/prompt_builder/policy/feedback_reporting.py` の `build_feedback_reporting_policy` へ委譲する。完全 prompt への配置は、`{{cmoc-root}}/reference/src/reference/prompt_builder/complete_prompt.py` の `build_complete_prompt` へ委譲する。
 
-### MCP interface
+### [SPC-000211] MCP interface
 
 reporter の提供が有効な call の agent-facing interface は、Codex call ごとに起動する local stdio MCP reporter/client とする。MCP namespace は `cmoc_feedback` とし、`submit_observation` だけを公開する。MCP resource、prompt、任意の file access、command execution、または collector 管理機能を公開してはならない。
 
@@ -40,7 +40,7 @@ reporter の提供が有効な call の agent-facing interface は、Codex call 
 
 同 schema の version は 2 とする。version 2 の `workload_limitation` は、現在の workload の規定範囲内で問題を解消できない理由を表し、`human_required` の判定を表さない。
 
-### tool result
+### [SPC-000212] tool result
 
 tool result は、次のいずれかの形式とする。`status` 以外の値は例示である。
 
@@ -69,7 +69,7 @@ rejection code は、次の値に限定する。
 
 `retryable=true` を許容するのは、`rate_limited`、`collector_unavailable`、`transport_unavailable` だけとする。retryable は、本命 workload の retry を要求する意味ではない。
 
-### 受け入れ検査
+### [SPC-000213] 受け入れ検査
 
 reporter と collector は、安全に保存できるかだけを検査する。次の事項は判断しない。
 
@@ -93,9 +93,9 @@ reporter と collector は、安全に保存できるかだけを検査する。
 
 マスキング後も evidence の意味が残る場合は、`[REDACTED:{{kind}}]` へ置換して受理する。必須 evidence が空になる場合、または安全に部分置換できない場合は、`suspected_secret` として拒否する。entropy だけを根拠とする広範な secret 判定は行わない。
 
-## collector と transport
+## [SPC-000214] collector と transport
 
-### context の確定
+### [SPC-000215] context の確定
 
 collector は、call-scoped capability から次の context を確定する。agent には実行 context を入力させない。
 
@@ -113,7 +113,7 @@ TUI 起動用の初回 exec と自動移行先 TUI の ID は、`{{cmoc-root}}/s
 
 `cmoc resume` では、新しい実行 ID・agent call ID・Codex call ID に context と capability を登録し、サブコマンド名を `resume` とする。`agent_call_kind` は解決した TUI workload の種別を表し、呼び出し元のサブコマンド名とは区別する。Codex session ID や再開元の ID を、新しい観測の帰属に代用しない。再開前に受理済みの observation は、元の context に対応したまま保持する。
 
-### 保存経路
+### [SPC-000216] 保存経路
 
 agent が報告した observation は、次の経路だけで raw observation として保存する。
 
@@ -131,7 +131,7 @@ capability は Codex call ごとに一意とし、対象 repository、work-root�
 
 この transport のために sandbox、permission profile、または network access の境界を広げてはならない。IPC framing、内部 module、capability の受け渡し方法、および環境変数名は、上記の境界を満たす限り実装裁量とする。
 
-### call の終了
+### [SPC-000217] call の終了
 
 Codex call の終了時は、その call の作成済み reporter context について次の順序で処理する。reporter context がない call では、この終了処理は不要である。
 
@@ -147,9 +147,9 @@ parallel call の lifecycle は互いに分離する。TUI では、1 process �
 
 reporter の提供が有効な call における reporter または collector の起動失敗、transport failure、および `rejected` result は、feedback の degradation として warning または構造化 event に記録する。本命 Codex workload を失敗または中断させない。意図的な非提供は、この degradation に含めない。
 
-## 機械的な log 検出
+## [SPC-000218] 機械的な log 検出
 
-### detector の境界
+### [SPC-000219] detector の境界
 
 detector は、allowlist 済み rule と安定した構造化 log event から machine observation を作る。自由文の message、stderr、または command 全文を判定や issue key に使用してはならない。
 
@@ -159,7 +159,7 @@ rule の評価は event の flush 後に行う。rule に一致した occurrence
 
 検出または保存に失敗した場合は、warning と構造化 log event への記録にとどめる。本命 subcommand の結果、run state、retry、または recovery を変更しない。
 
-### rule registry
+### [SPC-000220] rule registry
 
 detector rule は、次の情報を固定する。
 
@@ -189,9 +189,9 @@ timestamp、session ID、run ID、call ID、自由文、一時 path、および 
 
 sandbox escalation は、期待動作との区別と安定した subject を既存 event から決定できないため、初期 rule に含めない。必要な型付き field を producer が正本仕様化した後にだけ追加してよい。
 
-## raw observation の保存
+## [SPC-000221] raw observation の保存
 
-### 保存単位
+### [SPC-000222] 保存単位
 
 raw observation は、1 observation 1 file で次へ保存する。
 
@@ -211,7 +211,7 @@ raw record には、次の情報だけを保持する。
 - evidence fingerprint
 - machine observation の場合だけ、元の構造化 event の識別情報と hash
 
-### durability と retention
+### [SPC-000223] durability と retention
 
 accepted を返す前に、次の保存処理を完了する。
 

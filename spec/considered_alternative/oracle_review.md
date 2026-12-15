@@ -1,16 +1,16 @@
-# `cmoc oracle review` を採用しない理由
+# [SPC-000577] `cmoc oracle review` を採用しない理由
 
-## 判断
+## [SPC-000578] 判断
 
 `cmoc oracle review` は提供しない。oracle file だけを網羅的に検査すると、意図的な未定義部分と問題の境界が曖昧になる。根拠の薄い所見に基づく修正の反復は、oracle file の過剰な詳細化と肥大化を招く。
 
-## `cmoc oracle review` とは
+## [SPC-000579] `cmoc oracle review` とは
 
 `cmoc oracle review` は、通常の workload とは独立して oracle file のスナップショットを網羅的に検査し、潜在的な問題を人間向けの Markdown レポートへまとめる専用サブコマンドだった。oracle file 自体は変更しない設計だった。
 
 不採用の対象は、この独立した網羅検査とレポート作成の仕組みである。通常の workload に必要な oracle file の調査や、そこで解消できない問題の feedback observation としての報告は禁止しない。
 
-## 代替
+## [SPC-000580] 代替
 
 通常の workload の規定範囲内で解消できない問題を feedback observation として報告する。`cmoc feedback report` は realization file だけで安全に解決できる問題を先に自動修正し、それでも人間対応が必要だと確認できた問題だけを正常 report で提示する。
 

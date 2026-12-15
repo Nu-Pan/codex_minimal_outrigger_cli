@@ -1,14 +1,14 @@
-# cmoc 使用方法
+# [SPC-000512] cmoc 使用方法
 
-## 呼び出し方法
+## [SPC-000513] 呼び出し方法
 
 - `{{cmoc-root}}/bin` を環境変数 `PATH` に追加し、`cmoc` コマンドで呼び出す。
 
-## 準備・修復と索引更新
+## [SPC-000514] 準備・修復と索引更新
 
 処理対象の work-root で `cmoc doctor` を呼び出す。通常起動で準備不足を案内された場合も、診断に従って修復する。処理内容、正常終了の意味、および結果の確認先は、`{{cmoc-root}}/spec/app_spec/sub_command/doctor.md` の「cmoc doctor」に従う。
 
-## 想定 workflow
+## [SPC-000515] 想定 workflow
 
 1. 人間が作業対象の `{{local-branch}}` へ移動する。
 2. 人間が `cmoc session fork` を呼び出す。
@@ -35,13 +35,13 @@
 6. 人間が `{{cmoc-session-branch}}` 上で `cmoc session join` を呼び出す。
     - cmoc は `{{cmoc-session-branch}}` を `{{cmoc-session-home-branch}}` へ merge する。
 
-## 異常時の run 復旧
+## [SPC-000516] 異常時の run 復旧
 
 正常終了した workload に追加の手動 join は不要である。異常時は primary report の失敗段階・残存資源・次の操作を確認し、`cmoc run join` で取り込みを再試行するか確定済み部分成果を取り込み、または `cmoc run abandon` で残る隔離資源を破棄する。取り込み済みの session commit は abandon でも取り消されない。
 
 自然完了経路で自動 join 済みの feedback run は、`cmoc feedback report` で未完了の確定処理を再開する。中断後の非 publication 経路は共通の手動復旧に従う。各操作の可否は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「join の失敗と復旧」を参照する。
 
-## workload の使い分け
+## [SPC-000517] workload の使い分け
 
 各 workload の目的と境界は、次の仕様を正本とする。
 
@@ -53,7 +53,7 @@
 
 editing run に共通する lifecycle は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「編集 run の共通仕様」を参照する。
 
-## TUI の会話を続ける
+## [SPC-000518] TUI の会話を続ける
 
 例えば、終了済みの `cmoc tui` または `cmoc oracle investigation` の実行 ID が `exec_000010_2026-09-29_15-04` なら、同じ repository で次のように再開する。
 

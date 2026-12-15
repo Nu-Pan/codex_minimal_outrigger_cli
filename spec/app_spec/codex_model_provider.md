@@ -1,11 +1,11 @@
-# Codex model provider
+# [SPC-000065] Codex model provider
 
-## goal
+## [SPC-000066] goal
 
 - realization file の編集を主目的とする対象 call の model provider、Model、および Reasoning Effort を一つの設定元にまとめ、複数モデルによる編集の不整合と余計な修正コストを減らす
 - Codex CLI が受理する名前を意味を変えずに渡し、cmoc 固有の論理分類や変換を介在させない
 
-## agent call ごとの直接設定
+## [SPC-000067] agent call ごとの直接設定
 
 通常の agent call は、builder が指定した `AgentCallParameter.agent_call_kind` をそのまま設定取得キーとし、`CmocConfigCodex.agent_calls` の対応する一つの entry から設定を直接取得する。種別と builder 関数名の関係は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼び出し単位と ID」に従う。設定取得の例外は、本書の「回復確認 probe の設定例外」に限定する。取得した設定を二つの agent call で共用する TUI の経路は、本節の「TUI 起動での設定の確定」に従う。
 
@@ -23,7 +23,7 @@
 - 設定データ構造、field 名、型、および既定値の正確な詳細は、`{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `CodexCallConfig`、`CodexModelProviderConfig`、および `CmocConfigCodex` へ委譲する。受理する設定キーと各 entry の既定値は `CmocConfigCodex.agent_calls` を正本とする
 - 取得した設定を Codex CLI の argv へ反映し、同じ agent call で維持する規則は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Model provider、Model、Reasoning Effort」を正本とする
 
-### TUI 起動での設定の確定
+### [SPC-000068] TUI 起動での設定の確定
 
 汎用 TUI と oracle 調査 TUI の新規起動では、初回 exec の開始時に、元の workload の `agent_call_kind` に対応する model provider・Model・Reasoning Effort・provider-local 設定を取得して確定する。初回 exec と自動移行先 TUI は別の agent call だが、その確定値を共用し、移行時には再取得しない。一回の起動操作の途中で設定が変わることを避けるためである。
 
@@ -31,7 +31,7 @@
 
 共用するのは設定値であり、process の接続や実行 context ではない。各 process への設定適用と MCP・通知の準備は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「process ごとの資源準備」に従う。
 
-### 回復確認 probe の設定例外
+### [SPC-000069] 回復確認 probe の設定例外
 
 一時障害の回復確認では、異なる条件での成功を、停止した呼び出しの復旧と誤認しないことを目的とする。対象の probe は独立した agent call のまま、probe 自身の設定 entry から取得する規則の例外として、停止した呼び出しで確定済みの model provider、Model、Reasoning Effort、および provider-local 設定を使用し、同じ認証適用先を確認する。
 
@@ -41,7 +41,7 @@
 
 この例外は、通常の作業呼び出しの設定取得・固定、probe の読み取り専用という境界、または provider に対する責務を変更しない。認証の解釈・更新は Codex CLI に委ね、cmoc が認証情報を解釈して複製・更新することは要求しない。
 
-## provider 定義
+## [SPC-000070] provider 定義
 
 - provider 定義 mapping は、model provider ID を単一 provider の provider-local 設定へ対応付ける
 - 各 provider-local 設定は、provider-local key を null 以外の値へ対応付ける。値は JSON と TOML の双方へ一意に符号化できなければならない
@@ -52,13 +52,13 @@
 - provider-local key は選択した provider の定義直下に属する key だけを表し、完全な Codex config path や provider 外の設定を含めてはならない
 - git 追跡対象の `CmocConfig` に secret 値を直接保存してはならない
 
-## cmoc の責務境界
+## [SPC-000071] cmoc の責務境界
 
 - cmoc は、設定された直接文字列と provider-local 設定を Codex CLI へ渡すところまでを責務とする
 - cmoc は model provider の取得、配置、起動、停止、診断、修復、直接の疎通確認、model pull、cache 管理、または GPU 推論確認を行わない。Codex CLI を介した回復確認は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「回復確認 probe」の範囲に限定する
 - model provider の稼働、応答品質、provider-local 設定の意味、および認証要件は cmoc の保証対象外とし、Codex CLI と選択した model provider に委ねる
 
-## non-goal
+## [SPC-000072] non-goal
 
 - model provider の設定や設定の共有を理由に、各 workload の意味・権限・prompt・call 数、sandbox、file access policy、network access、または通知設定を変更することは目的としない
 - join の競合解消と汎用 TUI は spec も扱うため、これらの経路の設定を realization 編集用の共有設定へ統一することは目的としない

@@ -1,48 +1,48 @@
-# cmoc テスト実装規約
+# [SPC-000631] cmoc テスト実装規約
 
-## 責務境界
+## [SPC-000632] 責務境界
 
 本書は、realization test が満たすべき意味上の要件を定める。検査の実行手順と環境構築は、次の正本に従う。
 
 - 構築済み環境での test と品質検査の選択・実行・完了判定・報告は、`{{cmoc-root}}/spec/dev_rule/test_execution.md` の「cmoc の test・品質検査実行手順」を正本とする
 - 開発環境の新規構築、依存関係の追加、および pip 操作は、`{{cmoc-root}}/spec/dev_rule/development_environment.md` の「cmoc 開発環境」を正本とする
 
-## goal
+## [SPC-000633] goal
 
 - cmoc の決定論的な制御ロジックが仕様どおりに動作することを検証する。例えば、git 状態の検査、作業ディレクトリの決定、対象ファイルの列挙、設定生成、ログ保存、状態更新、エラー処理などを対象とする。
 - Codex CLI 呼び出しを伴う経路では、cmoc が責任を持つ結合動作を検証する。例えば、prompt 渡し、argv による設定、出力保存、schema 指定、response 後の処理などを対象とする。決定論的な検証の範囲は本書の「Fake Codex CLI」、実 CLI との結合を検証する成立条件は本書の「実経路統合テスト」で定める。
 
-## non-goal
+## [SPC-000634] non-goal
 
 - LLM の回答品質や、Codex CLI に依頼した仕事の意味的な成功は cmoc の自動テストの目的としない
 - Codex CLI 自体または model provider の正しさや安定性を保証することは目的としない
 - Fake Codex CLI の成功によって Real Codex CLI との互換性を保証することは目的としない。実 CLI の引数・設定解釈、実際の応答形式、MCP 接続、TUI・通知 hook、認証・sandbox などとの結合は、Fake Codex CLI では検証できない。
 
-## 基本
+## [SPC-000635] 基本
 
 - pytest を使用する
 - realization test は `{{cmoc-root}}/test` に実装する
 - pytest の `tmp_path` を `{{test-root}}` とし、被テスト cmoc の HOME、repository、worktree、設定、および実行成果物をそのツリー内に構築する
 - `{{cmoc-root}}/spec/app_spec/download_asset_cache.md` の「保存先と共有範囲」が定める固定キャッシュパスも、テスト時は `{{test-root}}` 内へ置き換え、実ユーザーのキャッシュを読み書きしない。共有を検証する複数の cmoc 配置・process は、同じテスト内の置換先を使用する
 
-## テストの削除・統合
+## [SPC-000636] テストの削除・統合
 
 検出能力を維持する判断基準は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md` の「realization refactor の改善判断」に従う。cmoc で維持すべき検証範囲は、本書の goal と個別仕様の検証要件から特定する。境界条件、失敗時挙動、外部から観測可能な結果に加え、実経路統合テストについては本書の「検証要件」が定める公開末端サブコマンドとの対応を維持する。
 
 通常検証で実経路統合テストを実行しないことは、そのケースを不要とする根拠にはならない。実行の選択は `{{cmoc-root}}/spec/dev_rule/test_execution.md` の「通常検証と追加検証を選択する」に従い、Fake Codex CLI と Real Codex CLI の役割の違いを維持する。
 
-## 実経路統合テスト
+## [SPC-000637] 実経路統合テスト
 
 実経路統合テストは、利用者向け CLI entrypoint を独立 process で実行する realization test である。本番と同じ code path、実在の外部 executable、および必要な実推論を使い、response 後の処理と外部から観測可能な結果まで検証する。
 
-### 用語と選択
+### [SPC-000638] 用語と選択
 
 - 正本用語は「実経路統合テスト」とする
 - 個々の test case は「実経路統合テストケース」と表記する
 - `e2e` を実経路統合テストの同義語、正本用語、または pytest marker として導入してはならない
 - 実経路統合テストを分離選択する pytest marker が必要な場合は、`real_path_integration` だけを使用する
 
-### 検証要件
+### [SPC-000639] 検証要件
 
 実行時点で公開されている全末端サブコマンドを対象とし、各実経路統合テストケースで終了 code とコマンド固有の外部から観測可能な結果を検証する。
 
@@ -60,7 +60,7 @@ Codex CLI 呼び出しには、実在の Codex CLI executable（Real Codex CLI�
 
 `--help`、shell completion、不正入力、事前条件違反、handler の直接呼び出し、または process を分離しない確認は、実経路統合テストとはみなさない。
 
-### Model provider、Model、Reasoning Effort、および quota
+### [SPC-000640] Model provider、Model、Reasoning Effort、および quota
 
 - テスト用 `CmocConfig` でも、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」「回復確認 probe の設定例外」に従って model provider、Model、および Reasoning Effort の直接文字列を取得する
 - テスト用 `CmocConfig` は、同仕様の委譲先が定める共有設定、個別設定、および provider 定義を備えた構造とする
@@ -71,11 +71,11 @@ Codex CLI 呼び出しには、実在の Codex CLI executable（Real Codex CLI�
 - model provider に対する cmoc の責務境界は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「cmoc の責務境界」を正本とし、実経路統合テストのために広げてはならない
 - 通常の Codex CLI の共通契約は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Codex CLI 共通呼び出し規約」、非対話 call の quota 枯渇時の待機と再開は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「`codex exec` が失敗した場合」を正本とする
 
-## Fake Codex CLI
+## [SPC-000641] Fake Codex CLI
 
 Fake Codex CLI は、Real Codex CLI の代わりに決定論的な応答を返し、cmoc の制御ロジックと Codex CLI 呼び出しの前後処理を検証するために使用する。
 
-### agent call の設定選択と固定
+### [SPC-000642] agent call の設定選択と固定
 
 設定の生成・検証は単体テスト、起動設定への反映は Fake Codex CLI を中心に、次を確認する。意味仕様は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」「回復確認 probe の設定例外」と、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼び出し単位と ID」「Model provider、Model、Reasoning Effort」を正本とする。設定の正確なキーと既定値は、`{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `CmocConfigCodex.agent_calls` を参照する。
 
@@ -91,7 +91,7 @@ Fake Codex CLI は、Real Codex CLI の代わりに決定論的な応答を返�
 
 TUI の設定確定時点は、次節の「TUI の二段階起動と公開 resume」で検証する。この設定統合のために Real Codex CLI を使うテストを追加・実行するのは、人間の明示指示がある場合に限る。実行の選択と手順は、`{{cmoc-root}}/spec/dev_rule/test_execution.md` の「通常検証と追加検証を選択する」に従う。
 
-### TUI の二段階起動と公開 resume
+### [SPC-000643] TUI の二段階起動と公開 resume
 
 汎用 TUI と oracle 調査 TUI の新規起動、および後日の `cmoc resume` では、Fake から得る初回 exec の session ID・終端情報、process の生成・終了、および通知 callback を制御し、次を確認する。TUI 内部の会話状態や入力待ち状態を cmoc へ通知する仕組みは Fake に要求しない。
 

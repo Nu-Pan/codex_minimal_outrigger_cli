@@ -1,12 +1,12 @@
-# `{{cmoc-session-state-file}}`
+# [SPC-000292] `{{cmoc-session-state-file}}`
 
-## 概要
+## [SPC-000293] 概要
 
 `{{cmoc-session-state-file}}` は、cmoc workflow 上の session と編集 run の lifecycle を一意に定める JSON file である。編集 run は、明示的な join・abandon または同一 invocation 内の自動 join で終了する。保存先は `{{repo-root}}/.cmoc/gu/session/{{session-id}}.json` とする。
 
 保存先の session ID は、`{{cmoc-root}}/spec/app_spec/sub_command/session_fork.md` の「`{{cmoc-session-branch}}` の命名規則」で定める、同じ session の ID とする。
 
-## スキーマ設計の基本原則
+## [SPC-000294] スキーマ設計の基本原則
 
 永続化する情報は必要最小限にとどめ、その場で確実に解決できる情報は state に持たせない。
 
@@ -14,7 +14,7 @@
 - feedback の repository-local state はこの file に保存しない。保存対象と lifecycle は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「feedback の repository-local state」を正本とする。
 - session または run の状態遷移だけを理由に feedback state を変更しない。
 
-### join の復旧情報
+### [SPC-000295] join の復旧情報
 
 join の段階と基準 HEAD の意味・記録時点は、`{{cmoc-root}}/spec/app_spec/merge_conflict_resolution.md` の「共通の準備・取り込み・復旧」を正本とする。再試行で元の成果と準備変更を混同せず、取り込み前の rollback と取り込み後の後処理を選べるよう、次の情報を対象 session、run join ではさらに run identity と結び付けて durable に保持する。
 
@@ -28,9 +28,9 @@ session join では、session branch 削除後も home と worktree の対応か
 
 これらは join の復旧情報であり、`run.state` の値を増やさない。apply の資格判定は、`{{cmoc-root}}/spec/app_spec/sub_command/decision_apply.md` の「join 後 hook」に従う。feedback の封印済み入力と検証記録の対応は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「report cut」「publication completion record」に従い、その正本を本 file へ複製しない。
 
-## active session context と編集 run 開始・session 終了の共通事前条件
+## [SPC-000296] active session context と編集 run 開始・session 終了の共通事前条件
 
-### active session context
+### [SPC-000297] active session context
 
 active session context を必要とするサブコマンドは、次の条件をすべて検証する。
 
@@ -38,7 +38,7 @@ active session context を必要とするサブコマンドは、次の条件を
 - 対応する `{{cmoc-session-state-file}}` が存在する。
 - `session.state` が `active` である。
 
-### 編集 run 開始・session 終了
+### [SPC-000298] 編集 run 開始・session 終了
 
 編集 run を開始する workload 固有コマンド、`cmoc session join`、および `cmoc session abandon` は、さらに次の共通事前条件を満たす。
 
@@ -49,7 +49,7 @@ active session context を必要とするサブコマンドは、次の条件を
 
 未完了の session join がある場合は、同じ worktree の通常の編集や session の開始・破棄より復旧を優先する。session join 自体の再開には、`{{cmoc-root}}/spec/app_spec/sub_command/session_join.md` の「事前条件」「その他、コマンドが想定外に失敗した場合」を適用する。
 
-## スキーマ定義
+## [SPC-000299] スキーマ定義
 
 以下は構造の模式表記であり、`|` は値の候補を表す。
 
@@ -70,29 +70,29 @@ active session context を必要とするサブコマンドは、次の条件を
 }
 ```
 
-## session field
+## [SPC-000300] session field
 
-### `session.state`
+### [SPC-000301] `session.state`
 
 現在の session の状態を表す。新規作成直後の初期値は `active` とし、`cmoc session` 系サブコマンドによって遷移する。
 
-### `session.session_home_branch`
+### [SPC-000302] `session.session_home_branch`
 
 session の fork 元 branch であり、join 先でもある。`cmoc session fork` が、その時点で checkout している `{{local-branch}}` 名で初期化する。
 
-### `session.session_fork_commit`
+### [SPC-000303] `session.session_fork_commit`
 
 - session の `{{cmoc-session-fork-commit}}` である。
 
-### `session.last_joined_apply_fork_commit`
+### [SPC-000304] `session.last_joined_apply_fork_commit`
 
 その session の apply の追従対象差分の始点として保持する commit であり、session 新規作成直後の初期値は `null` とする。更新条件と保存する commit は、`{{cmoc-root}}/spec/app_spec/sub_command/decision_apply.md` の「join 後 hook」を正本とする。
 
-## run field
+## [SPC-000305] run field
 
 `run.state` が `ready` の場合は、`run.kind`、`run.branch`、および `run.fork_commit` を `null` とする。
 
-### `run.state`
+### [SPC-000306] `run.state`
 
 編集 run の状態を表し、session 新規作成直後の初期値は `ready` とする。
 
@@ -103,21 +103,21 @@ session の fork 元 branch であり、join 先でもある。`cmoc session for
 | `joinable` | 本命処理の成果が確定し、自動 join と後処理の実行中、または停止後の join・abandon を待っている。 |
 | `error` | 本命処理、join、または後処理の失敗で停止している。取り込み前後の復旧方法は共通 lifecycle に従う。 |
 
-### `run.kind`
+### [SPC-000307] `run.kind`
 
 active な編集 run の workload を表し、join と abandon はこの値から workload を解決する。`cmoc oracle edit` は run ではないため、この field の値にならない。
 
 各 kind の自動 join と復旧の境界は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「対象」「join の失敗と復旧」に従う。
 
-### `run.branch`
+### [SPC-000308] `run.branch`
 
 - active run の `{{cmoc-run-branch}}` 名である。session ID と run ID を含む命名は、`{{cmoc-root}}/spec/branch_model.md` の「`{{cmoc-run-branch}}`」に従う。
 
-### `run.fork_commit`
+### [SPC-000309] `run.fork_commit`
 
 active run の `{{cmoc-run-fork-commit}}` であり、apply の追従対象差分の終点と run join の成果差分検査の始点に使用する。同じ run の join 準備・再試行でも不変とする。
 
-## 状態遷移
+## [SPC-000310] 状態遷移
 
 - workload が新しい編集 run を成立させると、`ready` から `running` へ遷移する。run 成立前の中断・失敗では新しい run state を作らない。
 - 本命処理の成果確定、または正常なユーザー中断の停止・整合化を終えると `joinable` へ遷移し、同じ invocation 内で自動 join する。

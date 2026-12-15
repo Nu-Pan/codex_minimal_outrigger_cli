@@ -1,16 +1,16 @@
-# `cmoc session abandon`
+# [SPC-000465] `cmoc session abandon`
 
-## 概要
+## [SPC-000466] 概要
 
 - `cmoc session abandon` は、現在の `{{cmoc-session-branch}}` を `{{cmoc-session-home-branch}}` に merge せず破棄する。
 - `cmoc session join` 済みの結果を取り消す rollback コマンドではない。
 - cmoc 管理下の session を破棄する正規の手段であり、ユーザーが手作業で `{{cmoc-session-branch}}` を削除する代わりに使う。
 
-## 引数
+## [SPC-000467] 引数
 
 - 引数なし
 
-## 事前条件
+## [SPC-000468] 事前条件
 
 `{{cmoc-root}}/spec/app_spec/session_state.md` の「active session context と編集 run 開始・session 終了の共通事前条件」を満たす。
 
@@ -18,7 +18,7 @@
 
 未 join の編集 run が残っている場合は、先に `cmoc run abandon` で破棄する。
 
-## 破棄対象
+## [SPC-000469] 破棄対象
 
 `cmoc session abandon` は以下を破棄してよい。
 
@@ -33,7 +33,7 @@
 - 保存済みの report
 - 未 join の編集 run
 
-## 実行手順
+## [SPC-000470] 実行手順
 
 1. doctor preprocess を呼び出す。
 2. 事前条件を満たしていることを確認する。
@@ -43,16 +43,16 @@
     3. `{{cmoc-session-branch}}` を強制削除する。
 4. 破棄と cleanup の結果を terminal result のサブコマンド固有結果として表示する。
 
-## 状態遷移
+## [SPC-000471] 状態遷移
 
 `cmoc session abandon` が正常終了した場合、`session.state` は `abandoned` となり、active session ではなくなる。そのため、同じ `{{cmoc-session-home-branch}}` から新しい `cmoc session fork` を実行してよい。
 
-## クリーンアップの途中で失敗した場合
+## [SPC-000472] クリーンアップの途中で失敗した場合
 
 - クリーンアップで行った操作をロールバックし、再実行可能な状態にする
 - 問題を手動で解決したうえで `cmoc session abandon` を再実行するよう、ユーザーに促す
 
-## primary report
+## [SPC-000473] primary report
 
 実行 ID と primary report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。
 

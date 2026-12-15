@@ -1,6 +1,6 @@
-# repair-first feedback
+# [SPC-000197] repair-first feedback
 
-## 目的
+## [SPC-000198] 目的
 
 feedback subsystem は、cmoc の作業中に見つかった問題を収集し、`cmoc feedback report` で安全な automatic remediation を先に完了する。
 
@@ -17,7 +17,7 @@ feedback の有無や内容は、feedback 以外の workload の成功判定、s
 
 観測時には raw observation だけを保存する。issue identity の確定、現在状態の確認、修正、および結果分類は、`cmoc feedback report` の実行時に行う。
 
-## 用語と結果分類
+## [SPC-000199] 用語と結果分類
 
 feedback 全体で使用する用語と issue remediation の結果を次に示す。他の oracle file は、この表の意味を再定義せず参照する。
 
@@ -50,7 +50,7 @@ agent の判定は、その時点の判定根拠に対する結果である。`c
 
 判定根拠の表現と変更検知の具体的なアルゴリズムは、これらの要求を満たす範囲で実装者へ委ねる。
 
-### 最新状態の要約
+### [SPC-000200] 最新状態の要約
 
 最新状態の要約は、active に `inconclusive` があれば `incomplete`、それがなく `human_required` があれば `attention`、どちらもなければ `ok` とする。`incomplete` の確定は、判定不能という結果を保存できたことを表し、問題の解決や判定の成功へ読み替えない。
 
@@ -58,7 +58,7 @@ agent の判定は、その時点の判定根拠に対する結果である。`c
 
 `recheck_pending` は issue の結果分類や最新状態の要約ではない。今回の公開を保留したことを示し、直前の最新状態を維持する。問題が現在も存在することや、人間対応・判定不能が確認されたことを意味しない。
 
-## 処理モデル
+## [SPC-000201] 処理モデル
 
 `cmoc feedback report` は、同一 invocation 内で自己完結する feedback remediation run を使用する。run branch 上で、issue ごとの remediation と commit を逐次実行する。処理中に受理された新しい issue も、immutable な intake wave として可能な限り処理する。
 
@@ -68,7 +68,7 @@ issue の結果分類を確定するための再確認と必要な再修正・�
 
 自然完了し、自動 join と必要な検証が成功し、採用する全結果の判定入力が有効な report は、`inconclusive` を含む場合も最新状態を publication する。正常なユーザー中断では、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「publication を行わない feedback join」に従う。未終了の案件は次回の report で active の記録から再確認する。手動 close の CLI と対象判定は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「CLI 契約」「対象と理由」を正本とする。
 
-## 正本仕様の分担
+## [SPC-000202] 正本仕様の分担
 
 feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema、判断基準、または state transition を複数箇所で定義しない。
 
@@ -83,7 +83,7 @@ feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema�
 
 正確な agent 向け prompt、Structured Output schema、および agent call 設定は、各意味仕様が明示する oracle src へ委譲する。
 
-## 既存 workload との境界
+## [SPC-000203] 既存 workload との境界
 
 既存 workload の成果物は、明示的な agent submission または allowlist rule がない限り、observation や active issue へ自動変換しない。
 
@@ -106,7 +106,7 @@ realization 作業中に oracle の問題を自己申告できるのは、次の
 
 accepted observation は、TUI の終了、ユーザー中断、または Codex process の異常終了にかかわらず保持する。本命成果物の commit または rollback と連動させない。
 
-## 共通原則
+## [SPC-000204] 共通原則
 
 - feedback の report、active issue、および history を、通常の後続 Codex call へ自動注入しない。
 - AI-generated kaizen を後続の Codex CLI 呼び出しへ自動注入しない。kaizen の意味と非注入の理由は、`{{cmoc-root}}/spec/considered_alternative/memory_alternative.md` の「AI-generated kaizen を自動的に次回実行へ反映しない理由」を参照する。
@@ -115,7 +115,7 @@ accepted observation は、TUI の終了、ユーザー中断、または Codex 
 
 primary report の重要事項確認では、確認対象の report に実際に掲載された本文の全文を資料として渡す。上記の非注入規則に対するこの例外は、掲載済みの feedback 情報や改善案を後続作業の指示として採用するものではない。別の過去 report、active state、history、または改善案を追加投入する根拠にしてはならない。
 
-## non-goal
+## [SPC-000205] non-goal
 
 feedback subsystem は、次の処理を行わない。
 

@@ -1,4 +1,4 @@
-# 廃止した INDEX routing
+# [SPC-000572] 廃止した INDEX routing
 
 旧方式は各階層のファイル・ディレクトリに概要と読む条件を付け、agent が読むべき本文を絞ることを目的としていた。生成、hash 更新、agent call 前の preflight、自動 commit、merge と差分検査の特例が結び付いて仕様が複雑になったため、cmoc 専用ベクトル検索へ置き換えた。旧方式との後方互換性は求めない。
 

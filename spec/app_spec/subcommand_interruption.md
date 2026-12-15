@@ -1,12 +1,12 @@
-# サブコマンドのユーザー中断
+# [SPC-000503] サブコマンドのユーザー中断
 
-## 用語
+## [SPC-000504] 用語
 
 - ユーザー中断要求とは、実行中の cmoc に対して、以後の処理を打ち切るようユーザーが通知することである。
 - 中断可能サブコマンドとは、ユーザー中断要求を受け、確定済みの部分結果で正常完了することが個別仕様に明示されたサブコマンドである。
 - TUI 起動途中の取消とは、TUI 起動用の初回 exec を停止し、作業未完了のまま起動を打ち切ることを指す。部分結果による正常完了とは区別する。
 
-## 対象
+## [SPC-000505] 対象
 
 現在の中断可能サブコマンドは、次の 2 つとする。
 
@@ -19,14 +19,14 @@
 
 primary report の重要事項確認中には、本書の「重要事項確認の取消」を適用する。確認を取り消せることだけを理由に、元のサブコマンドを中断可能サブコマンドへ追加しない。
 
-## 中断要求の通知
+## [SPC-000506] 中断要求の通知
 
 - 中断可能サブコマンドと TUI 起動用の初回 exec では、実行中の端末からの `Ctrl+C` をユーザー中断要求として受け付ける。
 - cmoc はユーザー中断要求を自ら処理し、子 process の想定外エラーとしてだけ扱ってはいけない。
 - 個別仕様が、state を破損させずには分割できない finalization 区間を定める場合は、区間の開始前に未処理の中断要求を確認する。開始後は、次の整合した境界に達するまで処理を途中で停止してはならない。
 - `Ctrl+C` 以外の入力をユーザー中断要求として扱うかは未定義とする。
 
-## 共通動作
+## [SPC-000507] 共通動作
 
 本節は、確定済みの部分結果で正常完了する中断可能サブコマンドに適用する。TUI 起動途中の取消には、次の専用節を適用する。
 
@@ -56,13 +56,13 @@ realization refactor では、`{{cmoc-root}}/spec/app_spec/sub_command/realizati
 
 Windows toast による terminal result の通知は、`{{cmoc-root}}/spec/app_spec/windows_toast_notification.md` の「Windows toast 通知」を正本とする。
 
-## 重要事項確認の取消
+## [SPC-000508] 重要事項確認の取消
 
 primary report の重要事項確認中に受けた `Ctrl+C` は、確認用 call に対する新しい取消要求とする。補正、回復待ち、および probe の間も受け付ける。本命処理の停止に使った要求は、終了工程として新たに始める確認を自動で取り消す要求にはしない。
 
 確認の停止、確認未完了の記録、保存との関係、および終了結果への非波及は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認の停止・失敗と保存」「確認結果と終了結果の分離」に従う。確認を終えた後の state 確定・report 保存・publication などの処理へ、この call の取消契約を拡張しない。
 
-## TUI 起動途中の取消
+## [SPC-000509] TUI 起動途中の取消
 
 初回 exec の実行中に中断要求を受け付けた場合は、初回作業の自然完了を待たず、子 process の停止・終了処理へ移す。後続 TUI、prompt の再送、retry、回復待ち、および probe は開始しない。初回の成功確認と競合した場合も、受け付け済みの取消を優先する。
 
@@ -72,7 +72,7 @@ process の停止確認、MCP 接続・capability・通知 context の終了処�
 
 取消の表示とログは、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「定義と分類」「TUI 再開のための実行記録」「TUI と自動補完の境界」に従う。通知は、`{{cmoc-root}}/spec/app_spec/windows_toast_notification.md` の「TUI の通知境界」に従う。具体的なログ符号化と終了コードは、この取消と正常完了型の `user_interruption` を区別できる範囲で実装に委ねる。
 
-## 中断後の扱い
+## [SPC-000510] 中断後の扱い
 
 - 中断後の refactor run の state と次の操作は、`{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「ユーザー中断」を正本とする。
 - feedback report の issue 処理単位、run state、publication 禁止、observation retention、および次の操作は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「ユーザー中断」を正本とする。

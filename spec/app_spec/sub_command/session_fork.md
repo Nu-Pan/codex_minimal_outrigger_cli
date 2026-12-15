@@ -1,15 +1,15 @@
-# `cmoc session fork`
+# [SPC-000474] `cmoc session fork`
 
-## 概要
+## [SPC-000475] 概要
 
 - `cmoc session fork` は、現在 checkout している `{{local-branch}}` を `{{cmoc-session-home-branch}}` とする。その HEAD から `{{cmoc-session-branch}}` を作成する。
 - branch の役割、分岐関係、および `{{repository-default-branch}}` の扱いは、`{{cmoc-root}}/spec/branch_model.md` の「git branch」と「git commit」を正本とする。
 
-## 引数
+## [SPC-000476] 引数
 
 - 引数なし
 
-## 事前条件
+## [SPC-000477] 事前条件
 
 `cmoc session fork` は `{{local-branch}}` 上でのみ実行できる。
 
@@ -21,7 +21,7 @@
 - git 未コミット差分が存在する
 - 現在の `{{cmoc-session-home-branch}}` に active な `{{cmoc-session-branch}}` が既に存在する
 
-## 実行手順
+## [SPC-000478] 実行手順
 
 1. doctor preprocess を呼び出す
 2. 現在 checkout している `{{local-branch}}` 名を `{{cmoc-session-home-branch}}` として取得する
@@ -31,18 +31,18 @@
 6. `{{cmoc-root}}/spec/app_spec/session_state.md` の「概要」「スキーマ定義」「session field」「run field」に従って、session 情報と初期状態を保存する
 7. terminal result のサブコマンド固有結果に、作成した `{{cmoc-session-branch}}` 名と `{{cmoc-session-home-branch}}` 名を含める
 
-## `{{cmoc-session-branch}}` の命名規則
+## [SPC-000479] `{{cmoc-session-branch}}` の命名規則
 
 - branch 名は、`{{cmoc-root}}/spec/branch_model.md` の `{{cmoc-session-branch}}` を正本とする。
 - `{{session-id}}` の書式と採番は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」に従う。
 - session fork で発行した ID を、同じ session の存続期間を通して保持する。その session 上で別のサブコマンドや編集 run を開始しても、session ID を新規発行しない。
 
-## 任意 start point の扱い
+## [SPC-000480] 任意 start point の扱い
 
 - `cmoc session fork` は任意の start point を受け取らない
 - 分岐元を変えたい場合は、ユーザーが事前に目的の `{{local-branch}}` へ移動してから `cmoc session fork` を実行する
 
-## primary report
+## [SPC-000481] primary report
 
 実行 ID と primary report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。
 

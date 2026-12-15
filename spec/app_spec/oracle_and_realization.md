@@ -1,8 +1,8 @@
-# oracle file と realization file の責務
+# [SPC-000264] oracle file と realization file の責務
 
 oracle file は、人間が所有して全責任を負う正本仕様断片とする。agent は oracle file の作成、変更、調査、およびレビューを補助してよいが、realization file から正本仕様を逆算してはならない。
 
-## oracle doc と oracle src の正本責務
+## [SPC-000265] oracle doc と oracle src の正本責務
 
 本節から「正本責務に基づく優先関係」までは、`{{work-root}}` の対象リポジトリに適用する cmoc の共通契約とする。ただし、cmoc 固有のアプリケーション仕様を他の対象リポジトリへ適用するものではない。
 
@@ -25,7 +25,7 @@ oracle file の下位概念は、正本として所有する事項で区別す�
 
 prompt literal に固有の役割、制限、および call 固有の実行時指示の優先関係は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「prompt literal の役割と制限」「call 固有の実行時指示の優先関係」を参照する。
 
-## 正本責務の重複禁止
+## [SPC-000266] 正本責務の重複禁止
 
 同じ仕様事項の正本所有者は一つだけとする。この重複禁止は正本責務を対象とし、同じ文字列が複数箇所に現れること自体を禁止しない。
 
@@ -33,13 +33,13 @@ prompt literal に固有の役割、制限、および call 固有の実行時�
 - oracle src は、oracle doc が所有する意味仕様を独立した正本として補完、変更、または拡張しない。
 - prompt literal は、oracle doc が所有する規則を受信 agent 向けに必要最小限で再表現してよい。この再表現は第二の正本とせず、その変更で意味仕様が変わる場合は対応する oracle doc も変更する。
 
-## oracle doc から oracle src への委譲
+## [SPC-000267] oracle doc から oracle src への委譲
 
 oracle doc は、正確な詳細の正本責務を oracle src へ明示的に委譲してよい。委譲先の特定は「oracle file を扱う判断基準」の参照形式に従い、参照先が所有する範囲を明示する。
 
 正本関係を相互に追跡する必要がある場合は、Codex へ注入されない oracle src の docstring、comment、または参照 metadata に、意味仕様を所有する oracle doc への参照を記載してよい。参照は「oracle file を扱う判断基準」の形式に従い、この記載によって、注入される literal または rendering 結果を変更してはならない。
 
-## 正本責務に基づく優先関係
+## [SPC-000268] 正本責務に基づく優先関係
 
 oracle doc と oracle src の優先関係は、ファイル種別の一律な上下関係ではなく、対象事項の正本責務に基づいて判断する。
 
@@ -48,7 +48,7 @@ oracle doc と oracle src の優先関係は、ファイル種別の一律な上
 - 同じ意味仕様について oracle doc と oracle src が食い違う場合は、詳細な記述を選んで解決してはならない。oracle file 間の不整合として扱う。
 - generated prompt は、oracle doc または oracle src の正本を上書きしない。
 
-## realization file の責務
+## [SPC-000269] realization file の責務
 
 realization file は、oracle file に記述された人間意図を具体化する成果物とする。realization file は AI が編集し、正本仕様を述べる場所にしてはならない。
 
@@ -58,7 +58,7 @@ realization file の下位概念は、次の責務で区別する。
 - realization test は `{{work-root}}/test` に置き、realization code の外部挙動または制御ロジックを検査する。
 - realization ancillary は、実装と test 以外の補助的な realization file とする。
 
-## oracle file を扱う判断基準
+## [SPC-000270] oracle file を扱う判断基準
 
 - 判断の根拠は、関連する oracle file に置く。cmoc 固有契約または oracle file と installed skill が競合する場合は、前者を優先する。
 - 合わせて読む必要がある oracle file は、次の情報で特定する。参照に行番号を含めてはならない。
@@ -72,7 +72,7 @@ realization file の下位概念は、次の責務で区別する。
 - 関連する正本仕様断片の整合性と、一般方針と個別仕様の優先関係を保つ。
 - 同じ概念の用語と表記を統一し、名前と定義を一致させる。文意または検索性を損なう誤字、脱字、文法誤り、および同じ意味の重複を残してはならない。
 
-## realization file を扱う判断基準
+## [SPC-000271] realization file を扱う判断基準
 
 - 「oracle file と realization file の責務」に基づき、関連する oracle file を先に確認し、その明示要求と矛盾しない realization file にする。
 - oracle src の定義または prompt 文面を realization file へ正本のように複製しない。同じ情報が必要な場合は、参照、生成、または意味を変えない変換によって正本を一箇所に保つ。
@@ -80,7 +80,7 @@ realization file の下位概念は、次の責務で区別する。
 - 新しい実装は実在する責務境界または重複に対応させ、既存の近い責務を同時に整理する。簡潔化によって意味、可読性、失敗時挙動、または必要な検証を損なわない。
 - 対象 repository が追跡する手順を配置場所にかかわらず特定し、必要な検証を行う。手順または実行環境が利用できない範囲を検証済みとして扱わない。
 
-## oracle file に対する realization file の適合性
+## [SPC-000272] oracle file に対する realization file の適合性
 
 realization apply は oracle file の変更への追従を目的とし、一般的な品質改善の列挙を目的としない。realization refactor は、次の共通基準による適合性の維持・回復に加え、「realization refactor の改善判断」に従う改善を目的とする。共通の所見 policy を使用するだけで、他 workload の目的や作業範囲を拡張してはならない。
 
@@ -93,7 +93,7 @@ realization apply は oracle file の変更への追従を目的とし、一般�
 - 調査開始時点ですでに解消されている問題を所見として扱わない。
 - 修正後も関連する oracle file の明示要求を満たし、realization file の既存挙動を正本仕様へ逆流させない。
 
-## realization refactor の改善判断
+## [SPC-000273] realization refactor の改善判断
 
 realization refactor では、適合する実装にも、テストと実装のムダを減らしてテスト実行時間の短縮につなげる具体的な改善を認める。例えば、重複テスト、過剰な準備処理、不要な待機・process 起動、同じ責務の重複、旧仕様の実装などを調査する。所見には、対象箇所、不要・重複・過剰と判断した根拠、および改善がテストの負担を減らす理由を必要とする。
 
