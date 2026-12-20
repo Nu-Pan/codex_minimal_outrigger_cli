@@ -1,13 +1,13 @@
 # [DEC-000019] cmoc 自身が reference に委ねる定義
 
-cmoc は委任先を直接利用する原則 [DEC-000000] に従い、以下の事項を各表の定義に委ねる。委任には各事項の実現に必要な文面・処理を含む。パスは cmoc 自身のリポジトリを起点とする。
+cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の事項を各表の定義に委ねる。委任には各事項の実現に必要な文面・処理を含む。パスは cmoc 自身のリポジトリを起点とする。
 
 ## [DEC-000020] 作業先・設定・呼び出しの共通部分
 
 | 委ねる事項 | ファイル | 定義 |
 |---|---|---|
 | worktree の照合と各 root の導出 | `reference/src/reference/other/path_model.py` | `AgentCallPathContext`、`RootPathPlaceHolder`、`resolve_work_root`、`resolve_repo_root`、`resolve_run_root`、`resolve_cmoc_root` |
-| 設定の構造・キー・既定値 | `reference/src/reference/other/cmoc_config.py` | `CmocConfig`、`CmocConfigCodex`、`CodexCallConfig`、`CodexModelProviderConfig`、`DocumentSearchConfig` |
+| 設定の構造・キー・既定値と検索設定の制約 | `reference/src/reference/other/cmoc_config.py` | `CmocConfig`、`CmocConfigCodex`、`CodexCallConfig`、`CodexModelProviderConfig`、`DocumentSearchConfig` |
 | 呼び出し引数、アクセスモード、再開入力 | `reference/src/reference/request_builder/basic.py` | `AgentCallParameter`、`FileAccessMode`、`TuiResumeTarget` |
 | プロンプトの組み立てと順序 | `reference/src/reference/prompt_builder/complete_prompt.py` | `build_complete_prompt` |
 | 入力案内と依頼本文の組み込み | `reference/src/reference/prompt_builder/editor_input.py` | `build_prompt_editor_input_console_guidance`、`build_editor_input_block` |
@@ -54,8 +54,9 @@ feedback の同一性判定・修正、realization の調査と改善、重要�
 | 委ねる事項 | ファイル | 定義 |
 |---|---|---|
 | decision の検査規則と検証 tool の公開定義 | `reference/src/reference/mcp/decision_validation.py` | `VALIDATION_MCP_SERVER`、`VALIDATION_TOOL_NAME`、`VALIDATION_TOOL_DESCRIPTION`、`VALIDATION_TOOL_ANNOTATIONS`、`VALIDATION_TOOL_INPUT_SCHEMA`、`VALIDATION_TOOL_OUTPUT_SCHEMA` |
-| 文書検索 tool の公開定義 | `reference/src/reference/mcp/document_search.py` | `SEARCH_MCP_SERVER`、`SEARCH_TOOL_NAME`、`build_search_tool_description`、`SEARCH_TOOL_INPUT_SCHEMA`、`SEARCH_TOOL_OUTPUT_SCHEMA` |
-| 埋め込みモデルと検索文の整形 | `reference/src/reference/mcp/document_search.py` | `EMBEDDING_MODEL`、`EMBEDDING_QUERY_TEMPLATE` |
+| 文書検索 tool の公開定義 | `reference/src/reference/mcp/document_search.py` | `SEARCH_MCP_SERVER`、`SEARCH_TOOL_NAME`、`SearchErrorCode`、`build_search_tool_description`、`SEARCH_TOOL_INPUT_SCHEMA`、`SEARCH_TOOL_OUTPUT_SCHEMA` |
+| 検索設定 `candidate_count` と検索引数 `limit` に共通する候補数の範囲 | `reference/src/reference/mcp/document_search.py` | `SEARCH_CANDIDATE_COUNT_MIN`、`SEARCH_CANDIDATE_COUNT_MAX` |
+| 埋め込みモデルと文書・検索文の入力条件 | `reference/src/reference/mcp/document_search.py` | `EMBEDDING_MODEL`、`EMBEDDING_QUERY_TEMPLATE` とその直前のコメント |
 | handoff ガイドの生成 | `reference/src/reference/mcp/editor_input_handoff/guide.py` | `build_editor_input_handoff_guide` |
 | handoff 本文と送信元情報 | `reference/src/reference/mcp/editor_input_handoff/body.py` | `build_editor_input_handoff_body`、`EditorInputHandoffSource` |
 | ガイド取得の入力 | `reference/src/reference/mcp/editor_input_handoff/get_handoff_guide_input.json` | ルート schema |
