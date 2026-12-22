@@ -1,65 +1,134 @@
 # [DEC-000019] cmoc 自身が reference に委ねる定義
 
-cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の事項を各表の定義に委ねる。委任には各事項の実現に必要な文面・処理を含む。パスは cmoc 自身のリポジトリを起点とする。
+cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の事項を各項目に示す定義に委ねる。委任には各事項の実現に必要な文面・処理を含む。リンク先はすべて cmoc 自身のリポジトリの `reference/src/reference/` 以下にある。
 
 ## [DEC-000020] 作業先・設定・呼び出しの共通部分
 
-| 委ねる事項 | ファイル | 定義 |
-|---|---|---|
-| worktree の照合と各 root の導出 | `reference/src/reference/other/path_model.py` | `AgentCallPathContext`、`RootPathPlaceHolder`、`resolve_work_root`、`resolve_repo_root`、`resolve_run_root`、`resolve_cmoc_root` |
-| 設定の構造・キー・既定値と検索設定の制約 | `reference/src/reference/other/cmoc_config.py` | `CmocConfig`、`CmocConfigCodex`、`CodexCallConfig`、`CodexModelProviderConfig`、`DocumentSearchConfig` |
-| 呼び出し引数、アクセスモード、再開入力 | `reference/src/reference/request_builder/basic.py` | `AgentCallParameter`、`FileAccessMode`、`TuiResumeTarget` |
-| プロンプトの組み立てと順序 | `reference/src/reference/prompt_builder/complete_prompt.py` | `build_complete_prompt` |
-| 入力案内と依頼本文の組み込み | `reference/src/reference/prompt_builder/editor_input.py` | `build_prompt_editor_input_console_guidance`、`build_editor_input_block` |
-| 構造化した文面の Markdown 表現 | `reference/src/reference/other/struct_doc.py` | `SDPolicy`、`render_sd_node_as_markdown` |
-| 文書参照のデータ構造と表示 | `reference/src/reference/other/doc_ref_model.py` | `DocRef`、`render_doc_ref_as_inline_md`、`render_doc_ref_as_multiline_md` |
+- **worktree の照合と各 root の導出**　[path_model.py](../reference/src/reference/other/path_model.py)\
+  `AgentCallPathContext`、`RootPathPlaceHolder`\
+  `resolve_work_root`、`resolve_repo_root`\
+  `resolve_run_root`、`resolve_cmoc_root`
+
+- **設定の構造・キー・既定値と検索設定の制約**　[cmoc_config.py](../reference/src/reference/other/cmoc_config.py)\
+  `CmocConfig`、`CmocConfigCodex`\
+  `CodexCallConfig`、`CodexModelProviderConfig`\
+  `DocumentSearchConfig`
+
+- **呼び出し引数、アクセスモード、再開入力**　[request_builder/basic.py](../reference/src/reference/request_builder/basic.py)\
+  `AgentCallParameter`、`FileAccessMode`、`TuiResumeTarget`
+
+- **プロンプトの組み立てと順序**　[complete_prompt.py](../reference/src/reference/prompt_builder/complete_prompt.py)\
+  `build_complete_prompt`
+
+- **入力案内と依頼本文の組み込み**　[editor_input.py](../reference/src/reference/prompt_builder/editor_input.py)\
+  `build_prompt_editor_input_console_guidance`、`build_editor_input_block`
+
+- **構造化した文面の Markdown 表現**　[struct_doc.py](../reference/src/reference/other/struct_doc.py)\
+  `SDPolicy`、`render_sd_node_as_markdown`
+
+- **文書参照のデータ構造と表示**　[doc_ref_model.py](../reference/src/reference/other/doc_ref_model.py)\
+  `DocRef`、`render_doc_ref_as_inline_md`、`render_doc_ref_as_multiline_md`
 
 ## [DEC-000021] エージェントへ伝える共通の文面
 
-| 指示の内容 | ファイル | 定義 |
-|---|---|---|
-| 区分と分類方法、委任の範囲 | `reference/src/reference/prompt_builder/policy/cmoc_basic.py` | `build_cmoc_basic_policy` |
-| 資料・skill の扱いと sandbox 外実行の申請条件 | `reference/src/reference/prompt_builder/policy/fundamental.py` | `build_fundamental_policy` |
-| 直接アクセスの制限と例外 | `reference/src/reference/prompt_builder/policy/file_access.py` | `build_file_access_policy` |
-| 参照形式、報告時の例外、変更前後の参照の確認 | `reference/src/reference/prompt_builder/policy/reference.py` | `build_reference_policy`、`build_reference_integrity_policy` |
-| spec の記述と編集 | `reference/src/reference/prompt_builder/policy/spec.py` | `build_spec_policy` |
-| realization の適合性・検証・報告 | `reference/src/reference/prompt_builder/policy/realization.py` | `build_realization_policy` |
-| 検索と原文の確認 | `reference/src/reference/prompt_builder/policy/routing.py` | `build_routing_policy` |
-| 依頼の引き渡し | `reference/src/reference/prompt_builder/policy/editor_input_handoff.py` | `build_editor_input_handoff_policy` |
-| feedback の判定基準と提出手順 | `reference/src/reference/prompt_builder/policy/feedback_reporting.py` | `build_feedback_criteria`、`build_feedback_reporting_policy` |
+- **区分と分類方法、委任の範囲**　[cmoc_basic.py](../reference/src/reference/prompt_builder/policy/cmoc_basic.py)\
+  `build_cmoc_basic_policy`
+
+- **資料・skill の扱いと sandbox 外実行の申請条件**　[fundamental.py](../reference/src/reference/prompt_builder/policy/fundamental.py)\
+  `build_fundamental_policy`
+
+- **直接アクセスの制限と例外**　[file_access.py](../reference/src/reference/prompt_builder/policy/file_access.py)\
+  `build_file_access_policy`
+
+- **参照形式、報告時の例外、変更前後の参照の確認**　[reference.py](../reference/src/reference/prompt_builder/policy/reference.py)\
+  `build_reference_policy`、`build_reference_integrity_policy`
+
+- **spec の記述と編集**　[spec.py](../reference/src/reference/prompt_builder/policy/spec.py)\
+  `build_spec_policy`
+
+- **realization の適合性・検証・報告**　[realization.py](../reference/src/reference/prompt_builder/policy/realization.py)\
+  `build_realization_policy`
+
+- **検索と原文の確認**　[routing.py](../reference/src/reference/prompt_builder/policy/routing.py)\
+  `build_routing_policy`
+
+- **依頼の引き渡し**　[editor_input_handoff.py](../reference/src/reference/prompt_builder/policy/editor_input_handoff.py)\
+  `build_editor_input_handoff_policy`
+
+- **feedback の判定基準と提出手順**　[feedback_reporting.py](../reference/src/reference/prompt_builder/policy/feedback_reporting.py)\
+  `build_feedback_criteria`、`build_feedback_reporting_policy`
 
 ## [DEC-000022] 作業ごとの呼び出し
 
 各作業の指示文と組み立て方、呼び出し種別、作業先、アクセスモード、MCP の提供と出力 schema の選択を次の関数に委ねる。
 
-feedback の同一性判定・修正、realization の調査と改善、重要事項の確認で使う Structured Output の形式と各項目の意味は、各関数が指定する JSON Schema 全体に委ねる。該当ファイルは表の Python ファイルの拡張子を `.json` に替えたものとする。
+feedback の同一性判定・修正、realization の調査と改善、重要事項の確認で使う Structured Output の形式と各項目の意味は、各関数が指定する JSON Schema 全体に委ねる。「出力 schema」は、対応する Python ファイルの拡張子を `.json` に替えたファイルを指す。
 
-| 作業 | ファイル | 関数 |
-|---|---|---|
-| 形式検証・修正 | `reference/src/reference/request_builder/decision/format.py` | `build_decision_format_request` |
-| 調査・提案と再開 | `reference/src/reference/request_builder/decision/plan/launch_tui.py` | `build_decision_plan_request` |
-| spec 同期と realization 追従 | `reference/src/reference/request_builder/decision/apply/launch_exec.py` | `build_decision_apply_spec_request`、`build_decision_apply_realization_request` |
-| 汎用 TUI と再開 | `reference/src/reference/request_builder/tui/launch_tui.py` | `build_tui_request` |
-| run join の入力 | `reference/src/reference/request_builder/run/join/conflict_resolution.py` | `build_run_join_conflict_resolution_request` |
-| session join の入力 | `reference/src/reference/request_builder/session/join/conflict_resolution.py` | `build_session_join_conflict_resolution_request` |
-| 両 join の競合解消 | `reference/src/reference/request_builder/common/conflict_resolution.py` | `build_merge_conflict_resolution_request` |
-| feedback の同一性判定 | `reference/src/reference/request_builder/feedback/report/normalize_issue.py` | `build_feedback_issue_normalization_request` |
-| feedback の修正 | `reference/src/reference/request_builder/feedback/report/remediate_issue.py` | `build_feedback_issue_remediation_request` |
-| realization の調査と改善 | `reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py` | `build_realization_refactor_request` |
-| 重要事項の確認 | `reference/src/reference/request_builder/common/primary_report_review.py` | `build_primary_report_review_request` |
-| 回復確認 | `reference/src/reference/request_builder/common/quota_probe.py` | `build_quota_availability_probe_request` |
+- **形式検証・修正**　[format.py](../reference/src/reference/request_builder/decision/format.py)\
+  `build_decision_format_request`
+
+- **調査・提案と再開**　[decision/plan/launch_tui.py](../reference/src/reference/request_builder/decision/plan/launch_tui.py)\
+  `build_decision_plan_request`
+
+- **spec 同期と realization 追従**　[launch_exec.py](../reference/src/reference/request_builder/decision/apply/launch_exec.py)\
+  `build_decision_apply_spec_request`\
+  `build_decision_apply_realization_request`
+
+- **汎用 TUI と再開**　[tui/launch_tui.py](../reference/src/reference/request_builder/tui/launch_tui.py)\
+  `build_tui_request`
+
+- **run join の入力**　[run/join/conflict_resolution.py](../reference/src/reference/request_builder/run/join/conflict_resolution.py)\
+  `build_run_join_conflict_resolution_request`
+
+- **session join の入力**　[session/join/conflict_resolution.py](../reference/src/reference/request_builder/session/join/conflict_resolution.py)\
+  `build_session_join_conflict_resolution_request`
+
+- **両 join の競合解消**　[common/conflict_resolution.py](../reference/src/reference/request_builder/common/conflict_resolution.py)\
+  `build_merge_conflict_resolution_request`
+
+- **feedback の同一性判定**　[normalize_issue.py](../reference/src/reference/request_builder/feedback/report/normalize_issue.py)（[出力 schema](../reference/src/reference/request_builder/feedback/report/normalize_issue.json)）\
+  `build_feedback_issue_normalization_request`
+
+- **feedback の修正**　[remediate_issue.py](../reference/src/reference/request_builder/feedback/report/remediate_issue.py)（[出力 schema](../reference/src/reference/request_builder/feedback/report/remediate_issue.json)）\
+  `build_feedback_issue_remediation_request`
+
+- **realization の調査と改善**　[file_review_and_fix.py](../reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py)（[出力 schema](../reference/src/reference/request_builder/realization/refactor/file_review_and_fix.json)）\
+  `build_realization_refactor_request`
+
+- **重要事項の確認**　[primary_report_review.py](../reference/src/reference/request_builder/common/primary_report_review.py)（[出力 schema](../reference/src/reference/request_builder/common/primary_report_review.json)）\
+  `build_primary_report_review_request`
+
+- **回復確認**　[quota_probe.py](../reference/src/reference/request_builder/common/quota_probe.py)\
+  `build_quota_availability_probe_request`
 
 ## [DEC-000023] MCP tool と検索モデル
 
-| 委ねる事項 | ファイル | 定義 |
-|---|---|---|
-| decision の検査規則と検証 tool の公開定義 | `reference/src/reference/mcp/decision_validation.py` | `VALIDATION_MCP_SERVER`、`VALIDATION_TOOL_NAME`、`VALIDATION_TOOL_DESCRIPTION`、`VALIDATION_TOOL_ANNOTATIONS`、`VALIDATION_TOOL_INPUT_SCHEMA`、`VALIDATION_TOOL_OUTPUT_SCHEMA` |
-| 文書検索 tool の公開定義 | `reference/src/reference/mcp/document_search.py` | `SEARCH_MCP_SERVER`、`SEARCH_TOOL_NAME`、`SearchErrorCode`、`build_search_tool_description`、`SEARCH_TOOL_INPUT_SCHEMA`、`SEARCH_TOOL_OUTPUT_SCHEMA` |
-| 検索設定 `candidate_count` と検索引数 `limit` に共通する候補数の範囲 | `reference/src/reference/mcp/document_search.py` | `SEARCH_CANDIDATE_COUNT_MIN`、`SEARCH_CANDIDATE_COUNT_MAX` |
-| 埋め込みモデルと文書・検索文の入力条件 | `reference/src/reference/mcp/document_search.py` | `EMBEDDING_MODEL`、`EMBEDDING_QUERY_TEMPLATE` とその直前のコメント |
-| handoff ガイドの生成 | `reference/src/reference/mcp/editor_input_handoff/guide.py` | `build_editor_input_handoff_guide` |
-| handoff 本文と送信元情報 | `reference/src/reference/mcp/editor_input_handoff/body.py` | `build_editor_input_handoff_body`、`EditorInputHandoffSource` |
-| ガイド取得の入力 | `reference/src/reference/mcp/editor_input_handoff/get_handoff_guide_input.json` | ルート schema |
-| ガイド取得の結果 | `reference/src/reference/mcp/editor_input_handoff/get_handoff_guide_result.json` | ルート schema |
-| 依頼の上書き入力 | `reference/src/reference/mcp/editor_input_handoff/overwrite_input.json` | ルート schema |
-| feedback の報告入力 | `reference/src/reference/mcp/feedback/reporter_input.json` | ルート schema |
+- **decision の検査規則と検証 tool の公開定義**　[decision_validation.py](../reference/src/reference/mcp/decision_validation.py)\
+  `VALIDATION_MCP_SERVER`、`VALIDATION_TOOL_NAME`\
+  `VALIDATION_TOOL_DESCRIPTION`、`VALIDATION_TOOL_ANNOTATIONS`\
+  `VALIDATION_TOOL_INPUT_SCHEMA`、`VALIDATION_TOOL_OUTPUT_SCHEMA`
+
+- **文書検索 tool の公開定義**　[document_search.py](../reference/src/reference/mcp/document_search.py)\
+  `SEARCH_MCP_SERVER`、`SEARCH_TOOL_NAME`\
+  `SearchErrorCode`、`build_search_tool_description`\
+  `SEARCH_TOOL_INPUT_SCHEMA`、`SEARCH_TOOL_OUTPUT_SCHEMA`
+
+- **検索設定 `candidate_count` と検索引数 `limit` に共通する候補数の範囲**　[document_search.py](../reference/src/reference/mcp/document_search.py)\
+  `SEARCH_CANDIDATE_COUNT_MIN`、`SEARCH_CANDIDATE_COUNT_MAX`
+
+- **埋め込みモデルと文書・検索文の入力条件**　[document_search.py](../reference/src/reference/mcp/document_search.py)\
+  `EMBEDDING_MODEL`、`EMBEDDING_QUERY_TEMPLATE` とその直前のコメント
+
+- **handoff ガイドの生成**　[guide.py](../reference/src/reference/mcp/editor_input_handoff/guide.py)\
+  `build_editor_input_handoff_guide`
+
+- **handoff 本文と送信元情報**　[body.py](../reference/src/reference/mcp/editor_input_handoff/body.py)\
+  `build_editor_input_handoff_body`、`EditorInputHandoffSource`
+
+- **ガイド取得の入力**　[get_handoff_guide_input.json](../reference/src/reference/mcp/editor_input_handoff/get_handoff_guide_input.json) のルート schema
+
+- **ガイド取得の結果**　[get_handoff_guide_result.json](../reference/src/reference/mcp/editor_input_handoff/get_handoff_guide_result.json) のルート schema
+
+- **依頼の上書き入力**　[overwrite_input.json](../reference/src/reference/mcp/editor_input_handoff/overwrite_input.json) のルート schema
+
+- **feedback の報告入力**　[reporter_input.json](../reference/src/reference/mcp/feedback/reporter_input.json) のルート schema
