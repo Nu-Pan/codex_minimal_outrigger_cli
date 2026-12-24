@@ -4,7 +4,7 @@
 
 | 区分 | 作業対象の worktree 内での配置 | 内容 | 編集者 |
 |---|---|---|---|
-| decision | `decision/**/*.md` | 人間が期待する状態と判断 | 人間 |
+| decision | `decision/**/*.md` | 人間が期待する状態と判断。あえて採用しなかった案とその理由も含む | 人間 |
 | reference | `reference/` 以下 | decision から参照する自由形式の資料・コード | 人間 |
 | spec | `spec/**/*.md` | decision の要求を具体化した仕様 | エージェント |
 | realization | 分類対象のうち上記以外 | decision の要求と spec を満たす実装・テスト・補助ファイル | エージェント |

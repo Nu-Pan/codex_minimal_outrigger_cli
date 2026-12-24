@@ -16,4 +16,5 @@ cmoc 自身の `decision/` では、決定の内容に応じて次のように�
 | `guarantees.md` | 各機能で維持する動作、例外や失敗時に守る条件、cmoc 自身の開発と検証に関する要求 |
 | `reference.md` | reference への委任先と委ねる範囲 |
 | `constraints.md` | cmoc のコンセプトと外部のツールや実行環境との整合を取るための判断 |
+| `considered_alternative.md` | cmoc であえて採用しなかった案とその理由 |
 | `structure.md` | cmoc 自身の decision のファイル構成 |
