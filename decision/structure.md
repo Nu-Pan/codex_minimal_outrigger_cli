@@ -13,6 +13,7 @@ cmoc 自身の `decision/` では、決定の内容に応じて次のように�
 | `agent_call.md` | エージェントの作業先・権限・指示と文書検索、呼び出し設定と障害からの回復、結果の受理と報告 |
 | `session.md` | session と編集 run による作業の隔離、成果の取り込みと復旧 |
 | `testing.md` | cmoc 自身のテストで確かめる範囲と Fake Codex CLI・Real Codex CLI の使い分け |
+| `guarantees.md` | 各機能で維持する動作、例外や失敗時に守る条件、cmoc 自身の開発と検証に関する要求 |
 | `reference.md` | reference への委任先と委ねる範囲 |
 | `constraints.md` | cmoc のコンセプトと外部のツールや実行環境との整合を取るための判断 |
 | `structure.md` | cmoc 自身の decision のファイル構成 |
