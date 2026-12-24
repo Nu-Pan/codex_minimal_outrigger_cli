@@ -18,8 +18,8 @@ def build_file_access_policy(
         `None` は、有効な mode に共通 file access policy が存在しないことだけを表す。
 
     NOTE
-        意味仕様は `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の
-        「ファイルアクセス制限」を参照。
+        保護対象は [DEC-000010]、作業ごとの読み書きの上限は [DEC-000006]、
+        例外の範囲は [DEC-000093]、MCP tool の読み書きは [DEC-000007] を参照。
         sandbox の設定は non-goal である。
     """
     # mode 別の禁止事項

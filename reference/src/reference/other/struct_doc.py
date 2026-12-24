@@ -166,8 +166,7 @@ class SDPolicy:
 
     一つの SDHeader の直下に複数の SDPolicy を並べても、それぞれの説明とカテゴリを個別に描画する。
 
-    例外の意味仕様は `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の
-    「SDPolicy の例外」を参照。
+    `SDPolicy` の例外が優先する範囲は [DEC-000093] を参照。
     """
 
     # この規定が一体何者であるかを述べる

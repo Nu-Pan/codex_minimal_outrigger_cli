@@ -31,9 +31,9 @@ def build_primary_report_review_request(
         重要事項確認専用の prompt と Structured Output schema を持つ parameter。
 
     NOTE
-        意味仕様と開始時点は
-        `{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の
-        「重要事項確認用 call」に従う。入力の保存・固定と結果の掲載は呼び出し元が行う。
+        重要事項を確認する時点は [DEC-000077]、確認範囲は [DEC-000017]、
+        入力全文の固定と確認結果の掲載は [DEC-000100] を参照。
+        入力の保存・固定と結果の掲載は呼び出し元が行う。
     """
     # cleanup 済みの run に依存せず、固定済み入力を明示して構築する。
     if not mechanical_report_path.is_absolute():

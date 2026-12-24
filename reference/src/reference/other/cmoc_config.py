@@ -4,14 +4,15 @@
 - cmoc の挙動設定のうち、開発対象リポジトリごとに変わりうる事柄は `CmocConfig` に集約する
 - `CmocConfig` は `{{work-root}}/.cmoc/gt/config.json` として永続化される
 - `CmocConfig` を json にシリアライズする際、メンバーの順序は保持される
-- 検索 tuning の意味仕様は、`{{cmoc-root}}/spec/app_spec/document_search.md` の
-  「設定と未確定事項」に従う
-- 設定の生成・検索設定の補完と保存済み設定の検証は、
-  `{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の
-  「検索設定の検証と補完」「共通実行環境の検証」に従う
-- Codex 設定の選択と検証の意味仕様は、
-  `{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の
-  「agent call ごとの直接設定」「provider 定義」に従う
+- 検索設定の既定値と制約は [DEC-000020]、候補数の範囲は [DEC-000023] の委任先を参照
+- 検索設定の暫定値の扱いは `{{cmoc-root}}/spec/app_spec/document_search.md` の
+  「設定と未確定事項」を参照
+- 設定の生成・検索設定の補完と保存済み設定の検証は [DEC-000067] に従う
+- 検索設定の不正値の判定は `{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の
+  「検索設定の検証と補完」に従う
+- 呼び出し種別ごとの Codex 設定の選択と検証は [DEC-000094] に従う
+- provider 固有のキーと値の制約は `{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の
+  「provider 定義」に従う
 - `{{work-root}}/.cmoc/gt/config.json` は人間によって編集・調整される
 """
 

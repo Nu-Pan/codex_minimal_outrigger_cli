@@ -1,7 +1,7 @@
 """文書参照の Python データ構造と Markdown 表記の正本。
 
-意味仕様は `{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の
-「参照情報」を参照する。
+decision・spec の項目の識別と参照は [DEC-000001]、
+引き渡す参照の検証と受け手の読み取り権限は [DEC-000137] を参照。
 """
 
 # std

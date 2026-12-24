@@ -39,8 +39,8 @@ def build_feedback_reporting_policy(
     """reporter を有効にする agent call の報告規定を構築する。
 
     NOTE
-        意味仕様は `{{cmoc-root}}/spec/app_spec/feedback_observation.md` の
-        「報告の適用範囲」と「報告基準」を参照。
+        reporter の提供範囲は [DEC-000072]、報告対象となる問題は [DEC-000014] を参照。
+        判定基準と報告手順の委任元は [DEC-000021]。
     """
     return (
         {},

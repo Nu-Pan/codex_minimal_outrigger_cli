@@ -9,8 +9,8 @@ def build_editor_input_handoff_policy() -> tuple[PlaceholderMap, SDHeader]:
     """明示的に選択された editor input handoff 規定を構築する。
 
     NOTE
-        意味仕様は `{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の
-        「正本の分担」「上書き」「本文の生成」「agent の責務と権限」を参照。
+        引き渡しの条件と手順は [DEC-000013]、エージェントへの指示は [DEC-000021]、
+        MCP による本文の生成は [DEC-000023]、上書きと受け手の権限は [DEC-000137] を参照。
     """
     # 受信先のガイド確認から項目別の送信までの手順と、成果責務を伝える。
     return (

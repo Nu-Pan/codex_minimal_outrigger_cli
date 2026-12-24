@@ -25,10 +25,8 @@ def build_realization_refactor_request(
         run_worktree: AgentCallParameter.agent_call_cwd とする linked worktree。
 
     NOTE
-        意味仕様は `{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md`
-        の「1 処理単位」「確定前の検証」と、
-        `{{cmoc-root}}/spec/app_spec/oracle_and_realization.md`
-        の「oracle file に対する realization file の適合性」「realization refactor の改善判断」を参照。
+        起点ごとの調査・修正と確定前の検証は [DEC-000061]、
+        仕様不適合の判定と改善の根拠は [DEC-000133] を参照。
     """
     path_context = AgentCallPathContext.for_worktree_root(run_worktree, kind="linked")
     try:

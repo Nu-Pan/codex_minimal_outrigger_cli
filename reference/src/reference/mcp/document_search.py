@@ -1,7 +1,6 @@
 """埋め込みモデルの正確な詳細、および MCP の入出力と利用説明。
 
-意味仕様の委譲元は `{{cmoc-root}}/spec/app_spec/document_search.md` の
-「検索と routing」「初期方式と推論の失敗」「stdio MCP と失敗の公開」「設定と未確定事項」。
+文書検索 tool の公開定義、候補数の範囲、埋め込みモデルと入力条件の委任元は [DEC-000023]。
 """
 
 from pathlib import Path
@@ -81,8 +80,7 @@ def build_search_tool_description(work_root: Path) -> str:
         cmoc 動的構築プロンプトではない。
 
     NOTE
-        意味仕様は `{{cmoc-root}}/spec/app_spec/document_search.md` の
-        「stdio MCP と失敗の公開」を参照。
+        検索機能の概要は [DEC-000012]、検索結果と失敗の扱いは [DEC-000070] を参照。
     """
     # 引数・結果の構造や値の意味は入出力 schema に置き、ここでは検索機能の概要を伝える。
     return "decision, reference, spec を意味検索し、候補の位置情報と類似度を返す。"

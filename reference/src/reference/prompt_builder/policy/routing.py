@@ -20,8 +20,8 @@ def build_routing_policy(
         文章ルーティングについての構造化された規定
 
     NOTE
-        意味仕様は `{{cmoc-root}}/spec/app_spec/document_search.md` の
-        「検索と routing」「対象と信頼境界」を参照。
+        検索と原文の確認は [DEC-000012]、検索対象は [DEC-000070]、
+        作業ごとに読み取れる範囲は [DEC-000006] を参照。
     """
     # 検索・原文確認・判断の規則を伝え、tool の機能概要と入出力の詳細は公開定義に委ねる。
     return (

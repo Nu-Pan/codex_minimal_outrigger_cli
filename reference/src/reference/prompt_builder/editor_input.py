@@ -7,8 +7,7 @@ def build_prompt_editor_input_console_guidance() -> str:
     """人間が editor input file に記入する内容を短く案内する。
 
     NOTE:
-        意味仕様は `{{cmoc-root}}/spec/app_spec/prompt_editor_input.md` の
-        「構築定義の参照」を参照。
+        入力案内の文面と依頼本文の組み込みは [DEC-000020] から委任される。
     """
     # 依頼本文に含めず、エディタの起動前に表示する案内を返す。
     return (
