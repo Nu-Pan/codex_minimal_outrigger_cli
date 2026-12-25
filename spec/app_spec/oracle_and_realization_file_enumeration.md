@@ -1,8 +1,8 @@
-# [SPC-000274] oracle file と realization file の列挙方法
+# [SPC-000274] decision・reference・spec・realization の列挙方法
 
 ## [SPC-000275] 分類結果
 
-oracle file または realization file の列挙結果は、`{{work-root}}` 配下の全 file を拡張子で制限せず glob し、本節の条件で分類した結果と完全に一致させる。この full glob は結果の契約であり、検証済みの常時対象外 subtree まで物理的に traversal することは要求しない。
+四区分 [DEC-000030] の列挙結果は、`{{work-root}}` 配下の全 file を拡張子で制限せず glob し、本節の条件で分類した結果と完全に一致させる。この full glob は結果の契約であり、検証済みの常時対象外 subtree まで物理的に traversal することは要求しない。
 
 列挙上の常時対象外 root は、次の `{{work-root}}` 直下の exact path とする。
 
@@ -12,7 +12,7 @@ oracle file または realization file の列挙結果は、`{{work-root}}` 配�
 - `{{work-root}}/.cmoc`
 - `{{work-root}}/memo`
 
-各常時対象外 root 自身とその全 descendant は、oracle file と realization file のどちらにも分類しない。ただし、この除外は `{{work-root}}` 直下の exact path だけに適用し、nested の同名 path を名前だけで対象外にしてはならない。
+各常時対象外 root 自身とその全 descendant は、四区分のいずれにも分類しない。ただし、この除外は `{{work-root}}` 直下の exact path だけに適用し、nested の同名 path を名前だけで対象外にしてはならない。
 
 nested Git working tree の `.git` path は、実際の repository metadata であると確認できた場合に限り、その path 自身と全 descendant を分類対象外とする。一方、working tree 本体の file は、repository metadata を除いて通常どおり分類する。
 
@@ -26,10 +26,7 @@ Git ignore 判定の意味は次のとおりとする。
 - tracked path を ignore 判定へ含める `--no-index` 相当の意味を採用しない
 - ignore pattern に一致しない untracked regular file は分類対象に含める
 
-以上の対象外条件と Git ignore 判定を適用した regular file を、次の条件で分類する。
-
-- `{{work-root}}/oracle` ツリー内にあり、ファイル名が `AGENTS.md` ではない file を oracle file とする
-- `{{work-root}}` ツリー内かつ `{{work-root}}/oracle` ツリー外にあり、ファイル名が `AGENTS.md` ではない file を realization file とする
+以上の対象外条件と Git ignore 判定を適用した regular file から、配置によらず `AGENTS.md` を除く [DEC-000010]。残ったファイルを四区分の配置 [DEC-000030] に従って分類する。`spec/**/*.md` は spec に分類し、realization だけを編集できる作業の変更対象に含めない。
 
 単純な `git ls-files` の結果だけを列挙結果として使用してはならない。
 

@@ -16,7 +16,7 @@ def build_realization_policy(
             SDPolicy(
                 what_is_this="realization が満たすべき状態を以下に示す",
                 require=(
-                    "realization が decision の要求と spec に整合していること",
+                    "realization が decision の要求と spec に整合していること。現行の spec でエージェントが補った条件も、変更・廃止されるまでは守ること",
                     "decision の要求が使用すべき実装を指定している場合は、その実装が使用されていること",
                     "decision が reference に委ねた定義や文言を realization で使用する場合は、委任先が唯一の変更元になっていること",
                     "委任先のコードは直接利用し、形式変換が必要な場合も委任先の定義から生成していること",

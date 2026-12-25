@@ -26,7 +26,7 @@ agent call ID と Codex call ID の書式と採番は、`{{cmoc-root}}/spec/app_
 
 `{{execution-id}}` は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」を正本とする。`{{codex-call-id}}` は上表の Codex call ID を表す。
 
-個別 agent call の意味上の責務と判断基準は、対応する oracle doc を正本とする。AgentCallParameter builder は、その oracle doc から明示的に委譲された範囲で、正確な prompt 文面と workload 固有の起動パラメータを構築する。ただし、model provider、Model、および Reasoning Effort は構築対象から除く。
+個別 agent call の責務と判断基準は、decision の要求と現行の spec に従う。AgentCallParameter builder は、作業ごとの委任 [DEC-000022] に従って、正確な prompt 文面と workload 固有の起動パラメータを構築する。ただし、model provider、Model、および Reasoning Effort は構築対象から除く。
 
 `AgentCallParameter` の field 名、型、既定値、および初期 prompt と対話再開の排他条件を含む正確な構造は、`{{cmoc-root}}/reference/src/reference/request_builder/basic.py` の `AgentCallParameter` と `TuiResumeTarget` へ委譲する。
 
@@ -110,22 +110,16 @@ cmoc は、`AgentCallParameter`、`CmocConfig` などから決まる呼び出し
 
 ### [SPC-000013] Codex CLI sandbox
 
-すべての Codex CLI 呼び出しで、専用引数 `--sandbox` を明示する。`AgentCallParameter` を使う呼び出しでは、すべての有効な file access mode に `workspace-write` を使う。
+すべての Codex CLI 呼び出しで、専用引数 `--sandbox` を明示する。`AgentCallParameter` を使う呼び出しでは、すべての有効な file access mode [DEC-000020] に `workspace-write` を使う [DEC-000072]。未知の mode は起動前に拒否する。`AgentCallParameter` を使用しない動作確認用の呼び出しでは `--sandbox read-only` を使う [DEC-000131]。
 
-| file access mode | sandbox |
-|---|---|
-| `READONLY`, `PURE_ORACLE_READ`, `REPO_WRITE`, `PURE_ORACLE_WRITE`, `REALIZATION_WRITE`, `NO_POLICY` | `--sandbox workspace-write` |
-
-表にない file access mode を受け取った場合は、sandbox を推測せず Codex CLI 呼び出し前に失敗させる。`AgentCallParameter` を使用しない動作確認用の呼び出しでは `--sandbox read-only` を使う。
-
-`AgentCallParameter.file_access_mode` は、プロンプトで指示する詳細なファイルアクセス制限を選ぶ論理 mode とする。`READONLY` と `PURE_ORACLE_READ` でも一時作業領域への書き込みを許容し、リポジトリ全体への書き込みを OS sandbox で禁止することは目的としない。
+`AgentCallParameter.file_access_mode` は、プロンプトで指示するファイルアクセス制限 [SPC-000017] を選ぶ。`READONLY` と `DECISION_PLAN` でも一時作業領域への書き込みを許容する。OS sandbox でリポジトリ全体への書き込みを禁止することは目的としない。
 
 sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_mode` を上書きしてはならない。`workspace-write` を使う呼び出しでは、`/tmp` を書き込み対象に含める補助設定として、`sandbox_workspace_write.exclude_slash_tmp=false` を呼び出し単位で明示的に上書きする。この補助設定には、本書の「Codex CLI 引数による設定上書き」に従って `--config` を使う。
 
 ### [SPC-000014] command 単位の sandbox 外実行
 
 - `--sandbox` は agent call 内で実行する command の既定境界を定めるものとし、承認済みの command 単位 sandbox escalation まで禁止するものではない
-- command 単位 sandbox escalation は、作業固有の oracle file が sandbox 外実行を必要条件として明示し、agent が対象 command と理由を限定して要求する場合に限り許容する
+- command 単位 sandbox escalation は、対象コマンドの sandbox 外実行が必須と decision の要求に明記され [DEC-000055]、agent が対象 command と理由を限定して要求する場合に限り許容する
 - escalation は対象 command とその descendant process だけへ適用し、agent call 全体の sandbox mode、`AgentCallParameter.file_access_mode`、または詳細なファイルアクセス制限を変更しない
 - command 単位 escalation のために `--sandbox danger-full-access` または `--dangerously-bypass-approvals-and-sandbox` を agent call 全体へ指定してはならない
 - cmoc は command 単位 escalation のための Codex exec rule を生成せず、永続的な prefix allow rule に依存しない
@@ -138,7 +132,7 @@ sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_m
 
 ### [SPC-000016] 詳細なファイルアクセス制限
 
-詳細なファイルアクセス制限は、agent が直接行うファイルアクセスに適用する deny-list とする。共通制限または各 mode の追加制限で禁止されていない読み書きは許可する。個別 agent call の file access mode は、対応する oracle doc の作業範囲と一致させ、AgentCallParameter builder が正確な選択値を構築する。
+詳細なファイルアクセス制限は、agent が直接行うファイルアクセスに適用する deny-list とする。共通制限または各 mode の追加制限で禁止されていない読み書きは許可する。個別 agent call の file access mode は作業別の読み書きの上限 [DEC-000006] に合わせ、AgentCallParameter builder が選択する。書き込みが許された区分でも、その作業の目的と範囲を越えて編集しない。
 
 #### [SPC-000017] 共通制限と mode 別の追加制限
 
@@ -156,17 +150,19 @@ agent による `.agents` ツリー内の編集は、file access mode にかか�
 
 | file access mode | 追加制限 |
 |---|---|
-| `READONLY` | oracle file と realization file の書き込みを禁止する。 |
-| `PURE_ORACLE_READ` | oracle file の書き込みと realization file の読み書きを禁止する。 |
+| `READONLY` | 四区分の書き込みを禁止する。 |
+| `DECISION_PLAN` | decision・reference・spec の書き込みと realization の読み書きを禁止する。 |
+| `DECISION_WRITE` | reference・spec・realization の読み書きを禁止する。decision の編集は形式修正 [DEC-000003] に限る。 |
+| `SPEC_WRITE` | decision・reference の書き込みと realization の読み書きを禁止する。 |
+| `REALIZATION_WRITE` | decision・reference・spec の書き込みを禁止する。 |
+| `SPEC_AND_REALIZATION_WRITE` | decision・reference の書き込みを禁止する。 |
 | `REPO_WRITE` | 追加の制限を設けない。 |
-| `PURE_ORACLE_WRITE` | realization file の読み書きを禁止する。 |
-| `REALIZATION_WRITE` | oracle file の書き込みを禁止する。 |
 
 `NO_POLICY` は、共通 file access policy が存在しない有効な特殊 mode とする。必要な instruction は個別の `AgentCallParameter` builder がすべて構築する。
 
 #### [SPC-000018] 一時作業領域
 
-`NO_POLICY` 以外の agent call では、共通 file access policy の例外として `/tmp` と `%TMPDIR` のツリー内の読み書きを許可し、一時作業領域として使ってよい。例外の優先関係は、本書の「SDPolicy の例外」に従う。
+`NO_POLICY` 以外の agent call では、共通 file access policy の例外として `/tmp` と `$TMPDIR` のツリー内の読み書きを許可し、一時作業領域として使ってよい。例外の優先関係は、本書の「SDPolicy の例外」に従う。
 
 一時作業領域を、禁止・制限事項の迂回に使ってはならない。
 
@@ -205,15 +201,15 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 ### [SPC-000022] permission profile の不使用と動的生成禁止
 
 - cmoc は、入力の種類や伝達経路を問わず、permission profile の生成（動的生成を含む）、更新、選択、Codex CLI への注入、および事前作成された permission profile への依存を行ってはならない
-- oracle file が特定の path に対するアクセス制限を要求する場合も、その制限はプロンプトへ反映し、permission profile や path 単位の sandbox 設定へ変換してはならない
-- agent-facing な分類文面で伝える Git ignore 判定は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md` の「分類結果」が定める境界だけを表す
+- decision の要求や現行の spec が特定の path に対するアクセス制限を求める場合も、その制限はプロンプトへ反映し、permission profile や path 単位の sandbox 設定へ変換してはならない
+- agent-facing な分類文面で伝える Git ignore 判定は、分類結果 [SPC-000275] が定める境界だけを表す
 - `git check-ignore` の判定結果をファイル分類や対象ファイルの選別に使用してよいが、Codex CLI の sandbox または permission profile を組み立てる入力にしてはならない
 
 ## [SPC-000023] agent call の差分検証
 
 仕様にない検証の追加によって、正常な作業が停止することを防ぐ。
 
-- cmoc は agent call の差分に対し、oracle file が要求する条件の機械的検証だけを行う。
+- cmoc が agent call の差分を機械的に検証するのは、各処理が明示的に求める条件に限る [DEC-000054]。
 - ファイルアクセス制限や agent の作業範囲の指示だけを根拠に、差分の検証、受理拒否、またはリカバリ処理を追加してはならない。
 
 本節は、agent 自身が守るファイルアクセス制限を緩和せず、通常の実装修正やテスト実行一般を新たに禁止しない。
@@ -242,7 +238,7 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 
 ## [SPC-000025] prompt の共通原則
 
-prompt の一般規則は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md` の「oracle doc と oracle src の正本責務」から「正本責務に基づく優先関係」までを正本とする。本節は prompt 固有の規則だけを定義する。
+指示文の要件 [DEC-000011] は、動的入力や各 policy を組み込んだ最終 prompt で確認する [DEC-000140]。spec の見直しを許す指示 [SPC-000270] は、spec を編集対象とする作業にだけ含める。realization を編集する作業では、エージェントが補った条件も含め現行の spec に従うことを伝える [SPC-000269]。
 
 ### [SPC-000026] prompt literal の役割と制限
 
@@ -251,14 +247,14 @@ prompt literal は、受信 agent がその agent call を実行するために�
 - call 固有の目的、作業範囲、および入力
 - runtime の path および対象
 - 受信 agent が実行時に知る必要がある制約
-- oracle doc が所有する規則の必要最小限の agent-facing な表現
+- 作業に適用する要求や判断基準を、受信 agent が単独で理解できる形にした指示
 
-prompt literal に、次の内容を正本として置いてはならない。
+prompt literal には cmoc 自身の仕様を定義する文を含めない。次の記述も含めない。
 
 - 受信 agent の判断に不要な cmoc の内部仕様、内部 algorithm、状態遷移、または設計理由
-- oracle doc に存在しない新しい要求、禁止、判断基準、goal、non-goal、または意味上の優先関係
+- decision の要求や現行の spec に根拠のない制約や優先関係
 - 正本を prompt literal 側へ移すことを目的とする詳細説明
-- oracle doc との競合時に prompt literal を優先させる規定
+- prompt literal を根拠に人間の決定や現行の spec を上書きする規定
 
 ### [SPC-000027] caller 固有の objective
 
@@ -283,9 +279,9 @@ objective の外側の block、正確な引数、項目名、構築順序、任�
 
 ### [SPC-000028] call 固有の実行時指示の優先関係
 
-`prompt > oracle file > installed skill` と表現される優先関係は、cmoc の恒常的な意味仕様ではなく、call 固有の目的、作業範囲、入力、および権限に適用する。この正確な agent-facing literal は、`{{cmoc-root}}/reference/src/reference/prompt_builder/policy/oracle.py` の `build_oracle_policy` へ委譲する。
+その呼び出しの目的・範囲・入力・権限は最終 prompt で指定する。資料や skill で作業範囲や判断基準を変えない [DEC-000053]。この指示を cmoc 自身の仕様変更の根拠にしない。
 
-call 固有の実行時指示の優先関係は、prompt literal に cmoc の新しい意味仕様を作る権限を与えない。prompt literal と oracle doc が所有する意味仕様が食い違う場合は、prompt literal による仕様変更とは扱わず、oracle file 間の不整合として扱う。
+指示文と決定が食い違う場合は、委任の範囲 [SPC-000267] を確かめる。実行側で指示文を補ったり、生成結果に合わせて spec を変えたりしない [DEC-000140]。
 
 ### [SPC-000029] SDPolicy の例外
 
@@ -352,7 +348,7 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 検索の対象、信頼境界、同期、結果、失敗、および資源管理は、`{{cmoc-root}}/spec/app_spec/document_search.md` の「cmoc 専用文書検索」を正本とする。本節は call と MCP 接続の責務を所有する。
 
 - 検索 MCP の有効化を呼び出し単位で指定する。正確な field・型・既定値は、`{{cmoc-root}}/reference/src/reference/request_builder/basic.py` の `AgentCallParameter` へ委譲する。builder が完全 prompt を構築する場合は、その検索有効状態を起動パラメータと一致させる。
-- oracle edit、oracle investigation、汎用 TUI、realization apply、refactor の所見調査・修正、feedback の normalization・remediation、および run/session join の競合解消では、関連原文への到達のため検索を提供する。短い応答だけで可用性を確認する回復 probe と、固定した report 本文だけを読む重要事項確認用 call では検索を無効にする。
+- decision plan の調査・提案、汎用 TUI、decision apply の spec 同期と realization 追従、refactor の所見調査・修正、feedback の normalization・remediation、および run/session join の競合解消では、関連原文への到達のため検索を提供する。decision の形式検証・修正、短い応答だけで可用性を確認する回復 probe、固定した report 本文だけを読む重要事項確認用 call では検索を無効にする。
 - 各 call では検索要求時の自動同期を使う。起動時の検索設定・検索用コンポーネントの検査と索引同期は、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「実行手順」「検索索引の同期」に従う。Structured Output の補正・retry・再開でも検索の有効状態と work-root を維持する。
 - 有効な各 Codex process に local stdio MCP 接続を設ける。検索 server の cwd、実行ファイル、引数、許可 tool、approval behavior、起動・tool 期限、および信頼された context の供給を、呼び出し単位の argv override で管理する。設定の符号化には本書の「Codex CLI 引数による設定上書き」を使う。
 - 起動管理側は、内側の検索要求の全体上限に停止・回収・返送の余裕を加えて、外側の MCP tool 期限を設定する。有効な設定変更時も、実行途中の動的延長に依存せずこの関係を保つ。内側の期限と停止は、`{{cmoc-root}}/spec/app_spec/document_search.md` の「排他、期限、終了」に従う。余裕の具体値は実装に委ね、同文書の「製品受入条件」で連携を検証する。

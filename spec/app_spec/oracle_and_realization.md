@@ -1,104 +1,71 @@
-# [SPC-000264] oracle file と realization file の責務
+# [SPC-000264] decision・reference・spec・realization の責務
 
-oracle file は、人間が所有して全責任を負う正本仕様断片とする。agent は oracle file の作成、変更、調査、およびレビューを補助してよいが、realization file から正本仕様を逆算してはならない。
+対象リポジトリの四区分 [DEC-000030] では、人間が固定する要求と、エージェントがその要求を具体化するために選んだ仕様を区別する。各作業の読み書きの上限 [DEC-000006] と、その作業の目的の両方を守る。
 
-## [SPC-000265] oracle doc と oracle src の正本責務
+## [SPC-000265] 人間が固定する要求とエージェントが補う仕様
 
-本節から「正本責務に基づく優先関係」までは、`{{work-root}}` の対象リポジトリに適用する cmoc の共通契約とする。ただし、cmoc 固有のアプリケーション仕様を他の対象リポジトリへ適用するものではない。
+人間は decision で要求を定め、必要な詳細を reference に委ねる [DEC-000031]。エージェントはその要求に従って spec を作成・更新する。spec に条件を明記しても、エージェントが補った判断が人間の決定に変わることはない [DEC-000000]。
 
-oracle file の下位概念は、正本として所有する事項で区別する。
+spec には、実装差を許す範囲と、実装・テストが満たすべき条件を示す。現行の spec は、エージェントが後で見直せる条件も含めて realization に適用する [SPC-000269]。
 
-- oracle doc は `{{work-root}}/spec` に置く。対象リポジトリ固有の要求、責務、判断基準、goal、non-goal、および意味上の優先関係を定義する意味仕様を所有する。
-- oracle src は `{{work-root}}/reference/src` に置く。oracle doc から明示的に委譲された正確な algorithm、builder の選択値、prompt の構築順序・文面・rendering、および schema を所有する。
-- oracle test は `{{work-root}}/reference/test` に置き、プログラミング言語で正本仕様を検査する。
+## [SPC-000266] 同じ要求の重複を避ける
 
-明示的に委譲された prompt literal の正確な文面は oracle src が所有し、その文面が表す意味仕様は oracle doc が所有する。builder が生成した prompt（generated prompt）は実行時生成物であり、意味仕様または prompt 文面の正本ではない。
+decision や委任先にある定義は、その根拠を参照する。spec には適用条件や例外など、具体化に必要な内容を記す。同じ条件や正確な文面・schema を複数箇所で独立に定義しない。
 
-本書と関連する分類仕様を agent 向けに表現する文面と構造は、次の oracle src へ委譲する。
+cmoc 自身のプロンプトは、指示文の役割 [SPC-000026] と実行時の優先関係 [SPC-000028] に従い、共通の文面 [DEC-000021] と作業ごとの構築方法 [DEC-000022] を使う。生成した指示文は、その呼び出しの目的と制約を受け手に伝えるものであり、仕様変更の根拠には使わない [DEC-000140]。
 
-| 意味仕様 | 委譲先 |
-|---|---|
-| oracle file、realization file、および uncategorised file の役割・分類。本書と `{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md` の「分類結果」を意味仕様の正本とする | `{{cmoc-root}}/reference/src/reference/prompt_builder/policy/cmoc_basic.py` の `build_cmoc_basic_policy` |
-| 本書の「oracle doc と oracle src の正本責務」から「正本責務に基づく優先関係」までと「oracle file を扱う判断基準」 | `{{cmoc-root}}/reference/src/reference/prompt_builder/policy/oracle.py` の `build_oracle_policy` |
-| realization file を扱う判断基準 | `{{cmoc-root}}/reference/src/reference/prompt_builder/policy/realization.py` の `build_realization_policy` |
-| oracle file に対する realization file の適合性の共通基準 | `{{cmoc-root}}/reference/src/reference/prompt_builder/policy/realization_findings.py` の `build_realization_findings_policy` |
+## [SPC-000267] reference への委任の確認
 
-prompt literal に固有の役割、制限、および call 固有の実行時指示の優先関係は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「prompt literal の役割と制限」「call 固有の実行時指示の優先関係」を参照する。
+decision が特定した箇所と事項の範囲でのみ、reference の記述を人間の要求として扱う。委任を追加・変更・解除したときは、委任先に差分がなくても変更前後の要求を照合する。spec から資料を参照しただけでは委任は生じない。
 
-## [SPC-000266] 正本責務の重複禁止
+## [SPC-000268] 要求と仕様が食い違う場合
 
-同じ仕様事項の正本所有者は一つだけとする。この重複禁止は正本責務を対象とし、同じ文字列が複数箇所に現れること自体を禁止しない。
-
-- oracle doc は、oracle src が所有する exact literal、schema、構築方法、または選択値を言い換えて再定義しない。
-- oracle src は、oracle doc が所有する意味仕様を独立した正本として補完、変更、または拡張しない。
-- prompt literal は、oracle doc が所有する規則を受信 agent 向けに必要最小限で再表現してよい。この再表現は第二の正本とせず、その変更で意味仕様が変わる場合は対応する oracle doc も変更する。
-
-## [SPC-000267] oracle doc から oracle src への委譲
-
-oracle doc は、正確な詳細の正本責務を oracle src へ明示的に委譲してよい。委譲先の特定は「oracle file を扱う判断基準」の参照形式に従い、参照先が所有する範囲を明示する。
-
-正本関係を相互に追跡する必要がある場合は、Codex へ注入されない oracle src の docstring、comment、または参照 metadata に、意味仕様を所有する oracle doc への参照を記載してよい。参照は「oracle file を扱う判断基準」の形式に従い、この記載によって、注入される literal または rendering 結果を変更してはならない。
-
-## [SPC-000268] 正本責務に基づく優先関係
-
-oracle doc と oracle src の優先関係は、ファイル種別の一律な上下関係ではなく、対象事項の正本責務に基づいて判断する。
-
-- 意味仕様については、その事項を所有する oracle doc を優先する。oracle src の記述が詳細、実行可能、または Codex へ注入されることだけでは、この正本責務と優先関係は変わらない。
-- oracle doc が明示的に委譲した正確な表現、構築、選択値、および schema については、参照先の oracle src を優先する。
-- 同じ意味仕様について oracle doc と oracle src が食い違う場合は、詳細な記述を選んで解決してはならない。oracle file 間の不整合として扱う。
-- generated prompt は、oracle doc または oracle src の正本を上書きしない。
+- decision とその委任先が両立しない場合は、影響する変更を見送り、人間の判断が必要な点を示す [DEC-000082]。
+- 人間の要求と spec が食い違う場合、spec を編集できる作業では、その目的と範囲に従い spec を要求に合わせる。実装の都合から人間の要求を変更しない。
+- 編集権限や作業範囲の制限で整合させられない場合は、影響する箇所と理由を報告する。実装だけを変更できる作業で spec を無視して解決済みと扱わない。
 
 ## [SPC-000269] realization file の責務
 
-realization file は、oracle file に記述された人間意図を具体化する成果物とする。realization file は AI が編集し、正本仕様を述べる場所にしてはならない。
+realization は decision の要求と現行の spec の両方を満たす。spec を更新してから実装を追従させる作業では、更新後の条件を使う。変更・廃止されていない条件には、対応する個別の DEC ID がなくても従う。
 
-realization file の下位概念は、次の責務で区別する。
+cmoc 自身の配置 [DEC-000080] では、実装とその挙動を記述する設定を `{{work-root}}/src`、外部挙動や制御ロジックを検査するテストを `{{work-root}}/test` に置く。実装とテスト以外の補助ファイルも四区分 [DEC-000030] に従う。
 
-- realization implementation は `{{work-root}}/src` に置き、product の実装と挙動を記述する設定を含む。
-- realization test は `{{work-root}}/test` に置き、realization code の外部挙動または制御ロジックを検査する。
-- realization ancillary は、実装と test 以外の補助的な realization file とする。
+## [SPC-000270] spec を見直す判断基準
 
-## [SPC-000270] oracle file を扱う判断基準
+1. 今回の目的と編集範囲を確認し、関連する decision と委任先 [SPC-000267] から、変更後も満たすべき要求を特定する。既存の spec は現在の選択と影響範囲を知るために読む。同じ項目に人間が固定した条件とエージェントが補った条件が含まれる場合は、条件ごとに判断する。
+2. 人間の要求を満たす範囲で、エージェントが補った仕様は自らの判断で変更・廃止できる [DEC-000082]。その変更を個別に指示する DEC ID は要らない。既存の記述があることだけで維持を求めず、decision に同じ記述がないことだけで削除もしない。
+3. 変更・廃止の理由と影響を説明できるようにし、作業に関係のない仕様は保つ。統合や分割では、変更対象外の条件・例外と参照の意図 [DEC-000001] が保たれているか原文を照合する。cmoc 自身の spec では、元の SPC ID から変更内容をたどれるようにする [DEC-000104]。
+4. 変更後の関連規定、用語と参照を整合させる。読み取りを許された範囲で影響を確かめる。spec 同期時に realization を調査したり、実装やテストの現状から要求を逆算したりしない。
 
-- 判断の根拠は、関連する oracle file に置く。cmoc 固有契約または oracle file と installed skill が競合する場合は、前者を優先する。
-- 合わせて読む必要がある oracle file は、次の情報で特定する。参照に行番号を含めてはならない。
-    - root path placeholder で起点を明示した path
-    - 安定した locator
-    - 参照先の内容を示す簡潔な説明
-- installed skill の存在または一般的なベストプラクティスだけを、oracle file の意味または作業完了条件の根拠にしてはならない。
-- 実装差を許容しない事項と、人間が判断すべき境界を明示する。仕様の隙間を網羅的に埋めるためだけの分類、列挙、または新規 oracle file を追加してはならない。
-- 正本仕様断片には未定義部分を残してよい。明示仕様の隙間は、関連する oracle file と、アクセス可能な場合の既存実装および test から自然に導ける小さな範囲で実装者が補ってよい。過剰な実装を誘発し得る境界では、goal と non-goal を読み取れるようにする。
-- realization file の都合、過去の実装、または偶然の挙動だけから正本仕様を導いてはならない。実装上の制約は、仕様の矛盾または実現不能を調べる材料に限って使用してよい。
-- 関連する正本仕様断片の整合性と、一般方針と個別仕様の優先関係を保つ。
-- 同じ概念の用語と表記を統一し、名前と定義を一致させる。文意または検索性を損なう誤字、脱字、文法誤り、および同じ意味の重複を残してはならない。
+併せて読む必要がある項目は短い説明と ID で示し、reference の参照は対象箇所と内容を特定できるようにする。変動する行番号に依存しない。同じ概念には同じ用語を使い、名前と定義を一致させ、文意や検索性を損なう誤記や重複を取り除く。
+
+実装差を許す部分を網羅的に埋めるための制約を増やさない。過剰な実装を招きやすい箇所では目的と対象外の事項を示す。資料や skill によって作業の目的や判定基準を変えない [DEC-000053]。
 
 ## [SPC-000271] realization file を扱う判断基準
 
-- 「oracle file と realization file の責務」に基づき、関連する oracle file を先に確認し、その明示要求と矛盾しない realization file にする。
-- oracle src の定義または prompt 文面を realization file へ正本のように複製しない。同じ情報が必要な場合は、参照、生成、または意味を変えない変換によって正本を一箇所に保つ。
-- implementation、test、設定、および ancillary は、現行仕様に必要なものだけを保つ。根拠のない公開面や抽象化を追加せず、旧仕様の分岐、同じ責務の重複、および将来使う可能性だけを理由とするものも残さない。
-- 新しい実装は実在する責務境界または重複に対応させ、既存の近い責務を同時に整理する。簡潔化によって意味、可読性、失敗時挙動、または必要な検証を損なわない。
-- 対象 repository が追跡する手順を配置場所にかかわらず特定し、必要な検証を行う。手順または実行環境が利用できない範囲を検証済みとして扱わない。
+- 関連する要求と現行の spec [SPC-000269] を先に確認する。両方を満たす範囲で、未指定の細部は実装者が補ってよい。実装やテストの現状は実現可能性や矛盾の調査に使えても、仕様の根拠にはしない。
+- 委任されたコードや文面は直接利用する。変換が必要な場合も委任先から生成し、realization に独立して保守する複製を置かない [DEC-000031]。
+- 実装・テスト・設定・補助ファイルは、現行仕様に必要なものだけを保つ。根拠のない公開面や抽象化、旧仕様の分岐、同じ責務の重複、将来使う可能性だけを理由とするものを残さない。
+- 新しい実装は実在する責務境界または重複に対応させ、既存の近い責務を同時に整理する。簡潔化によって意味、可読性、失敗時の挙動や必要な検証を損なわない。
+- 対象リポジトリの検証手順を配置場所にかかわらず特定し、必要な検証を行う。手順や環境を利用できなかった範囲を検証済みとして扱わない [DEC-000133]。
 
-## [SPC-000272] oracle file に対する realization file の適合性
+## [SPC-000272] realization の適合性
 
-realization apply は oracle file の変更への追従を目的とし、一般的な品質改善の列挙を目的としない。realization refactor は、次の共通基準による適合性の維持・回復に加え、「realization refactor の改善判断」に従う改善を目的とする。共通の所見 policy を使用するだけで、他 workload の目的や作業範囲を拡張してはならない。
+`decision apply` の realization 追従は今回の差分の反映に限る [DEC-000058]。`realization refactor` では適合性の維持・回復に加え、改善の判断基準 [SPC-000273] を適用する。どちらの作業でも spec の変更権限はない。共通の判断基準を使うことで、他の作業の目的や範囲を広げない。
 
-仕様への不適合と致命的な問題は、次の基準で判断する。
+仕様への不適合と致命的な問題は、次の基準で判断する [DEC-000133]。
 
-- oracle file の具体的な要求と realization file の具体的な挙動が明確に不整合な場合は、修正対象とする。
-- realization file だけから説明できる実行不能または明白な致命的バグは、修正対象とする。
-- 修正対象は、根拠となる oracle file と realization file、または致命的な実装箇所を特定できなければならない。
-- oracle file に記述がないこと、複数の妥当解、好み、推測、または一般的なベストプラクティスだけを根拠に、不適合や致命的な問題と判断しない。
-- 調査開始時点ですでに解消されている問題を所見として扱わない。
-- 修正後も関連する oracle file の明示要求を満たし、realization file の既存挙動を正本仕様へ逆流させない。
+- decision の具体的な要求または現行の spec の規定と、明確に矛盾する realization の挙動を特定する。
+- 明示要求がなくても、実行不能や明白な致命的バグを確認できた場合は原因箇所を特定して修正できる。
+- 明示要求がないこと、複数の妥当解、好み、推測や一般的なベストプラクティスだけを根拠に、不適合や致命的な問題と判断しない。
+- 調査開始時点ですでに解消されている問題を所見として扱わない。修正後も関連する要求と現行の spec を満たす。
 
 ## [SPC-000273] realization refactor の改善判断
 
 realization refactor では、適合する実装にも、テストと実装のムダを減らしてテスト実行時間の短縮につなげる具体的な改善を認める。例えば、重複テスト、過剰な準備処理、不要な待機・process 起動、同じ責務の重複、旧仕様の実装などを調査する。所見には、対象箇所、不要・重複・過剰と判断した根拠、および改善がテストの負担を減らす理由を必要とする。
 
-仕様への適合、必要な回帰検出能力、可読性、および失敗時の挙動を維持する。テストの削除・統合では、維持すべき要求と検出する回帰を特定し、残る検証でその能力を保てること、または現行仕様ではその検証が不要であることを説明できなければならない。件数・行数の減少や、単に test が成功したことだけを根拠にしない。cmoc 自身の検証能力は、`{{cmoc-root}}/spec/dev_rule/test_rule.md` の「goal」「non-goal」「テストの削除・統合」を参照する。
+仕様への適合、必要な回帰検出能力、可読性、および失敗時の挙動を維持する。テストの削除・統合では、維持すべき要求と検出する回帰を特定し、残る検証でその能力を保てること、または現行仕様ではその検証が不要であることを説明できなければならない。件数・行数の減少や、単に test が成功したことだけを根拠にしない。cmoc 自身の検証能力は、テストの目的 [SPC-000633]、対象外の事項 [SPC-000634]、削除・統合の条件 [SPC-000636] を参照する。
 
-根拠のある改善が見つからなければ変更なしを認める。好みや一般論による変更、無関係な機能の再設計、将来用の汎用化、数値目標のための検証能力低下は目的に含めない。期待する効果と実測した効果は区別し、計測の契約は `{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「改善の計測」に従う。
+根拠のある改善が見つからなければ変更なしを認める。好みや一般論による変更、無関係な機能の再設計、将来用の汎用化、数値目標のための検証能力低下は目的に含めない。期待する効果と実測した効果は区別し、計測は refactor の計測手順 [SPC-000448] に従う。
 
-この改善基準の agent 向け文面は、`{{cmoc-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py` の `build_realization_refactor_request` へ委譲する。
+改善基準は refactor 用の指示文 [DEC-000022] で伝える。

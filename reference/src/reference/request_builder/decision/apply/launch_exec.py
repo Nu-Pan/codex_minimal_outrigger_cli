@@ -113,8 +113,7 @@ def _build_decision_apply_request_impl(
         {apply_from} の変更を {apply_to} に反映し、矛盾がない状態にすること
         """,
         scope=f"""
-        - {apply_to} すべてが修正対象である
-        - 「{apply_from} の今回の変更箇所」と直接対応しない {apply_to} も、同期に必要であれば修正してよい
+        - 今回の {apply_from} の変更が影響する {apply_to} すべてが修正対象となり得る。差分に直接対応しない関連箇所も含め、反映に必要な範囲で修正すること
         - reference の差分のうち decision から委ねられていない箇所は {apply_to} に反映する対象ではない
         - 変更の影響を確認する参照元は、{reference_scope}
         """,

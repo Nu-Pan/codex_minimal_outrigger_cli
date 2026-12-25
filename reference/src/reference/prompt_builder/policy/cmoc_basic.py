@@ -64,7 +64,8 @@ def build_cmoc_basic_policy(
                 SDHeader(
                     "説明",
                     """
-                    - spec は decision の要求に基づいて AI エージェントが生成する仕様文章である
+                    - spec は AI エージェントが decision の要求を具体化した仕様である
+                    - エージェントが補った仕様は、spec に書かれたことだけで人間の決定にはならない
                     - GitHub Flavored Markdown で記述する
                     """,
                 ),
@@ -86,7 +87,7 @@ def build_cmoc_basic_policy(
                 SDHeader(
                     "役割",
                     """
-                    - realization は decision の要求と spec に基づいて AI エージェントが生成する実体 (実装、テスト、補助ファイル) である
+                    - realization は decision の要求と現行の spec を満たすように AI エージェントが生成する実体 (実装、テスト、補助ファイル) である
                     """,
                 ),
                 SDHeader(

@@ -1,10 +1,10 @@
-# [SPC-000321] `cmoc oracle investigation`
+# [SPC-000321] `cmoc decision plan`
 
 ## [SPC-000322] 概要
 
-cmoc は、oracle file に関するユーザーの調査指示をエディタから受け取り、初回 exec で調査を実行し、成功後に同じ会話の Codex CLI の TUI を起動する。agent は oracle file を根拠に調査し、初回の回答を含む調査結果は TUI でユーザーが確認できるようにする。
+人間がエディタに入力した目的に沿って、decision・reference の編集の要否と spec への影響を調べる [DEC-000002]。調査・提案の初回 exec が成功したら、同じ会話の Codex CLI の TUI を起動し、初回の回答を読んで提案を練り直せるようにする。
 
-本コマンドは oracle 調査 TUI の新規起動を行う。後日の会話の再開は、`{{cmoc-root}}/spec/app_spec/sub_command/resume.md` の「目的と公開入口」「対象の適格性と会話選択」「workload と起動環境の保持」に従う。
+後日の会話の再開は、`{{cmoc-root}}/spec/app_spec/sub_command/resume.md` の「目的と公開入口」「対象の適格性と会話選択」「workload と起動環境の保持」に従う。
 
 ## [SPC-000323] 引数
 
@@ -17,9 +17,10 @@ cmoc は、oracle file に関するユーザーの調査指示をエディタか
 ## [SPC-000325] 実行手順
 
 1. doctor preprocess を呼び出す
-2. prompt editor input の lifecycle に従って、oracle file に関するユーザーの調査指示を受け取る
-3. `build_decision_plan_request` で完全 prompt と初回 exec 用のパラメータを構築する
-4. 下記の「Codex CLI の起動」に従い、初回 exec の成功・終了を確認して同じ会話の TUI へ自動移行する
+2. prompt editor input の lifecycle に従って、ユーザーの依頼を受け取る
+3. main worktree で独立した形式検証・修正 [DEC-000003] を行う。合格を確認できなければ調査へ進まない。会話の再開時には繰り返さない
+4. `build_decision_plan_request` で完全 prompt と調査・提案の初回 exec 用のパラメータを構築する
+5. 下記の「Codex CLI の起動」に従い、初回 exec の成功・終了を確認して同じ会話の TUI へ自動移行する
 
 ## [SPC-000326] ユーザー指示の入力
 
@@ -27,11 +28,10 @@ cmoc は、oracle file に関するユーザーの調査指示をエディタか
 
 ## [SPC-000327] TUI 起動パラメータ
 
-- oracle 調査 TUI の意味上の責務と調査境界は本書を正本とする。正確な prompt 文面、prompt part の選択、および workload 固有の新規起動・再開パラメータの構築は、`{{cmoc-root}}/reference/src/reference/request_builder/decision/plan/launch_tui.py` の `build_decision_plan_request` へ委譲する
+- 調査・提案の指示文と新規起動・再開のパラメータは、作業ごとの呼び出し [DEC-000022] に従う
 - 初回 exec と TUI の両方で editor input handoff を提供する。共通の意味は、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「editor input handoff」を正本とする
 - 送信元情報の確定と MCP への供給は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「editor input handoff MCP」に従う
 - `build_decision_plan_request` が返したパラメータを変更せずに使う。新規入力は初回 exec 用とし、成功後は同じ builder に検査済み再開入力を渡して、初期 prompt のない TUI 起動パラメータを構築する
-- oracle file を扱う判断基準は `{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md` の「oracle file を扱う判断基準」を正本とする。正確な agent 向け文面は前述の builder を参照する
 - 実行パラメータ決定用の agent call は行わない
 
 ## [SPC-000328] Codex CLI の起動
@@ -45,9 +45,10 @@ cmoc は、oracle file に関するユーザーの調査指示をエディタか
 
 - 調査結果は Codex CLI の TUI でユーザーへ回答する
 - 人間が editor input handoff を要求した場合の本文と回答の責務は、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「agent の責務と権限」に従う
-- 調査結果の根拠となる oracle file を、回答から特定できるようにする
+- 根拠とした decision・reference・spec の原文を特定し、人間が固定した要求とエージェントが補った仕様を区別する [SPC-000265]
+- エージェントが補った仕様の見直し [SPC-000270] だけで目的を達成できる場合は、その理由と影響を示す。人間がその条件を今後も固定したい場合は decision・reference の編集案を示す
 - 調査結果の自然言語部分は原則として日本語とする。識別子、path、command、log 原文、および引用は元の表記を維持してよい
-- 初回 exec と TUI のどちらの agent も、oracle file を変更せず、realization file を読み書きしない
+- 調査・提案の初回 exec と TUI はいずれも読み取り専用とし、realization は読まない。提案した変更を実行しない [DEC-000006]
 - 一時作業領域の利用は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「一時作業領域」に従う
-- Codex CLI の TUI は oracle file の変更結果を自動 commit しない
+- Codex CLI の TUI は変更を自動 commit しない
 - 文書検索の提供は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「文書検索 MCP」に従う

@@ -19,7 +19,7 @@ feedback の有無や内容は、feedback 以外の workload の成功判定、s
 
 ## [SPC-000199] 用語と結果分類
 
-feedback 全体で使用する用語と issue remediation の結果を次に示す。他の oracle file は、この表の意味を再定義せず参照する。
+feedback 全体で使用する用語と issue remediation の結果を次に示す。他の項目は、この表の意味を再定義せず参照する。
 
 | 用語 | 意味 |
 |---|---|
@@ -37,14 +37,14 @@ feedback 全体で使用する用語と issue remediation の結果を次に示�
 | 判定根拠 | issue の結果分類が依存した状態。対象ファイルに加え、依存設定、検査の条件と結果など、判断に必要な根拠を含む。 |
 | 有効な結果 | 現在の状態に対して判定根拠の有効性を確認でき、再確認を必要としない issue の結果。 |
 | 再確認待ち（`recheck_pending`） | join 後または公開前の recovery で判定入力の変化を検出し、その report cut の公開を保留した invocation の結果。過去の issue result は保持し、次回の新しい report で再確認する。 |
-| `fixed` | realization file の修正と必要な検証が完了した。現在の案件一覧へ掲載しない。 |
+| `fixed` | spec・realization の一方または両方の修正で解決し、必要な検証が完了した。現在の案件一覧へ掲載しない。 |
 | `already_resolved` | 処理時点ですでに問題が存在しない。現在の案件一覧へ掲載しない。 |
 | `not_actionable` | feedback の報告基準を満たさない。現在の案件一覧へ掲載しない。 |
-| `human_required` | 問題が現在も存在し、oracle の変更、人間意図の確定、外部状態の変更など、realization file の編集だけでは満たせない具体的な対応が必要である。現在の案件一覧へ掲載する。 |
+| `human_required` | 問題が現在も存在し、decision・reference の変更、人間の意図の確定、外部状態の変更など、許された修正範囲を超える具体的な対応が必要である。現在の案件一覧へ掲載する。 |
 | `inconclusive` | 許可された情報では結果を判定できない、または再確認・再修正が同じ状態を往復して収束できないことが確認された。具体的な理由を持つ `incomplete` 診断として扱い、`human_required` へ変換しない。 |
 | invocation error | agent call failure、Structured Output 受理失敗、差分検査失敗、commit 失敗、merge 失敗、publication 失敗など、feedback issue の状態ではなく invocation の処理失敗である。issue remediation の結果へ変換しない。 |
 
-理論上は realization file だけで修正できる可能性がある問題は、今回の agent call で完了できなかったという理由だけで `human_required` としてはならない。
+今回の agent call で修正できなかったことや、エージェントが補った仕様の見直し [SPC-000270] が必要なことだけを理由に `human_required` としない。人間の対応が必要だと確認できた場合に限る [DEC-000136]。
 
 agent の判定は、その時点の判定根拠に対する結果である。`cmoc feedback report` の後続処理で判定根拠が変わった場合は、結果分類を問わず再確認を必要とする。report cut の封印前は同じ run で再確認し、封印後は cmoc が機械的に再確認待ちとして扱う。ファイル内容の変化だけで旧判定の誤りや問題の解消を断定してはならない。また、記載された 1 ファイルが不変であることだけを、判定全体の有効性の証明にしてはならない。
 
@@ -81,7 +81,7 @@ feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema�
 | `{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の `cmoc feedback close` | 手動クローズの CLI、対象・理由、事前条件、再実行・recovery、表示、および終了結果 |
 | `{{cmoc-root}}/spec/app_spec/id.md` の「共通 ID」 | 案件 ID を含む共通 ID の書式と採番 |
 
-正確な agent 向け prompt、Structured Output schema、および agent call 設定は、各意味仕様が明示する oracle src へ委譲する。
+報告基準と手順は共通の指示文 [DEC-000021]、各作業の prompt、Structured Output schema と設定の選択は呼び出しの定義 [DEC-000022] に従う。
 
 ## [SPC-000203] 既存 workload との境界
 
@@ -96,9 +96,9 @@ feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema�
 
 primary report の重要事項確認は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「重要事項確認用 call」に従い、掲載済み本文から注意点を抽出する。新しい問題の探索・報告とは区別し、その抽出結果や確認未完了を observation・issue・remediation result へ変換しない。既存の allowlist rule による call の機械的診断は、この抽出結果とは区別する。
 
-realization 作業中に oracle の問題を自己申告できるのは、次の場合に限る。
+realization 作業中に仕様自体の問題を自己申告できるのは、報告の共通条件に加えて次のいずれかを満たす場合に限る。
 
-- oracle file 間に矛盾がある
+- decision の要求や現行の spec に矛盾がある
 - 要求を実現できない
 - 外部挙動を左右する人間意図の選択が必要である
 
@@ -111,7 +111,7 @@ accepted observation は、TUI の終了、ユーザー中断、または Codex 
 - feedback の report、active issue、および history を、通常の後続 Codex call へ自動注入しない。
 - AI-generated kaizen を後続の Codex CLI 呼び出しへ自動注入しない。kaizen の意味と非注入の理由は、`{{cmoc-root}}/spec/considered_alternative/memory_alternative.md` の「AI-generated kaizen を自動的に次回実行へ反映しない理由」を参照する。
 - 別 clone、別 machine、または Git remote への feedback data の複製は保証しない。
-- realization apply と realization refactor の既存の意味を変更しない。refactor state を feedback issue queue として流用しない。
+- decision apply と realization refactor の既存の意味を変更しない。refactor state を feedback issue queue として流用しない。
 
 primary report の重要事項確認では、確認対象の report に実際に掲載された本文の全文を資料として渡す。上記の非注入規則に対するこの例外は、掲載済みの feedback 情報や改善案を後続作業の指示として採用するものではない。別の過去 report、active state、history、または改善案を追加投入する根拠にしてはならない。
 
@@ -122,7 +122,7 @@ feedback subsystem は、次の処理を行わない。
 - 各 agent call の Structured Output へ共通 feedback field を追加すること
 - raw call log を後から別 agent に読ませて新しい問題を探索すること
 - 自由文の広範な正規表現など、不安定な根拠から machine observation を作ること
-- realization file 以外の変更で issue を自動解決すること
+- spec・realization 以外の変更で issue を自動解決すること
 - write 権限を持つ issue remediation agent を並列実行すること
 - 過去の Markdown report を active state、deduplication、または最新 report の判定に使用すること
 - `inconclusive` 以外への手動 close の拡張、reopen、恒久 suppression、または履歴管理用の追加 CLI

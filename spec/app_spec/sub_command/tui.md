@@ -31,11 +31,9 @@ cmoc は、ユーザーから与えられたプロンプトへ cmoc 固有の契
 ### [SPC-000501] 全バックエンド共通
 
 - `build_tui_request` が返したパラメータを変更せずに使う。具体的な起動経路はバックエンドの規約に従う
-- 汎用 TUI の意味上の責務と新規起動条件は本書を正本とする。正確な prompt part の選択、文面、および workload 固有の新規起動・再開パラメータの構築は、`{{cmoc-root}}/reference/src/reference/request_builder/tui/launch_tui.py` の `build_tui_request` へ委譲する
-- cmoc の基本規定は、各規定が明示する適用条件に該当する場合だけ、オリジナルプロンプトの作業へ適用する
-- TUI へ注入する基本規定の意味仕様は、次の文書を正本とする
-    - oracle file と realization file の責務: `{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md` の「oracle file と realization file の責務」
-    - oracle file に対する realization file の適合性: `{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md` の「oracle file に対する realization file の適合性」
+- 汎用 TUI の指示文と新規起動・再開のパラメータは、作業ごとの呼び出し [DEC-000022] に従う
+- 人間の依頼の範囲 [DEC-000038] で spec と realization を編集できる。decision・reference は読み取りに限る
+- spec の変更を伴う作業には見直しの判断基準 [SPC-000270] を適用する。実装だけを依頼された場合は現行の spec に従い、依頼の範囲を広げない [SPC-000269]
 - installed skill は任意の追加規定として利用してよいが、cmoc 固有契約と競合する場合は cmoc 固有契約を優先する
 - 共通 feedback instruction、各 process の collector context、および accepted observation の保持は、`{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「feedback observation の収集」に従う
 - このサブコマンドの初回処理完了・応答完了と終了時の Windows toast 通知は、`{{cmoc-root}}/spec/app_spec/windows_toast_notification.md` の「TUI の通知境界」を正本とする

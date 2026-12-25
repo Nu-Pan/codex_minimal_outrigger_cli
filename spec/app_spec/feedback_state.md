@@ -216,7 +216,7 @@ issue remediation checkpoint は、少なくとも次の情報を hash で結び
 - 固定入力、正式な Structured Output、および終端結果
 - その結果の判定根拠
 - 再確認の場合は、先行 checkpoint、再確認を必要とした根拠の変化、および旧結果と新結果の関係
-- realization file の net 差分、`changed_paths` の照合、および変更禁止対象の検査結果
+- spec・realization の net 差分、`changed_paths` の照合、および変更禁止対象の検査結果 [SPC-000389]
 - agent の検証結果と issue commit ID。差分がない場合は commit を作らなかったこと
 
 不適合 output、correction の途中結果、失敗した agent call、差分検査失敗、commit 失敗、および rollback 前の差分を正式な issue result checkpoint にしてはならない。これらは invocation error の診断情報として分離する。

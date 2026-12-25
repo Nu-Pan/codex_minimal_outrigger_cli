@@ -58,7 +58,7 @@ def build_decision_plan_request(
         )
         complete_prompt = build_complete_prompt(
             task=f"""
-            - {original_user_instruction.ref_tag} の要求に関係する事項を調査し、その結果に基づいて decision, reference の編集プランを提案すること
+            - {original_user_instruction.ref_tag} の要求に関係する事項を調査し、その結果に基づいて編集の要否を判断し、必要なら decision, reference の編集プランを提案すること
             """,
             scope="""
             - 関連する decision, reference, spec の原文を調査の根拠とすること
@@ -67,6 +67,7 @@ def build_decision_plan_request(
             completion_criteria="""
             - 調査結果と編集の要否を説明し、その根拠とした記述を回答から特定できること
             - decision の要求として確定している事項と、spec 上で補われている事項を区別していること
+            - エージェントが補った仕様の見直しだけで目的を達成できる場合は、その理由と影響を示すこと。人間がその条件を今後も固定したい場合は decision への追加を提案すること
             - 判断できなかった点は、調査した範囲とともに示すこと
             - 第一原理思考に基づいて既存の前提を問い直し、decision, reference をよりシンプルに保てる編集プランであること
             - decision, reference のうち、ユーザー要求を満たすために編集が必要な箇所と、その編集後の状態を示すこと

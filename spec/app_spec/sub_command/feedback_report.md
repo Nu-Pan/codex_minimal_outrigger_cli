@@ -1,6 +1,6 @@
 # [SPC-000376] `cmoc feedback report`
 
-`cmoc feedback report` は、同一 invocation 内で feedback remediation run を作成する。安全な realization file の修正を issue 単位で commit した後、session branch へ自動 join する。自然完了では join 後も判定入力が有効なら最新状態を publication し、入力が変わっていれば再確認待ちとして公開を保留する。正常なユーザー中断では確定済み commit の取り込みだけを行う。通常の確認対象には、その時点の active の案件を提示する。
+`cmoc feedback report` は、同一 invocation 内で feedback remediation run を作成する。spec・realization の安全な修正を issue 単位で commit した後、session branch へ自動 join する。自然完了では join 後も判定入力が有効なら最新状態を publication し、入力が変わっていれば再確認待ちとして公開を保留する。正常なユーザー中断では確定済み commit の取り込みだけを行う。通常の確認対象には、その時点の active の案件を提示する。
 
 関連する仕様の正本を次に示す。
 
@@ -42,7 +42,7 @@ run の branch、commit、および worktree の定義は、`{{cmoc-root}}/spec/
 
 run branch 上の想定内差分を次に示す。
 
-- issue remediation agent が変更した realization file
+- issue remediation agent が変更した spec file と realization file
 - cmoc が同期した tracked refactor state
 - workload 固有仕様が issue 処理単位で必要とするその他の tracked な機械生成物
 
@@ -91,7 +91,7 @@ cmoc が normalization agent に渡す比較用の入力は、次の 2 つとす
 - 検証済みの構造化 observation
 - 機械的に絞り込んだ既存 issue candidate
 
-入力だけでは同一性の判断に必要な情報が得られない場合、normalization agent は処理経路や原因を含む関連情報を、`{{work-root}}` 内の oracle file、realization file などから読み取り専用で参照してよい。参照先の選択には、`{{cmoc-root}}/spec/app_spec/document_search.md` の「検索と routing」を適用する。候補外の issue は探索しない。
+入力だけでは同一性の判断に必要な情報が得られない場合、normalization agent は処理経路や原因を含む関連情報を、`{{work-root}}` 内の decision・reference・spec・realizationから読み取り専用で参照してよい。参照先の選択には、`{{cmoc-root}}/spec/app_spec/document_search.md` の「検索と routing」を適用する。候補外の issue は探索しない。
 
 normalization agent は独立した原因診断や、summary、impact、現在性、actionability、remediation result、human action、relation の生成は行わない。問題の現在状態の確認と修正は、本書の「issue remediation agent call」で定める call が担う。
 
@@ -120,20 +120,20 @@ normalization と remediation の agent 入出力は、引き続き issue ID を
 issue remediation agent call は、1 issue について次の処理を同じ call 内で行う。
 
 1. 現在状態の確認
-2. realization file だけで可能な修正
+2. 入力 issue の解決に必要な spec・realization の一方または両方の修正
 3. 修正後の検証
 
 再確認 call には、現在の入力に加えて、先行判定とその判定根拠、再確認を必要とした変化、および関連する再確認履歴を渡す。
 
 収束不能を理由に `inconclusive` と判定した issue について、cmoc は、その診断根拠が変わらないまま同じ状態を往復する再試行を続けてはならない。
 
-正確な prompt part、文面、workload 固有の起動パラメータ、およびその選択理由は、`{{cmoc-root}}/reference/src/reference/request_builder/feedback/report/remediate_issue.py` の `build_feedback_issue_remediation_request` へ委譲する。Structured Output schema は、`{{cmoc-root}}/reference/src/reference/request_builder/feedback/report/remediate_issue.json` の root schema（JSON Pointer `#`）へ委譲する。
+指示文・起動パラメータと Structured Output schema は、問題の修正に使う呼び出しの定義 [DEC-000022] に従う。
 
 call の境界を次に示す。
 
 - cwd は `{{cmoc-run-worktree}}` とする。
-- oracle file は読めるが変更できない。
-- agent が変更する作業成果物は realization file だけとする。
+- decision・reference は読み取りに限る。人間の決定が必要な事項を agent が代わりに決めてはならない。
+- spec の見直し [SPC-000270] は、この issue の解決に必要な範囲に限る。実装に合わせるためだけに仕様を緩めない。realization には修正後の spec を適用する [SPC-000269]。
 - 一時作業領域の利用は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「一時作業領域」に従う。
 - agent に feedback state file、Git index、branch、commit、または worktree lifecycle を操作させない。
 - candidate 外の issue を remediation 対象として探索させない。
@@ -148,21 +148,22 @@ agent は、`{{cmoc-root}}/spec/app_spec/feedback.md` の「用語と結果分�
 
 ### [SPC-000389] net 差分と機械的受理条件
 
-cmoc は、論理 agent call の開始時点から正式な終了時点までの realization file の net 差分を算出する。Structured Output correction 中の差分不変性は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「補正 turn の実行条件」を正本とする。
+cmoc は、論理 agent call の開始時点から正式な終了時点までの spec・realization の net 差分 [DEC-000064]を算出する。Structured Output correction 中の差分不変性は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「補正 turn の実行条件」を正本とする。
 
 正式な output には、schema に加えて次の決定論的事後条件をすべて要求する。
 
 - output の issue ID が入力 issue identity と一致する。
-- schema の `changed_paths` に重複がなく、そこから得る path 集合が実際の realization file の変更 path 集合と一致する。
+- schema の `changed_paths` に重複がなく、そこから得る path 集合が実際に変更した spec・realization の path の和集合と一致する。
 - path は、正規化済みの `{{work-root}}` 相対 path とする。変更の種類ごとの表現は次のとおりとする。
     - 追加と変更：終了時点の path
     - 削除：開始時点の path
     - rename：rename 前後の path
-- `fixed` は 1 件以上の実際の realization 差分と、成功した修正後 verification を持つ。
+- `fixed` には spec・realization の少なくとも一方に実際の差分があり、最後の修正後に必要な検証すべてに合格していることを求める。
+- spec を変更した場合は、入力 issue の範囲で、decision の要求への適合、影響を受ける参照と関連する realization との整合を確認する。spec だけの修正にも適用する。
 - `already_resolved`、`not_actionable`、および `inconclusive` は実際の差分を持たない。
 - `human_required` が差分を持つ場合、その差分は独立して安全であり、必要な verification が成功している。
 
-処理単位の commit 受理条件として、`changed_paths` の照合とは別に、run worktree の全 net 差分を検査する。oracle file、禁止 path、または workload の想定外 path に変更があれば、その処理単位を確定してはならない。
+処理単位の commit 受理条件として、`changed_paths` の照合とは別に、run worktree の全 net 差分を検査する。decision・reference、禁止 path、または workload の想定外 path に変更があれば、その処理単位を確定してはならない。
 
 差分検証の共通規則は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「agent call の差分検証」を正本とする。
 
@@ -175,7 +176,7 @@ agent が返した `fixed` の自己申告だけを、意味的な正しさの�
 
 受理済み結果ごとに、cmoc は次の処理を 1 つの整合した issue 単位として行う。
 
-1. agent の realization 差分と verification result を検査する。
+1. agent による spec・realization の差分と verification result を検査する。
 2. 必要な refactor state と tracked processing state を機械的に同期する。
 3. 想定内差分と変更禁止対象を再検査し、run branch の 1 commit として確定する。
 4. commit ID と正式な result を feedback checkpoint に durable 保存する。

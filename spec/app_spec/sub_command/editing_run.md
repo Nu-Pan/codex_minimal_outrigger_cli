@@ -6,7 +6,7 @@
 
 | workload 固有コマンド | `run.kind` | 正常時の終了方法 |
 |---|---|---|
-| `cmoc realization apply` | `decision_apply` | 追従作業の確定後、同一 invocation 内で自動 join |
+| `cmoc decision apply` | `decision_apply` | spec 同期と realization 追従の確定後、同一 invocation 内で自動 join |
 | `cmoc realization refactor` | `realization_refactor` | 正常なユーザー中断の整合化後、同一 invocation 内で自動 join |
 | `cmoc feedback report` | `feedback_report` | 同一 invocation 内の自動 join |
 
@@ -16,7 +16,7 @@ feedback report の自然完了と正常なユーザー中断は、いずれも�
 
 汎用の `cmoc run fork` は提供しない。`cmoc session fork`、`cmoc session join`、および `cmoc session abandon` は維持し、外側の session lifecycle として扱う。
 
-`cmoc oracle edit`、read-only の investigation、run を作らない cmoc 自身の機械的更新、および session join の conflict 解消は、この editing run lifecycle の対象ではない。
+`cmoc decision plan`、run を作らない cmoc 自身の機械的更新、および session join の conflict 解消は、この editing run lifecycle の対象ではない。
 
 `cmoc feedback close` も編集 run を作らない。未終了の feedback run との排他は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「事前条件」に従う。
 
@@ -24,7 +24,7 @@ run の隔離資源と一般 lifecycle は、`{{cmoc-root}}/spec/app_spec/run_is
 
 ## [SPC-000339] 公開コマンド名
 
-apply と refactor の公開入口は、それぞれ `cmoc realization apply` と `cmoc realization refactor` とする。旧 `cmoc realization apply fork` と `cmoc realization refactor fork` は廃止し、alias としても受け付けない。help、自動補完、report、console、およびログの command 表記には公開コマンド名を使う。
+apply と refactor の公開入口は、それぞれ `cmoc decision apply` と `cmoc realization refactor` とする。旧 `cmoc realization apply`、`cmoc realization apply fork` と `cmoc realization refactor fork` は廃止し、alias としても受け付けない。help、自動補完、report、console、およびログの command 表記には公開コマンド名を使う。
 
 run の分岐を表す fork、`run.fork_commit`、branch model の commit 名、および委譲先の builder・agent call 種別・設定 key は、公開 CLI の階層とは区別する。
 
@@ -112,7 +112,7 @@ workload または join の停止失敗後は、書き込み得る process の�
 - 検査範囲は `run.fork_commit`（`{{cmoc-run-fork-commit}}`）から、本書の「merge と post-join」が定める統合前 run HEAD までとする。active workload の想定内差分だけを許可する。
 - 通常モードでは、この範囲の想定外差分を report して join を中止する。
 - `--force-resolve` は、この範囲の想定外差分だけを run 上で revert して続行する。元の commit は書き換えず、取消を後続の commit として確定し、session の変更を run に統合する前に処理を終える。通常の競合解消にこの option を要求しない。
-- run 開始後の session branch の commit 済み変更は、oracle・realization を含め file 種別で制限せず統合対象とする。session 由来の変更を workload の想定外差分として拒否・revert してはいけない。
+- run 開始後の session branch の commit 済み変更は、decision・reference・spec・realization の区分で制限せず統合対象とする。session 由来の変更を workload の想定外差分として拒否・revert してはいけない。
 
 この検査は元の workload の成果物に対する検査である。再試行でも保存した統合前 run HEAD を用い、session の統合、競合解消、または refactor state 同期を含む準備後の HEAD を終点にしない。取り込み済みの復旧では、この検査を再適用しない。
 

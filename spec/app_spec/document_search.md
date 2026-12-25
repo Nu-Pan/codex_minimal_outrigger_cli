@@ -8,7 +8,7 @@ agent が必要な正本の原文へ到達するため、cmoc は日本語を含
 
 ## [SPC-000149] 対象と信頼境界
 
-検索対象は、call の `{{work-root}}/spec` 内の Markdown（拡張子 `.md`）のうち、oracle file と分類される文書に限る。分類・安全な列挙・性能条件は、`{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md` の「分類結果」「traversal と事前 pruning」「Git ignore 判定の性能不変条件」に従う。
+検索対象は、call の `{{work-root}}` で decision・reference・spec に分類される文書 [DEC-000012] とする。reference はコードや schema を含むテキストを拡張子で絞らない [DEC-000070]。分類結果 [SPC-000275]、安全な列挙 [SPC-000276]、Git ignore 判定の性能条件 [SPC-000277] に従う。
 
 work-root は `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「agent call の path context」に従って接続ごとに固定し、MCP 引数から検索対象を変更させない。文書埋め込みの生成と cache への登録は、生成元 worktree で読取時に検索対象と確認した文書に限る。対象を確認できなければ失敗させる。
 
@@ -16,7 +16,7 @@ work-root は `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「agent cal
 
 ## [SPC-000150] 検索と routing
 
-agent が oracle doc の仕様文章を検索するときは、キーワード検索と文書検索 MCP を併用する。検索結果にもファイルアクセス制限を適用し、返された位置を手掛かりに現在の原文を読んで判断する。検索失敗と成功ゼロ件を区別し、ゼロ件だけを根拠に仕様の不存在や調査完了と判断してはならない。検索が無効な call、または検索に失敗した場合は、許可された手段で調査を続けてよい。
+agent が decision・reference・spec を検索するときは、キーワード検索と文書検索 MCP を併用する。検索結果にもファイルアクセス制限を適用し、返された位置を手掛かりに現在の原文を読んで判断する。spec を見直す際は、人間が固定した要求とエージェントが補った仕様を区別する [SPC-000270]。検索失敗と成功ゼロ件を区別し、ゼロ件だけを根拠に仕様の不存在や調査完了と判断してはならない。検索が無効な call、または検索に失敗した場合は、許可された手段で調査を続けてよい。
 
 候補箇所は、本書の「初期方式と推論の失敗」で定める類似度の降順で採用する。採用上限は、設定 `candidate_count` と MCP 引数 `limit` の小さい方とし、`limit` の省略時は `candidate_count` を使う。件数はファイル集約・行範囲統合前の候補箇所数で数え、候補不足なら指定可能な件数の下限未満でも返す。値の範囲は本書の「設定と未確定事項」、入出力の正確な定義は「stdio MCP と失敗の公開」の委譲先に従う。
 
