@@ -65,9 +65,9 @@ primary report の重要事項確認にも、本節の schema の責務、機械
     - 入れ子
     - field 間の構造的な組み合わせ
 - 出力要件を schema と prompt の両方で説明してはならない。prompt には schema で説明できない要件だけを記載する
-- 実行時状態との照合が必要で schema に置けない決定論的事後条件は、workload 固有の oracle doc を正本とする。対応する AgentCallParameter builder は、その正確な agent 向け文面を所有する
+- 入力や差分との照合など、schema に置けない決定論的事後条件 [DEC-000128] は作業ごとの仕様で定める。対応する request builder [DEC-000022] が初回の指示文で伝える
 - schema または宣言済みの決定論的事後条件に含まれない意味的品質を、機械的な受理条件にしてはならない
-- 次の agent call では、Structured Output の自然言語部分を原則として日本語とする
+- 次の agent call では、Structured Output の自然言語部分を原則として日本語にするよう、各出力 schema [DEC-000022] で指定する [DEC-000130]
     - realization refactor
     - feedback issue remediation
     - primary report の重要事項確認
@@ -128,7 +128,7 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 
 ### [SPC-000050] TUI 起動用の初回 exec の回復例外
 
-汎用 TUI と oracle 調査 TUI の初回 exec が最終的に失敗した場合は、記録を保存して停止する。途中まで実行した依頼の再送を避けるため、cmoc による prompt の自動再投入を伴う retry・`codex exec resume`、およびそのための回復待ち・probe を適用しない。UUID を取得できても、自動で TUI へ移行しない。
+`decision plan` の形式検証・修正には非対話 call の回復規則を適用する [DEC-000121]。汎用 TUI または plan の調査・提案を始める初回 exec [SPC-000073] が最終的に失敗した場合は、記録を保存して停止する。途中まで実行した依頼の再送を避けるため、cmoc による prompt の自動再投入を伴う retry・`codex exec resume`、およびそのための回復待ち・probe を適用しない。UUID を取得できても、自動で TUI へ移行しない。
 
 この例外は、次の「最終的な成功と失敗の判断」を変更せず、他の非対話 workload の回復規約にも広げない。
 
@@ -187,7 +187,7 @@ probe は、停止した本来の作業を進めず、短い応答を 1 回返�
 
 probe の設定取得と、一時障害の確認に必要な設定継承は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「回復確認 probe の設定例外」を正本とする。
 
-quota availability probe の正確な prompt 文面、prompt part の選択、workload 固有の起動パラメータ、およびその選択理由は、`{{cmoc-root}}/reference/src/reference/request_builder/common/quota_probe.py` の `build_quota_availability_probe_request` へ委譲する。回復確認の目的、成功条件、待機・再開の判断は本書が所有し、builder または generated prompt へ委譲しない。
+quota availability probe の prompt 文面、prompt part の選択と起動パラメータは、回復確認の呼び出し [DEC-000022] に従う。回復確認の目的、成功条件、待機・再開の判断には本書の規定を適用し、生成した prompt から要件を逆算しない。
 
 ### [SPC-000058] 回復待ちと再開
 
@@ -224,7 +224,7 @@ Structured Output の補正には、本書の「同じ session での出力補�
 
 primary report の確認中の取消は、同文書の「重要事項確認の取消」に従う。これはサブコマンドの本命処理に正常中断を追加するものではない。
 
-待機対象外の失敗または再開不能で続行を断念する場合は、`{{cmoc-root}}/spec/app_spec/error_handling.md` の「エラー分類」と「エラー終了の確定」に従う。ただし、確認専用 call には本書の「primary report の重要事項確認の回復境界」を優先する。終了時の commit、rollback、部分成果、および state の扱いは各 workload の正本を維持し、共通の回復処理で一律に変更しない。特に、`{{cmoc-root}}/spec/app_spec/sub_command/oracle_edit.md` の「終了と差分」に対する自動 rollback を追加してはならない。
+待機対象外の失敗または再開不能で続行を断念する場合は、`{{cmoc-root}}/spec/app_spec/error_handling.md` の「エラー分類」と「エラー終了の確定」に従う。ただし、確認専用 call には本書の「primary report の重要事項確認の回復境界」を優先する。終了時の commit、rollback、部分成果、および state の扱いは各 workload の正本を維持し、共通の回復処理で一律に変更しない。`decision plan` では人間の変更と途中までの形式修正を残す [DEC-000121]。`decision apply` では失敗した単位の未確定差分を、安全に取り消せることを確認してから戻す [DEC-000132]。
 
 #### [SPC-000063] 表示と記録
 

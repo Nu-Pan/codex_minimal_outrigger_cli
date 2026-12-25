@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "primary report の重要事項確認の結果。自然言語は原則として日本語とし、識別子・path・command・引用は原文の表記を保つ。",
+  "description": "primary report の重要事項確認の結果。自然言語は原則として日本語とする。識別子、パス、コマンド、ログ原文、引用は原文の表記を保つ。",
   "additionalProperties": false,
   "required": ["result"],
   "properties": {

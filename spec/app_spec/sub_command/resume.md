@@ -2,7 +2,7 @@
 
 ## [SPC-000457] 目的と公開入口
 
-終了済みの cmoc 実行を実行 ID で指定し、その実行で固定した Codex session ID の会話を、元の TUI workload の制約で続ける。公開再開入口は `cmoc resume <exec-id>` だけとする。`cmoc tui` と `cmoc oracle investigation` に個別の再開オプションを設けない。
+終了済みの cmoc 実行を実行 ID で指定し、その実行で固定した Codex session ID の会話を、元の TUI workload の制約で続ける。公開再開入口は `cmoc resume <exec-id>` だけとする。`cmoc tui` と `cmoc decision plan` に個別の再開オプションを設けない。
 
 必須の位置引数は再開元の実行 ID 一つとし、TUI 種別や Codex session ID をユーザーに再指定させない。実行 ID の書式と採番は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」に従う。
 
@@ -15,7 +15,7 @@ cmoc は、呼び出し元と同じ repository の指定実行 ID に対応す�
 | ログに記録された最外側のサブコマンド | 解決する TUI 種別 |
 |---|---|
 | `cmoc tui` | 汎用 TUI |
-| `cmoc oracle investigation` | oracle 調査 TUI |
+| `cmoc decision plan` | 調査・提案の TUI |
 | `cmoc resume` | その実行に保存された解決済みの TUI 種別 |
 | その他 | 非 TUI の実行として拒否する |
 
@@ -25,7 +25,7 @@ cmoc は、呼び出し元と同じ repository の指定実行 ID に対応す�
 
 再開する会話は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「TUI の固定 session ID」に従って選ぶ。対象は、次のすべてを確認できる実行とし、満たさない場合は拒否する。
 
-- 初回 exec の正常な process 終了と call の最終成功。
+- 初回 exec の正常な process 終了と call の最終成功。`decision plan` では調査・提案の成功と会話 ID を確認する。形式検証・修正の成功や会話 ID は使わない [DEC-000097]。
 - 必要なログに欠落・破損・解釈不能・対応の不整合がなく、固定した Codex session ID を一意に特定できること。
 - 最外側の cmoc 実行と、関連する起動済みの全 Codex process の終了。process の未起動と、起動後の終了確認不能を区別する。
 - 本書の「workload と起動環境の保持」に従う workload と環境の一致。
@@ -38,12 +38,12 @@ cmoc は、呼び出し元と同じ repository の指定実行 ID に対応す�
 
 ## [SPC-000460] workload と起動環境の保持
 
-汎用 TUI の制約は、`{{cmoc-root}}/spec/app_spec/sub_command/tui.md` の「全バックエンド共通」を正本とする。oracle 調査 TUI の制約は、`{{cmoc-root}}/spec/app_spec/sub_command/decision_plan.md` の「TUI 起動パラメータ」「調査結果と変更の扱い」を正本とする。再開によって、これらの作業範囲やファイルアクセスの権限を拡張しない。
+汎用 TUI の共通規定 [SPC-000501] または `decision plan` の起動パラメータ [SPC-000327] と調査結果の扱い [SPC-000329] に従う。再開によって作業範囲やファイルアクセスの権限を拡張せず、plan の形式検証・修正を繰り返さない [SPC-000325]。
 
-保存された agent call 種別と file access mode を維持し、解決した workload の builder の選択値と一致することを起動前に確認する。一致しない場合は値を上書きして合わせず、制約を保持できないものとして拒否する。再開用パラメータの正確な構造は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼び出し単位と ID」で委譲した oracle src に従う。workload ごとの正確な構築は、次の builder へ委譲する。
+保存された agent call 種別と file access mode を維持し、解決した workload の builder の選択値と一致することを起動前に確認する。一致しない場合は値を上書きして合わせず、制約を保持できないものとして拒否する。検査済みの再開入力 `TuiResumeTarget` [DEC-000020] を次の builder [DEC-000022] に渡し、初期 prompt なしの再開パラメータを構築する。
 
-- 汎用 TUI: `{{cmoc-root}}/reference/src/reference/request_builder/tui/launch_tui.py` の `build_tui_request`。元の agent call 種別と制約を持つ、初期 prompt なしの再開パラメータを構築する。
-- oracle 調査 TUI: `{{cmoc-root}}/reference/src/reference/request_builder/decision/plan/launch_tui.py` の `build_decision_plan_request`。調査 workload の agent call 種別と制約を保って同じ構築を行う。
+- 汎用 TUI には `build_tui_request` を使う。
+- `decision plan` の調査・提案には `build_decision_plan_request` を使う。
 
 cwd は、ログに保存された実際の cwd を照合して明示設定する。存在するディレクトリであり、保存時の work-root と同じ worktree、かつ呼び出し元と同じ repository に属することを確認する。現在の cmoc process の cwd で代用しない。path context の導出は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「agent call の path context」に従う。
 

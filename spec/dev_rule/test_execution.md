@@ -175,7 +175,7 @@ pytest 設定などの変更後の品質検査は、本書の「fresh な完了�
 
 既存設定との統合方法、環境変数ファイルの配置先、および marker による分離の十分性は、後続実装で確定する。仕様編集の完了は、設定実装、VS Code 上の動作確認、またはテスト実行の完了を意味しない。
 
-VS Code の機能については、Microsoft の [Python testing](https://code.visualstudio.com/docs/python/testing)、[Python settings reference](https://code.visualstudio.com/docs/python/settings-reference)、[Python environments](https://code.visualstudio.com/docs/python/environments) を技術参考とする。cmoc の意味仕様は、本書と参照先の oracle を正本とする。
+VS Code の機能については、Microsoft の [Python testing](https://code.visualstudio.com/docs/python/testing)、[Python settings reference](https://code.visualstudio.com/docs/python/settings-reference)、[Python environments](https://code.visualstudio.com/docs/python/environments) を技術参考とする。cmoc の検証は、decision の要求 [DEC-000081] と本書を含む現行の spec に従う。
 
 ## [SPC-000624] 変更中の検査を実行する
 

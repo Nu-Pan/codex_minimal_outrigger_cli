@@ -6,7 +6,7 @@
 
 | workload 固有コマンド | `run.kind` | 正常時の終了方法 |
 |---|---|---|
-| `cmoc decision apply` | `decision_apply` | spec 同期と realization 追従の確定後、同一 invocation 内で自動 join |
+| `cmoc decision apply` | `decision_apply` | 形式検証・修正、spec 同期、realization 追従の完了後、同一 invocation 内で自動 join |
 | `cmoc realization refactor` | `realization_refactor` | 正常なユーザー中断の整合化後、同一 invocation 内で自動 join |
 | `cmoc feedback report` | `feedback_report` | 同一 invocation 内の自動 join |
 
@@ -16,7 +16,7 @@ feedback report の自然完了と正常なユーザー中断は、いずれも�
 
 汎用の `cmoc run fork` は提供しない。`cmoc session fork`、`cmoc session join`、および `cmoc session abandon` は維持し、外側の session lifecycle として扱う。
 
-`cmoc decision plan`、run を作らない cmoc 自身の機械的更新、および session join の conflict 解消は、この editing run lifecycle の対象ではない。
+`cmoc decision plan`（形式検証・修正を含む）、`cmoc tui`、run を作らない cmoc 自身の機械的更新、および session join の conflict 解消は、この editing run lifecycle の対象ではない。
 
 `cmoc feedback close` も編集 run を作らない。未終了の feedback run との排他は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「事前条件」に従う。
 
@@ -24,9 +24,9 @@ run の隔離資源と一般 lifecycle は、`{{cmoc-root}}/spec/app_spec/run_is
 
 ## [SPC-000339] 公開コマンド名
 
-apply と refactor の公開入口は、それぞれ `cmoc decision apply` と `cmoc realization refactor` とする。旧 `cmoc realization apply`、`cmoc realization apply fork` と `cmoc realization refactor fork` は廃止し、alias としても受け付けない。help、自動補完、report、console、およびログの command 表記には公開コマンド名を使う。
+apply と refactor の公開入口は、それぞれ `cmoc decision apply` と `cmoc realization refactor` とする。編集 run を開始するだけのコマンドは設けない [DEC-000129]。廃止したコマンド名を alias として受け付けず、help、自動補完、report、console、およびログには公開コマンド名を使う [DEC-000079]。
 
-run の分岐を表す fork、`run.fork_commit`、branch model の commit 名、および委譲先の builder・agent call 種別・設定 key は、公開 CLI の階層とは区別する。
+run の分岐を表す fork、`run.fork_commit`、branch model の commit 名、および作業ごとの builder・agent call 種別 [DEC-000022] と設定キー [DEC-000094] は、公開 CLI の階層とは区別する。
 
 ## [SPC-000340] 同時実行の境界
 
@@ -162,7 +162,7 @@ refactor state の同期保証は、取り込み成立時の tree に対する�
 
 競合解消 agent は、session を source、run を target とする準備中の run worktree で作業する。decision・reference を読み取り専用で参照し、spec file と realization file を統合に必要な範囲で編集する。元の workload の commit や feedback の issue commit を書き換えず、進行中の merge 結果へ調整を加える。refactor state の競合解消と同期は cmoc が担当する。
 
-run 固有の入力対応は、`{{cmoc-root}}/reference/src/reference/request_builder/run/join/conflict_resolution.py` の `build_run_join_conflict_resolution_request` へ委譲する。この builder は「join の競合解消」で定める共通 request builder を呼び出す。すべての自動 join と明示 join で同じ call を使用する。feedback の封印後の入力・調整範囲は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「自動 join と join 後の確定」に従う。
+run 固有の入力対応は、`build_run_join_conflict_resolution_request` [DEC-000022] に従う。この builder は「join の競合解消」で定める共通 request builder を呼び出す。すべての自動 join と明示 join で同じ call を使用する。feedback の封印後の入力・調整範囲は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「自動 join と join 後の確定」に従う。
 
 ### [SPC-000355] join の失敗と復旧
 

@@ -63,7 +63,7 @@ Codex CLI 呼び出しには、実在の Codex CLI executable（Real Codex CLI�
 ### [SPC-000640] Model provider、Model、Reasoning Effort、および quota
 
 - テスト用 `CmocConfig` でも、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」「回復確認 probe の設定例外」に従って model provider、Model、および Reasoning Effort の直接文字列を取得する
-- テスト用 `CmocConfig` は、同仕様の委譲先が定める共有設定、個別設定、および provider 定義を備えた構造とする
+- テスト用 `CmocConfig` は、保存設定の定義 [DEC-000020] が定める共有設定、個別設定、および provider 定義を備えた構造とする
 - テスト用 `CmocConfig` の直接設定は、必要な実推論を維持しながら実経路統合テストの quota 消費を抑えるために、通常の既定設定と異なる値を使用してよい
 - 実経路統合テスト専用の cmoc 固有なモデル分類または推論強度分類を導入してはならない
 - 自動テストによる quota 消費を一律には禁止せず、テスト用 `CmocConfig` で選択される model provider の quota 消費を許容する
@@ -77,14 +77,14 @@ Fake Codex CLI は、Real Codex CLI の代わりに決定論的な応答を返�
 
 ### [SPC-000642] agent call の設定選択と固定
 
-設定の生成・検証は単体テスト、起動設定への反映は Fake Codex CLI を中心に、次を確認する。意味仕様は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」「回復確認 probe の設定例外」と、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼び出し単位と ID」「Model provider、Model、Reasoning Effort」を正本とする。設定の正確なキーと既定値は、`{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `CmocConfigCodex.agent_calls` を参照する。
+設定の生成・検証は単体テスト、起動設定への反映は Fake Codex CLI を中心に、次を確認する。意味仕様は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」「回復確認 probe の設定例外」と、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼び出し単位と ID」「Model provider、Model、Reasoning Effort」を正本とする。設定の正確なキーと既定値は、`CmocConfigCodex.agent_calls` [DEC-000020] を参照する。
 
 | 検証対象 | 確認する結果 |
 |---|---|
-| 共有する呼び出し種別と設定の反映 | realization 編集の対象 builder 群と run/session join の競合解消 builder 群が、それぞれの共有専用キーと一致する `agent_call_kind` を返し、その値をキーとする `agent_calls` の各項目の変更が、対象経路の起動 argv に反映される。run join は自動 join と明示 join の両方を確認する。ログ・feedback の分類も共有する種別を使い、各実行の agent call ID は区別する |
-| 設定の配置と個別上書きの拒否 | 生成する設定では共有設定と個別設定を `agent_calls` に置き、共有対象の builder ごとの entry を含めない。保存設定に共有対象の builder 関数名の entry または個別上書きを加えると、通常の構造検証で拒否する |
+| 共有する呼び出し種別と設定の反映 | realization 編集の対象 builder 群と run/session join の競合解消 builder 群が、それぞれの共有キーと一致する `agent_call_kind` を返し、その値をキーとする `agent_calls` の各項目の変更が、対象経路の起動 argv に反映される。run join は自動 join と明示 join の両方を確認する。ログ・feedback の分類も共有する種別を使い、各実行の agent call ID は区別する |
+| 設定の配置と個別上書きの拒否 | `agent_calls` のキー集合は builder が返す種別の集合と一致する。共有設定を使う個々の作業に別の entry や上書きを加えれば、通常の構造検証で拒否する。設定を共有しても、指示・MCP・出力 schema は作業ごとの定義に従う [DEC-000126] |
 | 共有設定欠落時の拒否 | 共有する `agent_call_kind` の entry が欠けた場合、共有対象の builder 関数名の entry を代わりに置いた場合も含め、起動前に拒否し、別キーへ fallback しない |
-| 対象外の個別選択 | 共有対象外の call では、それぞれの builder 関数の `__name__`、返された `agent_call_kind`、および設定定義の個別キーが一致する。対象ごとに異なる設定値を用意し、対応する `agent_calls` の entry を選ぶ。primary report 確認を本命 call の設定で代用しない |
+| 個別設定の選択 | builder が返す `agent_call_kind` と設定キーが一致し、対象ごとに異なる設定値が起動 argv に反映される。spec 同期では関数名と異なる `spec_edit` を使う。plan の形式検証・修正と調査・提案、primary report 確認と本命 call の設定をそれぞれ区別する [DEC-000094] |
 | その他の設定不備の拒否 | 必須の個別設定・provider 定義の欠落、構造・型・値の制約違反、および provider 参照不整合では、暗黙の補完・変換をせず起動前に拒否する |
 | 同一 call 内の固定 | 設定元を変更しても、初回・Structured Output 補正・retry・回復待ち後の再開では、確定済みの直接文字列と provider-local 設定を保持する |
 | probe の例外 | 一時障害の回復確認では、共有設定を使う本命 call を含め、停止した call の確定値と同じ認証適用先を使う。quota から一時障害の確認へ切り替わった後の条件保持と、一時障害の確認を含まない quota 待機での probe 個別設定の選択を区別する |
@@ -93,10 +93,11 @@ TUI の設定確定時点は、次節の「TUI の二段階起動と公開 resum
 
 ### [SPC-000643] TUI の二段階起動と公開 resume
 
-汎用 TUI と oracle 調査 TUI の新規起動、および後日の `cmoc resume` では、Fake から得る初回 exec の session ID・終端情報、process の生成・終了、および通知 callback を制御し、次を確認する。TUI 内部の会話状態や入力待ち状態を cmoc へ通知する仕組みは Fake に要求しない。
+汎用 TUI と `decision plan` の調査・提案 の新規起動、および後日の `cmoc resume` では、Fake から得る初回 exec の session ID・終端情報、process の生成・終了、および通知 callback を制御し、次を確認する。TUI 内部の会話状態や入力待ち状態を cmoc へ通知する仕組みは Fake に要求しない。
 
 | 検証対象 | 確認する cmoc の制御 |
 |---|---|
+| plan の形式検証・修正 | 確定入力を渡さず、検証合格後にだけ調査・提案へ進む。形式検証・修正の成功や会話 ID で対話へ移行したり、初回処理完了を通知したり、後日再開したりしない [DEC-000138] |
 | 確定入力と完全 prompt | 確定済み入力から builder が構築した完全本文を初回 call の prompt ファイルに保存し、同じ本文を stdin へ渡す。`_orig.md` の再読・代用や argv への本文混入がなく、保存失敗では起動しない。入力確定後の手動送信を要しない |
 | 初回の完了と移行 | UUID の取得だけ、成功情報だけで process が未終了、終了コードだけ、終端情報の矛盾では移行しない。CLI の正常終了・call の最終成功・記録保存を確認後に、同じ UUID へ一度だけ対話移行する |
 | prompt 不在の再開 | 自動移行と公開 resume の両方で、prompt 本文・空文字列・skeleton・補助指示を送らず、prompt ファイルや prompt 用 stdin 入力を作らない。新規入力と検査済み再開入力の排他条件も確認する |

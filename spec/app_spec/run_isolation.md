@@ -10,7 +10,7 @@ run が使用する branch、commit、および worktree の定義と命名は�
 
 編集 run は、正常終了前に同じ invocation 内で自動 join する。対象 workload、正常中断、失敗時の明示 join・abandon、および workload 固有 recovery の境界は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「対象」「正常終了時の自動 join」「join の失敗と復旧」に従う。復旧が別 invocation になるため、run とサブコマンド呼び出しを 1:1 の概念として扱ってはいけない。
 
-session を直接編集する oracle edit、read-only の investigation、run を作らない cmoc 自身の機械的更新、および session join の conflict 解消は、編集 run ではない。
+`cmoc decision apply` は、形式検証・修正から spec 同期、realization 追従までを一つの編集 run で扱う [DEC-000004]。`cmoc decision plan` の形式検証・修正と調査・提案、汎用 TUI、run を作らない cmoc 自身の機械的更新、および session join の conflict 解消は、編集 run に含めない [SPC-000338]。
 
 ## [SPC-000289] git branch
 
@@ -25,13 +25,13 @@ session を直接編集する oracle edit、read-only の investigation、run �
 - 作成した run worktree の初回利用に先立つ配置先の準備は、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「作業用配置先の存在保証」に従う。
 - agent call の cwd は、個別仕様に別の定めがない限り `{{cmoc-run-worktree}}` とする。
 - run join の準備と競合解消は、session の変更を統合する run worktree で行う。編集範囲と復旧は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「競合解消」「join の失敗と復旧」を正本とし、そのために別の run は作らない。
-- run 上の agent call の root path は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「agent call の path context」に従う。同節が正確な導出先の oracle src を定める。
+- run 上の agent call の各 root は、call の path context [SPC-000005] と worktree の導出処理 [DEC-000020] に従って求める。
 - cmoc process の cwd が `{{repo-root}}` であっても、run 上の agent call の path context は `{{cmoc-run-worktree}}` から解決する。
 - 人間が `{{cmoc-run-worktree}}` を直接編集することは想定しない。
 
 ## [SPC-000291] run のアクセス境界と cmoc の管理処理
 
-- run 上のファイルアクセスは、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「詳細なファイルアクセス制限」と「書き込み主体の責任分界」に従う。
+- run 上の agent の直接アクセスにはファイルアクセス制限 [SPC-000016]、MCP tool と cmoc 自身の管理処理には読み書きの責任分界 [SPC-000021] を適用する。
 - 個別仕様が明示する cmoc 管理データは、cmoc が `{{repo-root}}` 側へ書き込んでよい。
 - 実行ログの保存先は `{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「サブコマンドログファイル」、session state の保存先は `{{cmoc-root}}/spec/app_spec/session_state.md` の「概要」を正本とする。
 - feedback observation と feedback state の保存先および lifecycle は、`{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「raw observation の保存」と `{{cmoc-root}}/spec/app_spec/feedback_state.md` の「feedback の repository-local state」を正本とする。

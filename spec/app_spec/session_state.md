@@ -105,7 +105,7 @@ session の fork 元 branch であり、join 先でもある。`cmoc session for
 
 ### [SPC-000307] `run.kind`
 
-active な編集 run の workload を表し、join と abandon はこの値から workload を解決する。`cmoc oracle edit` は run ではないため、この field の値にならない。
+active な編集 run の workload [SPC-000338] を表し、join と abandon はこの値から workload を解決する。`decision_apply` は形式検証・修正から realization 追従まで共通とする。`cmoc decision plan` は形式修正を行っても run を作らず、この field の値にならない。
 
 各 kind の自動 join と復旧の境界は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「対象」「join の失敗と復旧」に従う。
 

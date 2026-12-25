@@ -109,7 +109,7 @@ accepted observation は、TUI の終了、ユーザー中断、または Codex 
 ## [SPC-000204] 共通原則
 
 - feedback の report、active issue、および history を、通常の後続 Codex call へ自動注入しない。
-- AI-generated kaizen を後続の Codex CLI 呼び出しへ自動注入しない。kaizen の意味と非注入の理由は、`{{cmoc-root}}/spec/considered_alternative/memory_alternative.md` の「AI-generated kaizen を自動的に次回実行へ反映しない理由」を参照する。
+- エージェントの振り返りから得た改善案を後続の Codex CLI 呼び出しへ自動注入しない [DEC-000114]。
 - 別 clone、別 machine、または Git remote への feedback data の複製は保証しない。
 - decision apply と realization refactor の既存の意味を変更しない。refactor state を feedback issue queue として流用しない。
 

@@ -52,7 +52,7 @@ spec の見直し [SPC-000270] は、両側の変更の統合に必要な範囲�
 
 可能な限り検証・テストに合格する状態にし、衝突解決の過程で発生した事情を解消結果に残さない。適用される規定に違反する結果を解消完了として扱ってはならない。両 branch に解決不能な相反する変更がある場合は、未解消のまま返してよい。
 
-編集と検証は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「詳細なファイルアクセス制限」「書き込み主体の責任分界」と各 join の編集範囲内で行う。アクセス禁止の情報を Git 履歴経由で参照したり、禁止対象を付随編集したりする権限は与えない。
+編集と検証は、agent の直接アクセス制限 [SPC-000016]、MCP との責任分界 [SPC-000021] と各 join の編集範囲に従う。直接閲覧を禁じられた情報を Git 履歴経由で読んだり、禁止対象を付随編集したりしない。
 
 ## [SPC-000260] agent と cmoc の責務
 
@@ -87,18 +87,18 @@ cmoc の差分検証は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の
 
 agent の判断、検証結果、および未解消事項は回答に含まれる範囲で記録し、述べられていない内容を補わない。call の正常終了と、機械検査後の merge の確定を区別して表示し、いずれも内容の意味的な解消を保証するものとして扱わない。
 
-## [SPC-000262] agent への入力と正確な定義の委譲
+## [SPC-000262] 競合解消の入力と呼び出し
 
 cmoc は merge を行っている worktree を call の cwd とし、merge 前に確定した source と target の commit ID を渡す。agent はその repository で共通祖先、両側の変更、および進行中の競合状態を必要な範囲で取得する。差分本文や競合 path 一覧を初期 prompt に埋め込まない。参照入力と取得失敗の扱いは、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Git 差分の参照入力」に従う。
 
-run join の source は基準 session HEAD、target は差分検査と必要な取消を終えた session 統合直前の run HEAD とする。cwd と path context は run worktree から決める。共通 lifecycle の基準と call 固有の委譲先は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「merge と post-join」「競合解消」に従う。session join の source は基準 home HEAD、target は home 統合直前の session HEAD とし、cwd と path context は session worktree から決める。
+run join の source は基準 session HEAD、target は差分検査と必要な取消を終えた session 統合直前の run HEAD とする。cwd と path context は run worktree から決める。共通 lifecycle の基準と call 固有の入力は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「merge と post-join」「競合解消」に従う。session join の source は基準 home HEAD、target は home 統合直前の session HEAD とし、cwd と path context は session worktree から決める。
 
-正確な agent 向け表現と構築を次へ委譲する。受信 agent が cmoc の内部仕様を読まなくても作業できる、自己完結した目的、入力、制約、判断基準、および未解消時の報告義務を渡す。
+受信 agent が cmoc の内部仕様を読まなくても作業できるよう、目的、入力、制約、判断基準、および未解消時の報告義務を指示に含める [DEC-000011]。
 
-- `{{cmoc-root}}/reference/src/reference/request_builder/common/conflict_resolution.py` の `build_merge_conflict_resolution_request`：統合結果が満たすべき規定、共通の objective、source・target commit の placeholder 定義、Git 操作との境界、未解消時の作業・報告、prompt part の選択、および起動パラメータの構築。run/session の各 request builder は、コマンド固有の入力をこの共通 builder に渡す。
-- `{{cmoc-root}}/reference/src/reference/prompt_builder/complete_prompt.py` の `build_complete_prompt`：完全 prompt への共通規定と追加文面の統合。
+- run/session の各 request builder は、コマンド固有の入力を共通の `build_merge_conflict_resolution_request` [DEC-000022] に渡す。統合結果が満たすべき規定、共通の objective、source・target commit の placeholder 定義、Git 操作との境界、未解消時の作業・報告、prompt part の選択、および起動パラメータの構築にこの関数を使う。
+- 完全 prompt への共通規定と追加文面の統合には `build_complete_prompt` [DEC-000020] を使う。
 
-競合解消 call の設定選択は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」に従う。provider、model、および reasoning effort の正確な設定値は、`{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `CmocConfigCodex.agent_calls` へ委譲する。
+競合解消 call の provider、model、reasoning effort は、設定定義 [DEC-000020] に従い、両 join で共有する種別に対応する保存設定 [SPC-000067] から取得する。
 
 両 join の競合解消 call は、同じ `agent_call_kind`、編集範囲、prompt 構築、および起動設定を共用する。正確な値は共通 request builder を正本とする。コマンドごとの commit と worktree の対応は各 join の仕様に従う。feedback の判定入力の照合と再確認待ちへの移行は cmoc の後処理が担当し、競合解消 call へ専用の入力・指示を追加しない。競合解消専用の新しい Structured Output schema、解消作業を再開するための独立した永続 state、または解消内容を再審査する追加レビュー call は設けない。共通 join の復旧情報と検証記録は、`{{cmoc-root}}/spec/app_spec/session_state.md` の「join の復旧情報」に従う。最外側の primary report の重要事項確認は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「重要事項確認用 call」に従い、競合解消の検証・受理とは分ける。
 

@@ -20,7 +20,7 @@ def build_cmoc_basic_policy(
                 SDHeader(
                     "説明",
                     """
-                    - decision は人間意図であり、人間が判断を下した決定事項であり、正本仕様断片である
+                    - decision は、人間が今後も守りたい要求や判断を明文化したものである
                     - GitHub Flavored Markdown で記述する
                     """,
                 ),
@@ -42,7 +42,7 @@ def build_cmoc_basic_policy(
                 SDHeader(
                     "説明",
                     """
-                    - reference は decision から参照される補足資料である
+                    - reference は、人間が保守する自由形式の資料やコードである
                     - reference の各記述は、decision がその記述に委ねた事項の範囲でのみ、その decision の要求として扱う
                     """,
                 ),

@@ -8,9 +8,9 @@ realization refactor は、仕様への適合と必要な回帰検出能力を�
 
 適合性の共通基準 [SPC-000272] と refactor 固有の改善基準 [SPC-000273] に従い、編集は realization に限る。エージェントが補った条件も現行の spec に含まれる限り守る。実装やテストに合わせて仕様を変えない。installed skill の有無で判断基準を変えない。差分を速やかに反映する decision apply の目的 [SPC-000312] は拡張しない。
 
-## [SPC-000429] agent call への委譲
+## [SPC-000429] 所見調査・修正の呼び出しと出力
 
-所見調査・修正 call の正確な prompt 文面、prompt part の選択、workload 固有の起動パラメータ、およびその選択理由は、`{{cmoc-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py` の `build_realization_refactor_request` へ委譲する。所見、対応結果、および処理単位全体の検証結果を返す Structured Output の構造と field の意味は、`{{cmoc-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.json` のルート object へ委譲する。
+所見調査・修正には `build_realization_refactor_request` [DEC-000022] が構築した指示文と起動パラメータを使う。所見、対応結果、処理単位全体の検証結果の構造と field の意味は同じ呼び出しの出力 schema に従う。日本語回答の指定もこの schema に含める [SPC-000042]。
 
 fork、join、abandon の共通 lifecycle は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「編集 run の共通仕様」を正本とする。
 

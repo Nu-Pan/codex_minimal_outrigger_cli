@@ -11,7 +11,7 @@
 現在、TUI の通知境界を適用するサブコマンドは次のとおりとする。
 
 - `cmoc tui`
-- `cmoc oracle investigation`
+- `cmoc decision plan`
 - `cmoc resume`
 
 ## [SPC-000521] 非対話サブコマンドの通知境界
@@ -42,7 +42,7 @@ terminal result の共通分類は、`{{cmoc-root}}/spec/app_spec/console_and_fi
 
 ### [SPC-000524] 初回処理完了
 
-初回 exec が最終的に成功し、続く TUI process の生成に成功した時点で、「初回処理完了」を 1 回だけ通知する。起動管理側がこの境界を判定する。
+`cmoc decision plan` の初回 exec は調査・提案を指す。先行する形式検証・修正の完了は通知しない [DEC-000098]。初回 exec が最終的に成功し、続く TUI process の生成に成功した時点で、「初回処理完了」を 1 回だけ通知する。起動管理側がこの境界を判定する。
 
 初回 exec の成功だけでは通知しない。TUI process の生成前に失敗した場合は、本書の「終了と取消」に従う起動前エラーとする。生成後には TUI の内部準備が続いている可能性があり、この通知は入力可能状態や TUI 全体の成功を保証しない。
 
@@ -87,7 +87,7 @@ Codex が通知専用処理を直接呼び出し、TUI の agent turn の完了�
 
 ## [SPC-000531] 実装前に検証する Codex CLI の外部契約
 
-現行 oracle は、Codex CLI の通知 callback に関する具体的な interface を定義しない。
+Codex CLI の通知 callback の具体的な interface は、この仕様では固定しない。
 
 realization の実装前に、利用する Codex CLI 版のソースと、実行を明示的に指示された場合の実測で、次の外部契約を検証する。新規起動の自動移行と後日の公開 resume の両方を対象とする。
 

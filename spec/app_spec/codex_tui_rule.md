@@ -1,16 +1,16 @@
 # [SPC-000073] Codex TUI 呼び出し規約
 
-本書は、汎用 TUI と oracle 調査 TUI の新規起動、自動移行先の TUI、および後日の公開 `cmoc resume` の対話起動を対象とする。各段階には、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Codex CLI 共通呼び出し規約」を適用する。
+本書は、汎用 TUI（`cmoc tui`）と `cmoc decision plan` の調査・提案で行う初回 exec と自動移行先の TUI、および後日の `cmoc resume` の対話起動を対象とする。各段階には共通呼び出し規約 [SPC-000001] を適用する。plan で先に行う形式検証・修正 [DEC-000003] は、初回 exec に含めない。
 
-公開 resume の入口・適格性・workload の保持は、`{{cmoc-root}}/spec/app_spec/sub_command/resume.md` の「目的と公開入口」「対象の適格性と会話選択」「workload と起動環境の保持」を正本とする。各 workload の目的と権限は、`{{cmoc-root}}/spec/app_spec/sub_command/tui.md` の「全バックエンド共通」と、`{{cmoc-root}}/spec/app_spec/sub_command/decision_plan.md` の「TUI 起動パラメータ」「調査結果と変更の扱い」に従う。
+公開 resume の入口 [SPC-000457]、適格性 [SPC-000459]、workload の保持 [SPC-000460] に従う。各 workload の目的と権限は、汎用 TUI の共通規定 [SPC-000501]、plan の起動パラメータ [SPC-000327] と調査結果の扱い [SPC-000329] に従う。
 
 ## [SPC-000074] TUI の新規起動と対話 resume
 
-新規の汎用 TUI と oracle 調査 TUI は、初回の 1 ターンを `codex exec` で実行し、その会話を TUI で続ける。長い完全 prompt を argv に載せず、入力確定後の貼り付けや送信操作を人間に要求しないことを目的とする。初回 exec は元の依頼を実行する本命ターンであり、準備や要約だけを行う call ではない。
+汎用 TUI と plan の調査・提案では、初回の 1 ターンを `codex exec` で実行し、その会話を TUI で続ける。長い完全 prompt を argv に載せず、入力確定後の貼り付けや送信操作を人間に要求しないことを目的とする。初回 exec は元の依頼を実行する本命ターンであり、準備や要約だけを行う call ではない。
 
 ### [SPC-000075] TUI 起動と再開の call ID
 
-汎用 TUI と oracle 調査 TUI の新規起動では、初回 exec と自動移行先の TUI を別々の agent call・Codex call とする。両段階は同じ既存 workload の `agent_call_kind` を使い、agent call ID と Codex call ID はそれぞれ新たに発行する。最外側の実行 ID と実際のサブコマンド名は共通とし、内部移行を新しい `cmoc resume` invocation として扱わない。
+新規起動では、初回 exec と自動移行先の TUI を別々の agent call・Codex call とする。両段階は同じ既存 workload の `agent_call_kind` を使い、agent call ID と Codex call ID はそれぞれ新たに発行する。最外側の実行 ID と実際のサブコマンド名は共通とし、内部移行を新しい `cmoc resume` invocation として扱わない。
 
 後日の公開入口 `cmoc resume` は、新しい最外側の実行・agent call・Codex call とする。元の workload と同じ `agent_call_kind` を使い、Codex session ID の引継ぎを cmoc の各 ID の再利用と混同しない。
 
@@ -30,7 +30,7 @@
 
 ### [SPC-000077] 検査済みの再開入力
 
-起動管理側は、対話 resume の前に次の検査を完了する。正確な入力構造と新規入力との排他条件は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼び出し単位と ID」で委譲した `TuiResumeTarget` と workload の builder に従う。
+起動管理側は、対話 resume の前に次の検査を完了する。入力構造と新規入力との排他条件は、再開入力 `TuiResumeTarget` [DEC-000020] と workload ごとの builder [DEC-000022] に従う。
 
 - 内部の自動移行では、初回 exec の成功・終了、保存済み UUID と必要なログを確認する。最外側の cmoc 実行は継続中であり、公開 resume の「最外側の実行が終了済み」という条件は適用しない。
 - 後日の公開 resume では、`{{cmoc-root}}/spec/app_spec/sub_command/resume.md` の「ログからの種別解決」「対象の適格性と会話選択」を満たす。
@@ -53,7 +53,7 @@ TUI process は対話型の Codex を起動し、端末の入出力を使用す�
 
 #### [SPC-000080] editor input handoff MCP の準備
 
-汎用 TUI と oracle 調査 TUI の builder は、TUI 起動用の初回 exec と対話 resume の両方で MCP を有効にし、初回 exec の完全 prompt に handoff instruction を含める。
+汎用 TUI と plan の調査・提案の builder [DEC-000022] は、TUI 起動用の初回 exec と対話 resume の両方で MCP を有効にし、初回 exec の完全 prompt に handoff instruction を含める。
 
 接続と送信元情報の供給・記録・flush は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「editor input handoff MCP」に従う。この準備を skeleton 構築の前提にはしない。送信元情報は、skeleton と入力確定後の完全 prompt のいずれの builder 引数にも含めず、転記用の情報を prompt へ注入しない。
 
@@ -69,7 +69,7 @@ TUI process は対話型の Codex を起動し、端末の入出力を使用す�
 
 ## [SPC-000083] TUI の固定 session ID
 
-cmoc は、ユーザーが TUI 内でセッションを切り替えない前提で振る舞う。TUI の管理対象は、起動時に指定する Codex session ID に固定する。新規起動では、成功した初回 exec で取得した ID を使う。後日の公開 resume では、`{{cmoc-root}}/spec/app_spec/sub_command/resume.md` の「対象の適格性と会話選択」に従い、再開元の記録から解決した同じ ID を使う。
+cmoc は、ユーザーが TUI 内でセッションを切り替えない前提で振る舞う。TUI の管理対象は、起動時に指定する Codex session ID に固定する。新規起動では、成功した初回 exec で取得した ID を使う。plan では調査・提案の ID を使い、形式検証・修正の ID を使わない [DEC-000097]。後日の公開 resume では、`{{cmoc-root}}/spec/app_spec/sub_command/resume.md` の「対象の適格性と会話選択」に従い、再開元の記録から解決した同じ ID を使う。
 
 セッション切り替えの検出・追跡・禁止も、切り替えなかったことの確認も行わない。この前提を TUI の操作監視や agent 向け prompt による強制へ置き換えない。実際にユーザーが切り替えても管理対象の ID は変えず、切り替え先や終了時に画面に表示されていた会話を `cmoc resume` で再開できる保証は持たない。
 

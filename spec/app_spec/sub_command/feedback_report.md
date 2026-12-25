@@ -52,7 +52,7 @@ repository-local feedback state、subcommand log、および Codex call log は 
 
 ## [SPC-000380] issue 処理 call の observation 報告
 
-normalization と issue remediation では、調査対象の再報告が追加 evidence として同じ issue の再確認を誘発する経路を止めるため、feedback reporter の提供を無効にする。対象は、本書の「agent observation と normalization」「issue remediation agent call」で委譲する `build_feedback_issue_*_request` 系とし、現在は `build_feedback_issue_normalization_request` と `build_feedback_issue_remediation_request` の 2 種類である。判定根拠の変化に伴う再確認 call も対象に含む。
+normalization と issue remediation では、調査対象の再報告が追加 evidence として同じ issue の再確認を誘発しないよう、feedback reporter の提供を無効にする。feedback の同一性判定と修正の呼び出し [DEC-000022] に適用し、判定根拠の変化に伴う再確認も含める。
 
 対象 call では、同じ issue の再報告と、作業中に見つかった別の問題の追加報告をともに行えなくてよい。MCP の非提供と報告規定の非注入、および同じ論理 call の補正・retry・再開での維持は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「feedback reporter と collector context」に従う。これは feedback report invocation 全体の無効化ではなく、別の call kind である回復確認 probe、join の競合解消、および他の workload の報告契約を変更しない。primary report の重要事項確認用 call の提供判断も、同節が参照する共通仕様に従う。
 
@@ -84,7 +84,7 @@ agent が入力した deduplication hint は、候補検索にだけ使用する
 
 normalization agent は、入力した observation が既存 candidate と同じ issue か、新しい issue かだけを返す。normalization は issue identity を確定する責務であり、issue remediation call には数えない。
 
-正確な prompt part、文面、workload 固有の起動パラメータ、およびその選択理由は、`{{cmoc-root}}/reference/src/reference/request_builder/feedback/report/normalize_issue.py` の `build_feedback_issue_normalization_request` へ委譲する。Structured Output schema は、`{{cmoc-root}}/reference/src/reference/request_builder/feedback/report/normalize_issue.json` の root schema（JSON Pointer `#`）へ委譲する。
+prompt part の選択、文面、起動パラメータと Structured Output schema は、feedback の同一性判定に使う呼び出しの定義 [DEC-000022] に従う。
 
 cmoc が normalization agent に渡す比較用の入力は、次の 2 つとする。
 
@@ -127,7 +127,7 @@ issue remediation agent call は、1 issue について次の処理を同じ cal
 
 収束不能を理由に `inconclusive` と判定した issue について、cmoc は、その診断根拠が変わらないまま同じ状態を往復する再試行を続けてはならない。
 
-指示文・起動パラメータと Structured Output schema は、問題の修正に使う呼び出しの定義 [DEC-000022] に従う。
+指示文・起動パラメータと Structured Output schema は、問題の修正に使う呼び出しの定義 [DEC-000022] に従う。修正結果の日本語回答は出力 schema で指定する [SPC-000042]。
 
 call の境界を次に示す。
 
@@ -138,7 +138,7 @@ call の境界を次に示す。
 - agent に feedback state file、Git index、branch、commit、または worktree lifecycle を操作させない。
 - candidate 外の issue を remediation 対象として探索させない。
 
-issue remediation call の設定選択は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」に従う。provider、model、および reasoning effort の既定値を含む正確な設定値は、`{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `CmocConfigCodex.agent_calls["realization_edit"]` へ委譲する。設定値を prompt 文面へ注入してはならない。
+issue remediation call は、保存設定 [DEC-000020] の `realization_edit` から provider、model、reasoning effort を取得する [SPC-000067]。設定値を prompt 文面へ注入してはならない。
 
 ### [SPC-000388] Structured Output と結果分類
 

@@ -2,7 +2,7 @@
 
 ## [SPC-000168] 概要
 
-editor input handoff は、汎用 TUI と oracle 調査 TUI の初回 exec または対話 TUI の agent が、別の prompt editor input で待機中の editor input file へ依頼を渡す共通機能である。最初の依頼でも handoff を利用できるようにする。agent は handoff 用 local MCP から受信先の handoff ガイドを取得し、それを踏まえた項目別の依頼内容を渡す。MCP は送信元情報と合成して対象 file 全体を上書きする。
+editor input handoff は、別の prompt editor input で待機中の editor input file へ agent が依頼を渡す機能である。汎用 TUI と `decision plan` の調査・提案では、初回 exec から対話・再開まで利用できる [DEC-000125]。agent は handoff 用 local MCP から受信先のガイドを取得し、それを踏まえた項目別の依頼内容を渡す。MCP は送信元情報と合成して対象 file 全体を上書きする。
 
 ## [SPC-000169] goal
 
@@ -17,29 +17,29 @@ editor input handoff は、汎用 TUI と oracle 調査 TUI の初回 exec ま�
 ### [SPC-000171] 共通仕様
 
 - prompt editor input の writer 境界と最終読み取りは、`{{cmoc-root}}/spec/app_spec/prompt_editor_input.md` の「ファイルの役割」と「editor input の確定手順」を正本とする。
-- agent の直接編集禁止と MCP の書き込み例外は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「詳細なファイルアクセス制限」と「書き込み主体の責任分界」に従う。
+- agent は editor input file を直接編集しない [SPC-000016]。handoff MCP によるガイドの取得と本文の上書きには、読み書きの責任分界 [SPC-000021] と本書の利用条件を適用する。
 - 初回 exec と TUI での提供判断と初回 prompt への handoff instruction の注入は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「editor input handoff MCP の準備」を正本とする。接続の共通契約は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「editor input handoff MCP」に従う。
 - 送信元情報の記録と保存済みログへの到達は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「handoff 送信元情報の記録」を正本とする。
 
 ### [SPC-000172] ガイドと instruction
 
-handoff ガイドの正確な文面と完全 prompt skeleton の配置は、`{{cmoc-root}}/reference/src/reference/mcp/editor_input_handoff/guide.py` の `build_editor_input_handoff_guide` へ委譲する。
+handoff ガイドの文面と完全 prompt skeleton の配置は、ガイドの生成 [DEC-000023] に従う。
 
-handoff instruction は、利用条件、ガイド取得から送信までの手順、成果責務、および項目別入力から受信先の完全 prompt までの関係を伝える。正確な文面は、`{{cmoc-root}}/reference/src/reference/prompt_builder/policy/editor_input_handoff.py` の `build_editor_input_handoff_policy` へ委譲する。
+handoff instruction は、利用条件、ガイド取得から送信までの手順、成果責務、および項目別入力から受信先の完全 prompt までの関係を伝える。文面は依頼の引き渡し [DEC-000021] に従う。
 
 入力項目の説明は本書の「MCP の入出力」で定める input schema、記入の目安と受信側の作業範囲・制約・入力位置の確認方法は handoff ガイド、直接ファイルアクセスの制限は共通 file access policy に委ねる。
 
 ### [SPC-000173] MCP の入出力
 
-`cmoc_editor_input.get_handoff_guide` の正確な入力 field 名、型、および受理条件は、`{{cmoc-root}}/reference/src/reference/mcp/editor_input_handoff/get_handoff_guide_input.json` の root schema（JSON Pointer `#`）へ委譲する。成功・失敗時に tool result として返す JSON object の正確な形式は、`{{cmoc-root}}/reference/src/reference/mcp/editor_input_handoff/get_handoff_guide_result.json` の root schema（JSON Pointer `#`）へ委譲する。
+`cmoc_editor_input.get_handoff_guide` の入力 field 名、型と受理条件、成功・失敗時の tool result の JSON 形式は、それぞれガイド取得の入力と結果の schema [DEC-000023] に従う。
 
-`cmoc_editor_input.overwrite` の正確な field 名、型、必須・非空条件、参照の指定形式、および各項目の意味と記入条件を伝える agent 向け説明は、`{{cmoc-root}}/reference/src/reference/mcp/editor_input_handoff/overwrite_input.json` の root schema（JSON Pointer `#`）へ委譲する。該当なし・未確認の扱いと、参照内容・参照理由の記載先も同スキーマへ集約する。
+`cmoc_editor_input.overwrite` の field 名、型、必須・非空条件、参照の指定形式、および各項目の意味と記入条件を伝える説明は、依頼の上書き入力の schema [DEC-000023] に従う。該当なし・未確認の扱いと、参照内容・参照理由の記載先も同じ schema を使う。
 
 ### [SPC-000174] 本文と参照の構築
 
-- 送信元情報の正確なデータ構造と値の検査は、`{{cmoc-root}}/reference/src/reference/mcp/editor_input_handoff/body.py` の `EditorInputHandoffSource` へ委譲する。
-- handoff 本文の正確な見出し、順序、項目の表記、空項目の扱い、および送信元情報の配置は、`{{cmoc-root}}/reference/src/reference/mcp/editor_input_handoff/body.py` の `build_editor_input_handoff_body` へ委譲する。
-- 文書参照の Python データ構造と値の検査、単一参照のインライン表記、および複数参照の一覧表記は、`{{cmoc-root}}/reference/src/reference/other/doc_ref_model.py` の `DocRef`、`render_doc_ref_as_inline_md`、および `render_doc_ref_as_multiline_md` へ委譲する。意味は本書の「参照情報」で定める。
+- 送信元情報のデータ構造と値の検査には `EditorInputHandoffSource` [DEC-000023] を使う。
+- handoff 本文の見出し、順序、項目の表記、空項目の扱い、送信元情報の配置は `build_editor_input_handoff_body` [DEC-000023] に従う。
+- 文書参照のデータ構造と値の検査、単一参照のインライン表記と複数参照の一覧表記は、文書参照の定義 [DEC-000020] に従う。意味は本書の「参照情報」で定める。
 
 ## [SPC-000175] handoff target
 
@@ -88,7 +88,7 @@ handoff の自由記述入力や生成した handoff 本文を、tool result、h
 
 ## [SPC-000181] 本文の生成
 
-- MCP は委譲先の本文 builder を使用し、同じ項目別入力と送信元情報から同じ本文を生成する。realization 側で固定文面を独自に構築しない。
+- MCP はhandoff 本文の builder [DEC-000023] を使用し、同じ項目別入力と送信元情報から同じ本文を生成する。realization 側で固定文面を独自に構築しない。
 - 項目別の自由記述、参照情報、および送信元情報を区分する。
 - 本文は Markdown として生成する。
 - builder は自由記述の意味を補完・要約せず、送信元情報を推定しない。
@@ -119,7 +119,7 @@ agent は各 tool の結果を正確に報告し、ガイド取得と handoff �
 
 ## [SPC-000185] 参照情報
 
-文書参照は、参照先の短い説明と、ファイルパスまたは decision・spec の ID を組み合わせて表す。ファイル参照には分類・配置による制限を設けず、実際の読み取りは受信側セッションのアクセス規定に従う。入力形式と agent 向けの記入条件は、本書の「正本の分担」で委譲した overwrite input schema に従う。
+文書参照は、参照先の短い説明と、ファイルパスまたは decision・spec の ID を組み合わせて表す。ファイル参照には分類・配置による制限を設けず、実際の読み取りは受信側セッションのアクセス規定に従う。入力形式と agent 向けの記入条件は、依頼の上書き入力の schema [DEC-000023] に従う。
 
 MCP はファイルパスが指定された場合だけ文字列を `Path` に変換し、説明・ファイルパス・ID から `DocRef` を構築して値を検証する。検証済みの参照を本文 builder に渡し、ファイル参照と ID 参照を同じ参照情報の一覧へまとめる。
 

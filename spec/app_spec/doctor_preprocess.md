@@ -20,7 +20,7 @@ cmoc の Python 実行環境と必須依存、Git、および Codex CLI が利�
 
 cmoc 本体と doctor を起動するための Python 環境・起動用依存は事前導入の範囲とする。検索用 runtime・モデル等の未準備を、doctor 自身を起動できない理由にしてはならない。doctor は OS、Git、Codex CLI、または model provider の導入・修復を担わず、自動修復しない必須依存の不足も診断してエラーとする。
 
-保存設定は、検索設定に加え、`agent_calls` のキー集合、そこに置く共有設定と個別設定、および provider 定義の存在・構造と参照整合性を検証する。設定の正確な構造は、`{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `CmocConfig` と `CmocConfigCodex`、検証の意味と限界は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」「provider 定義」に従う。
+保存設定は、検索設定に加え、`agent_calls` のキー集合、そこに置く共有設定と個別設定、および provider 定義の存在・構造と参照整合性を検証する。設定の構造は保存設定の定義 [DEC-000020]、検証の範囲は agent call ごとの直接設定 [SPC-000067] と provider 定義 [SPC-000070] に従う。
 
 検索以外の保存済み設定を自動で補完・置換せず、不備には手動修正を案内する。設定ファイル自体がない場合の生成は、本書の「検索設定の検証と補完」に従う。provider 固有の認証・疎通や Model の互換性検査を追加しない。
 
@@ -43,15 +43,13 @@ cmoc 本体と doctor を起動するための Python 環境・起動用依存�
 
 ## [SPC-000129] 作業用配置先の存在保証
 
-cmoc が固定の作業用配置先として案内するディレクトリを、空でも利用できるようにする。存在保証の対象集合は次の五つとし、配置先の意味は `{{cmoc-root}}/spec/app_spec/cmoc_basic_instruction.md` の「oracle doc と oracle src の正本責務」「realization file の責務」に従う。
+四区分の配置 [DEC-000030] に従い、各 worktree で次の三つのディレクトリを空でも利用できるようにする [DEC-000068]。作成・確認の時点は [DEC-000120] に従う。
 
+- `{{work-root}}/decision`
+- `{{work-root}}/reference`
 - `{{work-root}}/spec`
-- `{{work-root}}/reference/src`
-- `{{work-root}}/reference/test`
-- `{{work-root}}/src`
-- `{{work-root}}/test`
 
-この集合は、その回の prompt の組込み選択や path 文字列の出現に依存しない。prompt 本文やコマンドに現れる全 path の自動作成へ一般化しない。
+reference 内の構成と realization の配置は対象リポジトリに委ねる。この保証のために reference 配下の特定のサブディレクトリや実装・テスト用のディレクトリを要求・作成しない。prompt やコマンドに現れる path をこの保証の対象に加えない。
 
 ### [SPC-000130] 対象 root と成立時点
 
@@ -118,13 +116,13 @@ agent が書き込めない `.agents` は、doctor preprocess があらかじめ
 
 ## [SPC-000139] 検索設定の検証と補完
 
-検索設定は、処理対象 work-root の `.cmoc/gt/config.json` の `document_search` に保存する。設定構造と暫定既定値は、`{{cmoc-root}}/spec/app_spec/document_search.md` の「設定と未確定事項」の委譲先に従う。
+検索設定は、処理対象 work-root の `.cmoc/gt/config.json` の `document_search` に保存する。設定構造と暫定既定値は、検索設定の定義 [DEC-000020]に従う。
 
 通常起動では保存内容そのものを検証し、不足・不正があれば本命処理・agent 起動へ進まない。正しい JSON の object と必要な項目、型・値域・項目間制約を確認し、暗黙の補完・型変換・丸め・置換によって不備を受理しない。
 
 明示的な `cmoc doctor` は、確認入力を求めず、次の不足だけを補う。
 
-- 設定ファイルがなければ、`{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `CmocConfig` が定める既定状態から生成する。
+- 設定ファイルがなければ、`CmocConfig` [DEC-000020] が定める既定状態から生成する。
 - `document_search` 全体の欠落には検索設定の暫定既定値を補う。
 - 検索設定の object 内で項目が欠落していれば、その項目の暫定既定値を補う。
 

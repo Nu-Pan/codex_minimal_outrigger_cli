@@ -12,13 +12,13 @@
 
 ## [SPC-000324] 事前条件
 
-- このサブコマンド固有の事前条件はない
+- session の開始前や main worktree に未コミットの変更があるときも利用できる [DEC-000075]。このサブコマンド固有の事前条件はない
 
 ## [SPC-000325] 実行手順
 
 1. doctor preprocess を呼び出す
 2. prompt editor input の lifecycle に従って、ユーザーの依頼を受け取る
-3. main worktree で独立した形式検証・修正 [DEC-000003] を行う。合格を確認できなければ調査へ進まない。会話の再開時には繰り返さない
+3. main worktree で独立した非対話の形式検証・修正 [DEC-000003] を行う。依頼本文を渡さず、decision だけを読み書きする。検証 MCP の合格を確認できなければ調査へ進まない。会話の再開時には繰り返さない
 4. `build_decision_plan_request` で完全 prompt と調査・提案の初回 exec 用のパラメータを構築する
 5. 下記の「Codex CLI の起動」に従い、初回 exec の成功・終了を確認して同じ会話の TUI へ自動移行する
 
@@ -47,8 +47,8 @@
 - 人間が editor input handoff を要求した場合の本文と回答の責務は、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「agent の責務と権限」に従う
 - 根拠とした decision・reference・spec の原文を特定し、人間が固定した要求とエージェントが補った仕様を区別する [SPC-000265]
 - エージェントが補った仕様の見直し [SPC-000270] だけで目的を達成できる場合は、その理由と影響を示す。人間がその条件を今後も固定したい場合は decision・reference の編集案を示す
-- 調査結果の自然言語部分は原則として日本語とする。識別子、path、command、log 原文、および引用は元の表記を維持してよい
+- 初回の指示文で、調査結果と編集案の自然言語部分は原則として日本語で回答するよう指定する [DEC-000130]。識別子、パス、コマンド、ログ原文、引用は元の表記を保ってよい
 - 調査・提案の初回 exec と TUI はいずれも読み取り専用とし、realization は読まない。提案した変更を実行しない [DEC-000006]
 - 一時作業領域の利用は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「一時作業領域」に従う
-- Codex CLI の TUI は変更を自動 commit しない
+- 人間の変更の退避や巻き戻しは行わない。形式修正は自動 commit せず、失敗・取消の際も main worktree に残す。申告された修正ファイルと ID を記録し、未コミット差分全体を今回の成果に数えない [DEC-000121]
 - 文書検索の提供は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「文書検索 MCP」に従う

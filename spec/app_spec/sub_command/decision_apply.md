@@ -17,7 +17,7 @@ decision の要求の変更を spec に同期し、同期後の spec と要求�
 - 両段階で同じ始点 [DEC-000005] を使う。
     - `session.last_joined_apply_fork_commit` が `null` でない場合は、その commit。
     - `null` の場合は `session.session_fork_commit`。
-- cmoc は各段階で始点と終点の commit ID を渡す。agent は作業先の `{{work-root}}` で指定された両 commit 間の差分を Git から取得する [SPC-000030]。
+- cmoc は各段階で始点と終点の commit ID を渡す。plan の提案や対話履歴は入力にしない [DEC-000004]。agent は作業先の `{{work-root}}` で指定された両 commit 間の差分を Git から取得する [SPC-000030]。
 - 両端でそれぞれファイルを分類し、対象区分の追加・削除・移動を拾う。区分をまたぐ移動は対象側で追加または削除として扱い、読み取りが禁止された側の本文を取得しない [DEC-000058]。
 - reference の変更は委任された範囲だけを反映する。委任自体の変更も確認する [SPC-000267]。
 - 影響を受ける箇所は差分にないファイルも調べる。各段階の読み書きの上限 [DEC-000006] は越えない。
@@ -25,8 +25,9 @@ decision の要求の変更を spec に同期し、同期後の spec と要求�
 
 ## [SPC-000315] agent call と file access
 
-形式検証・修正、spec 同期、realization 追従には、`{{cmoc-run-worktree}}` を cwd とする独立した `codex exec` を一回ずつ使う。指示文と起動パラメータは作業ごとの呼び出し [DEC-000022] に従う。
+形式検証・修正、spec 同期、realization 追従には、`{{cmoc-run-worktree}}` を cwd とする独立した非対話の agent call [SPC-000003] を一回ずつ使う。指示文と起動パラメータは作業ごとの呼び出し [DEC-000022] に従う。
 
+- 形式検証・修正では decision だけを読み書きし、内容を変えずに形式違反を修正する。検証 MCP の合格を確認してから spec 同期へ進む [DEC-000003]。
 - spec 同期では decision・reference・spec を読み、今回の差分を反映するために spec だけを編集する。影響の及ぶ範囲では、エージェントが補った仕様を見直せる [SPC-000270]。この段階では realization を読み書きしない。
 - realization 追従では、decision の要求と同期後の spec に照らして適合性を判断し [SPC-000272]、realization だけを編集する。今回変更されていない仕様も遵守する。spec に問題が残っていれば、影響と未完了の範囲を示す [SPC-000268]。
 
@@ -69,7 +70,7 @@ TUI の起動、各段階の分割、収束のための反復、別の call に�
     - `feedback_observations` は、`observation_id` と raw observation file の full `path` を持つ object の配列とする。0 件の場合は空配列とする。
 - 比較の終点と `{{cmoc-run-fork-commit}}` が同じ場合も、それぞれの役割を明示する [DEC-000118]。
 - AI による意味的な変更要約は生成しない。primary report の重要事項確認にも、この変更要約や追従成果の再認定を行わせない。
-- `{{repo-root}}/.cmoc/gu/report/realization/apply/{{execution-id}}.md` に保存し、この report を primary report とする。自動 join と後処理の掲載内容は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「workload の report」に従う。
+- `{{repo-root}}/.cmoc/gu/report/decision/apply/{{execution-id}}.md` に保存し、この report を primary report とする。自動 join と後処理の掲載内容は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「workload の report」に従う。
 - report 生成時点で確定していない共通 run 項目、比較の両端の commit、Codex CLI の終了結果、または変更 path は、`null` または未実行として記録する。
 - 自動 join と必要な終了処理を終えて `ready` に戻った `natural_completion` は終了コード 0、`error` は非 0 とする。`joinable` への遷移だけでは正常終了しない。
 

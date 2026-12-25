@@ -8,9 +8,9 @@ editor の待機中は、人間の直接入力に加え、共通の editor input
 
 ## [SPC-000281] 構築定義の参照
 
-- 人間が直接記入する場合に向けた console 案内は、入力する内容を示す、長くても数行程度の簡単な説明とする。正確な文面は、`{{cmoc-root}}/reference/src/reference/prompt_builder/editor_input.py` の `build_prompt_editor_input_console_guidance` へ委譲する。
+- 人間が直接記入する場合に向けた console 案内は、入力する内容を示す、長くても数行程度の簡単な説明とする。文面の生成には入力案内 [DEC-000020] の `build_prompt_editor_input_console_guidance` を使う。
 - editor input handoff の target lifecycle、handoff ガイドの生成・保持・取得、および上書きは、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「handoff target」「handoff ガイド」「MCP interface」、失敗時の責務は同文書の「agent の責務と権限」を正本とする。
-- 完全 prompt skeleton と入力確定後の完全 prompt は、各 agent call の正確な構築を所有する builder で構築する。oracle src への委譲は、`{{cmoc-root}}/spec/app_spec/sub_command/tui.md` の「全バックエンド共通」、`{{cmoc-root}}/spec/app_spec/sub_command/decision_plan.md` の「TUI 起動パラメータ」、および `{{cmoc-root}}/spec/app_spec/sub_command/oracle_edit.md` の「ユーザー指示と prompt の構築」を正本とする。
+- 完全 prompt skeleton と入力確定後の完全 prompt は、同じ builder [DEC-000022] で構築する。`cmoc tui` では汎用 TUI 用、`cmoc decision plan` では調査・提案用の builder を使う [DEC-000125]。plan の形式検証・修正には依頼本文を渡さない [DEC-000075]。
 - 生成済み editor input、handoff ガイド、および skeleton は実行時生成物であり、editor lifecycle または prompt 文面の正本ではない。
 
 skeleton 構築時と実行時のパラメータについて、全 field の比較は行わない。exec 専用の prompt 一致検査も行わない。
@@ -28,7 +28,7 @@ editor input 1 回につき、`{{repo-root}}/.cmoc/gu/log/editor_input/{{executi
 - 編集待機中の内容を保存記録として扱ってはならない。
 - 入力確定後の cmoc と後続 agent は、固定した最終読み取り結果と、そこから抽出したオリジナルプロンプトを使用する。editor input file を入力の取得元として再読せず、確定済み入力を更新しない。送信元が handoff 後に会話を続けても、この扱いは変わらない。
 - 保存記録は編集対象から独立していない。確定後に人間が同じパスを再編集すれば、残した記録も変わり得るため、本文ファイル自体の不変性は保証しない。
-- agent による直接編集の禁止と書き込み主体の責任分界は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「詳細なファイルアクセス制限」と「書き込み主体の責任分界」に従う。
+- agent による直接編集の禁止 [SPC-000016] と handoff MCP による読み書きの範囲 [SPC-000171] を区別する。
 
 ## [SPC-000283] エディタの選択
 

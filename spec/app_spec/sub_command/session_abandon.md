@@ -23,7 +23,7 @@
 `cmoc session abandon` は以下を破棄してよい。
 
 - `{{cmoc-session-branch}}`
-- `{{cmoc-session-branch}}` 上にだけ存在する commit。session 内の oracle 改訂と実装修正を含む。
+- `{{cmoc-session-branch}}` 上にだけ存在する commit。session 内での decision・reference の改訂や、取り込んだ spec・realization の変更を含む。
 
 `cmoc session abandon` は以下を破棄してはいけない。
 

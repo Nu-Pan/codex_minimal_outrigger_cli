@@ -4,9 +4,11 @@
 
 1. 作業したいローカル branch に移る。環境の準備や修復が必要なら `cmoc doctor` [DEC-000034] を実行する。
 2. `cmoc session fork` [DEC-000035] で session を始める。
-3. 相談したいときは `cmoc decision plan` [DEC-000002] で案を練る。変更内容が決まっていれば直接編集に進む。
-4. 人間が採用する内容を決め、decision や reference を自分で編集し、session branch で `git commit` する。
-5. `cmoc decision apply` [DEC-000004] を実行し、報告と session に自動で取り込まれた成果を確かめる。期待と違うときや問題が残ったときは、手順 3 に戻る。
+3. 相談したいときは `cmoc decision plan` [DEC-000002] で案を練る。変更内容が決まっていれば相談を省ける。
+4. 人間が採用する内容を決め、次の作業を選ぶ。
+    - 要求を変えるときは、人間が decision や委任先の reference [DEC-000031] を編集し、session branch で `git commit` する。`cmoc decision apply` [DEC-000004] を実行し、報告と session に自動で取り込まれた成果を確かめる。
+    - 要求を変えずにエージェントが補った仕様を見直すときは、`cmoc tui` [DEC-000038] で個別に依頼できる。人間が成果を確かめ、採用する変更を session branch で `git commit` する。
+5. 期待と違うときや問題が残ったときは、手順 3 に戻る。
 6. 必要に応じて改善や問題への対処 [DEC-000044] を進め、結果を確かめる。
 7. 成果を採用するなら `cmoc session join` [DEC-000036] で分岐元に取り込む。session ごと取りやめるなら `cmoc session abandon` [DEC-000037] で破棄する。
 

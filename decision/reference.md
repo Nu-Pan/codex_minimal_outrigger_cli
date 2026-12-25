@@ -17,6 +17,9 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 - **呼び出し引数、アクセスモード、再開入力**　[request_builder/basic.py](../reference/src/reference/request_builder/basic.py)\
   `AgentCallParameter`、`FileAccessMode`、`TuiResumeTarget`
 
+- **プロンプトの各部分から渡すプレースホルダと置換値の型**　[prompt_builder/basic.py](../reference/src/reference/prompt_builder/basic.py)\
+  `PlaceholderMap`
+
 - **プロンプトの組み立てと順序**　[complete_prompt.py](../reference/src/reference/prompt_builder/complete_prompt.py)\
   `build_complete_prompt`
 
@@ -43,7 +46,7 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 - **参照形式、報告時の例外、変更前後の参照の確認**　[reference.py](../reference/src/reference/prompt_builder/policy/reference.py)\
   `build_reference_policy`、`build_reference_integrity_policy`
 
-- **spec の記述と編集**　[spec.py](../reference/src/reference/prompt_builder/policy/spec.py)\
+- **spec で補った仕様を見直す基準と記述方法**　[spec.py](../reference/src/reference/prompt_builder/policy/spec.py)\
   `build_spec_policy`
 
 - **realization の適合性・検証・報告**　[realization.py](../reference/src/reference/prompt_builder/policy/realization.py)\
@@ -60,7 +63,7 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 
 ## [DEC-000022] 作業ごとの呼び出し
 
-各作業の指示文と組み立て方、呼び出し種別、作業先、アクセスモード、MCP の提供と出力 schema の選択を次の関数に委ねる。
+各作業の指示文と組み立て方、呼び出し種別、作業先、アクセスモード、MCP の提供と出力 schema の選択を次の関数に委ねる。アクセスモードは作業ごとの読み書きの上限 [DEC-000006] に従って選ぶ。
 
 feedback の同一性判定・修正、realization の調査と改善、重要事項の確認で使う Structured Output の形式と各項目の意味は、各関数が指定する JSON Schema 全体に委ねる。「出力 schema」は、対応する Python ファイルの拡張子を `.json` に替えたファイルを指す。
 

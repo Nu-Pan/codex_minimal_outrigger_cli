@@ -98,7 +98,7 @@ cmoc が生成する Markdown 見出しの前後には、少なくとも 1 行�
 
 冒頭にコマンド名、実行目的、および対象を示す。ユーザー指示や理由などの自由記述入力を受け取る実行では、その実行で使用するものとして確定した入力の短い抜粋を冒頭に載せ、全文を重要事項の確認結果に続く「元の指示」へ加工せず掲載する。長い指示全文によって冒頭の結果要約を押し下げない。
 
-editor input の掲載元は、`{{cmoc-root}}/spec/app_spec/prompt_editor_input.md` の「ファイルの役割」「editor input の確定手順」で確定したオリジナルプロンプトとする。同節の再読禁止は report 作成時にも適用し、保存ファイルから指示を復元しない。report 用に別の入力の正本を設けない。
+`feedback close` の理由は、その実行で確定した原文 [SPC-000375] を使う。`decision apply` の入力は各段階で比較した commit [SPC-000314] で示す。`decision plan` のエディタ入力や会話を apply の指示として掲載しない [DEC-000004]。
 
 入力確定後なら agent call 開始前の失敗でもその入力を掲載し、未開始の処理を区別する。入力確定前に失敗した場合は、冒頭の要約と「元の指示」に「入力未確定」と示し、編集中の本文を確定済み指示として掲載しない。自由記述入力を受け取らないコマンドでは、「元の指示」にも操作目的と対象の commit 範囲・案件 ID など、実際に確定した対象情報を示す。対象を特定できなかった場合も未確定と分かるようにする。
 
@@ -114,7 +114,7 @@ editor input の掲載元は、`{{cmoc-root}}/spec/app_spec/prompt_editor_input.
 
 実行の成否と問題の有無は分ける。終了コード 0 を問題なしと読み替えず、未確認を確認済みとして扱わない。サブコマンド固有の結果分類と、その結果に応じた注意事項・次の操作は個別仕様に従う。
 
-冒頭の要約は既存の確定情報から cmoc が機械的に作成する。本文に記された重要事項を補う専用 call は、本書の「重要事項確認用 call」で定め、機械的な要約の置換や一般的な変更要約には使わない。realization apply と realization refactor の変更要約の可否・生成方法は、それぞれ `{{cmoc-root}}/spec/app_spec/sub_command/decision_apply.md` の「report と終了コード」と `{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「変更要約」に従う。oracle edit の差分と成果の帰属は、`{{cmoc-root}}/spec/app_spec/sub_command/oracle_edit.md` の「終了と差分」に従う。
+冒頭の要約は既存の確定情報から cmoc が機械的に作成する。本文に記された重要事項を補う専用 call は、本書の「重要事項確認用 call」で定め、機械的な要約の置換や一般的な変更要約には使わない。変更要約の可否・生成方法は、`decision apply` の report [SPC-000319] と `realization refactor` の変更要約 [SPC-000453] に従う。
 
 #### [SPC-000100] 重要事項の確認結果
 
@@ -187,15 +187,15 @@ agent は、全文に記された目標未達、未完了、未検証、未解�
 
 新しい問題の探索や observation・issue の生成も行わない。既存 observation を含む本文の再報告を防ぐため、この call では feedback reporter と報告規定をともに無効にする。提供判断の共通機構は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「feedback reporter と collector context」に従う。確認結果を自動 issue 化する代替経路も設けない。
 
-#### [SPC-000107] 起動と正確な定義の委譲
+#### [SPC-000107] 重要事項確認の呼び出しと出力
 
 確認は新しい Codex session の読み取り専用 call とし、本命 call の会話を引き継がない。cwd は対象 repository の main worktree とし、cleanup 済みの run worktree を再作成しない。本文以外を調査しないため、文書検索 MCP と editor input handoff MCP は提供しない。
 
-正確な詳細は次へ委譲する。受信 agent が cmoc の内部仕様を読まなくても実行できる、自己完結した指示にする。
+重要事項の確認では、受信 agent が cmoc の内部仕様を読まなくても実行できる、自己完結した指示を渡す [DEC-000011]。
 
-- `{{cmoc-root}}/reference/src/reference/request_builder/common/primary_report_review.py` の `build_primary_report_review_request`：prompt 文面、固定した入力ファイルの受け渡し、call 種別、file access mode、および MCP の選択を含む起動パラメータ。
-- `{{cmoc-root}}/reference/src/reference/request_builder/common/primary_report_review.json` の root schema（JSON Pointer `#`）：Structured Output の構造、確認状態の固定値、重要事項・根拠・未完了理由の field と組み合わせ。構造と schema で表せる出力要件は prompt に重複させない。
-- `{{cmoc-root}}/reference/src/reference/other/cmoc_config.py` の `CmocConfigCodex.agent_calls["build_primary_report_review_request"]`：重要事項確認用 call の個別設定の既定値。
+- prompt 文面、固定した入力ファイルの受け渡し、call 種別、file access mode、および MCP の選択には `build_primary_report_review_request` [DEC-000022] を使う。
+- Structured Output の構造、確認状態の固定値、重要事項・根拠・未完了理由の field と組み合わせは、重要事項確認の出力 schema [DEC-000022] に従う。日本語回答の指定を含め、schema で表せる出力要件は prompt に重複させない [SPC-000042]。
+- 個別設定の既定値は `CmocConfigCodex.agent_calls["build_primary_report_review_request"]` [DEC-000020] に従う。
 
 設定取得と出力検証には、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」と `{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「Structured Output」を適用する。schema にない意味的品質を機械的な受理条件へ追加しない。
 
@@ -203,7 +203,7 @@ agent は、全文に記された目標未達、未完了、未検証、未解�
 
 確認用 call にも、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「preflight validation」と、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「Structured Output」「`codex exec` が失敗した場合」を適用する。回復待ち・probe・再開、補正の条件と回数、同じ session の使用、補正上限の維持、および不受理出力の保持は、後者の exec 規約に従う。回復待ち中というだけで確認未完了として保存へ進まず、その待機・再開条件に従う。確認用 call 固有の時間上限や retry 方式は設けない。
 
-`{{cmoc-root}}/reference/src/reference/request_builder/common/primary_report_review.json` の `#/$defs/incomplete_result` に従う全文確認不能の応答を正式に受理した場合は、確認未完了として記録・保存へ進む。その status 自体を出力補正や再試行の理由にしない。
+重要事項確認の出力 schema [DEC-000022] の `#/$defs/incomplete_result` に従う全文確認不能の応答を正式に受理した場合は、確認未完了として記録・保存へ進む。その status 自体を出力補正や再試行の理由にしない。
 
 これらの呼び出し規約で確認を続行できない場合の保存と最外側の終了結果には、次の「確認の停止・失敗と保存」「確認結果と終了結果の分離」を適用する。
 
@@ -350,7 +350,7 @@ Codex call ID は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼
 
 ### [SPC-000121] TUI 再開のための実行記録
 
-`{{cmoc-root}}/spec/app_spec/sub_command/resume.md` の「ログからの種別解決」「対象の適格性と会話選択」を、既存のサブコマンド JSONL から機械的に判断できるようにする。新規起動の初回 exec・自動移行先 TUI と後日の公開 resume を対象とし、本書の「handoff 送信元情報の記録」と同じ実行・call に対応付ける。
+`{{cmoc-root}}/spec/app_spec/sub_command/resume.md` の「ログからの種別解決」「対象の適格性と会話選択」を、既存のサブコマンド JSONL から機械的に判断できるようにする。`decision plan` の形式検証・修正の記録と調査・提案の記録を区別し、後者だけを会話の再開に使う [DEC-000097]。新規起動の初回 exec・自動移行先 TUI と後日の公開 resume を対象とし、本書の「handoff 送信元情報の記録」と同じ実行・call に対応付ける。
 
 | 記録する情報 | 区別する意味 |
 |---|---|
@@ -378,7 +378,7 @@ TUI の通知境界を適用するサブコマンドと非対話サブコマン�
 
 - TUI の通知境界を適用するサブコマンドでは、正常な TUI 終了後に非対話サブコマンド用の primary report または terminal result を追加しない。`cmoc resume` の場合も同じ境界とする
 - primary report を生成しない TUI 経路には、重要事項確認用 call も追加しない
-- `cmoc oracle edit` は非対話サブコマンドとして本書を適用する。内部の各 `codex exec` は独立した terminal result を表示せず、最外側のサブコマンドが終了状態の確定後に 1 回だけ表示する
+- `cmoc decision plan` の形式検証・修正には独立した primary report や terminal result を追加しない。`cmoc decision apply` は非対話サブコマンドとして、内部の各 call を含む終了状態の確定後に最外側で 1 回だけ terminal result を表示する
 - TUI の起動前エラーまたは異常終了には、本書と `{{cmoc-root}}/spec/app_spec/error_handling.md` の「エラーハンドリング規則」のエラー表示規則を適用する。非対話サブコマンド用の primary report は要求しない
 - 初回 exec 中は、「初回応答を生成中」など、稼働中と分かる短い進行表示を stderr へ出す。生成途中の回答本文を独自にストリーミング表示しない。初回 exec を含むことだけを理由に非対話サブコマンドへ再分類せず、独立した primary report や完了表示を追加しない
 - TUI 起動途中の取消では、起動を取り消し、初回作業が未完了であることを短く表示し、終了イベントへ記録する。部分結果による正常完了表示や非対話サブコマンド用の primary report は要求しない
