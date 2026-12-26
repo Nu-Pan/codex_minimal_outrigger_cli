@@ -132,24 +132,20 @@ sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_m
 
 #### [SPC-000017] 共通制限と mode 別の追加制限
 
-すべての mode で作業先の保護対象 [DEC-000010] に共通制限を適用する。
+すべての mode に作業先の保護対象 [DEC-000010] と一時作業領域の制限 [SPC-000018] を適用する。削除や移動でも各パスで書き込みの可否を確認する [DEC-000006]。例えば実装だけを編集できる作業では、spec のファイルを realization に移すこともできない。
 
-- `{{work-root}}` の外への直接書き込みは、一時作業領域 [SPC-000018] に限る。
-- `{{work-root}}/.git`、`{{work-root}}/.agents`、`{{work-root}}/.codex`、および `{{work-root}}/.cmoc` ツリー内の書き込みを禁止する。
-- Git metadata は配置先によらず変更を禁止する。
-- `AGENTS.md` の書き込みを禁止する。
-- `{{work-root}}/memo` の読み書きを禁止する。
+作業別の読み書きの上限 [DEC-000006] と `FileAccessMode` [DEC-000020] の対応を次に示す。作業ごとの builder [DEC-000022] が選んだ値を使い、設定の共有やサブコマンド名から権限を推測しない。
 
-作業別の制限 [DEC-000006] に対応する mode は次の六つとする。
-
-| file access mode | 追加制限 |
+| 作業 | mode |
 |---|---|
-| `READONLY` | 四区分の書き込みを禁止する。 |
-| `DECISION_PLAN` | decision・reference・spec の書き込みと realization の読み書きを禁止する。 |
-| `DECISION_WRITE` | reference・spec・realization の読み書きを禁止する。decision の編集は形式修正 [DEC-000003] に限る。 |
-| `SPEC_WRITE` | decision・reference の書き込みと realization の読み書きを禁止する。 |
-| `REALIZATION_WRITE` | decision・reference・spec の書き込みを禁止する。 |
-| `SPEC_AND_REALIZATION_WRITE` | decision・reference の書き込みを禁止する。 |
+| 形式検証・修正 [DEC-000003] | `DECISION_WRITE` |
+| plan の調査・提案と対話 | `DECISION_PLAN` |
+| apply の spec 同期 | `SPEC_WRITE` |
+| apply の realization 追従、refactor | `REALIZATION_WRITE` |
+| 汎用 TUI、両 join の競合解消、feedback の修正 | `SPEC_AND_REALIZATION_WRITE` |
+| feedback の同一性判定、報告の重要事項確認、回復確認 | `READONLY` |
+
+対話を再開するときも元の mode を維持する [DEC-000039]。制限の文面と例外には共通の構築処理 [SPC-000020] を使う。
 
 #### [SPC-000018] 一時作業領域
 
@@ -334,6 +330,7 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 
 - `AgentCallParameter.enable_decision_validation_mcp` [DEC-000020] を有効にするのは plan・apply の形式検証・修正 [DEC-000003] だけとする。回復後も同じ作業先を使う。提案・対話・同期など別の呼び出しには引き継がない。
 - 起動管理側は検証 tool の公開定義 [DEC-000023] に従って local stdio MCP を提供する。plan では main、apply では run の worktree に対象を固定する。利用者の同名 server 設定や tool の入力で検証先を変更できないようにする。
+- 検証対象は decision 全体とし、項目の ID と表題中の参照 [DEC-000001] を区別する。表題の参照切れと、項目 ID の重複はどちらも違反とする。検証のために spec を読まない。
 - 初回も修正後もエージェントが検証 MCP を呼び出す。cmoc はこの呼び出しに属する最後の検証結果を、検証対象となった decision 全体のパスと内容に対応付けて確認する。保存済みの最終状態と一致し、結果が出力 schema に適合し、合格条件 [DEC-000003] を満たす場合だけ次へ進む。
 - 未実行、通信・検査の失敗、違反の残存、検証後の追加・削除・変更、結果と対象の対応が不明な場合はいずれも未完了とする。以前の合格、CLI の正常終了やエージェントの申告で代用しない。検証は決定内容の妥当性や参照意図の保存を保証しない。
 - 未完了の理由と判明した問題箇所を記録して人間に示す。plan は途中の修正を残し [DEC-000121]、apply は失敗した単位の取り消し規則 [DEC-000132] に従う。

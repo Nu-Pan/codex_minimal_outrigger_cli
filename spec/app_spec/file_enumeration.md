@@ -26,7 +26,7 @@ Git ignore 判定の意味は次のとおりとする。
 - tracked path を ignore 判定へ含める `--no-index` 相当の意味を採用しない
 - ignore pattern に一致しない untracked regular file は分類対象に含める
 
-以上の対象外条件と Git ignore 判定を適用した regular file から、配置によらず `AGENTS.md` を除く [DEC-000010]。残ったファイルを四区分の配置 [DEC-000030] に従って分類する。`spec/**/*.md` は spec に分類し、realization だけを編集できる作業の変更対象に含めない。
+以上の対象外条件と Git ignore 判定を適用した regular file から、配置によらず `AGENTS.md` を除く [DEC-000010]。残ったファイルを四区分の配置 [DEC-000030] に従って分類する。`decision/**/*.md` と `spec/**/*.md` にはそれぞれの直下の Markdown ファイルも含む。例えば `spec/rules.md` は spec だが、`spec/example.json` は realization、`reference/rules.md` は reference である。プロンプトの分類説明 [DEC-000021] と列挙結果を一致させる。
 
 単純な `git ls-files` の結果だけを列挙結果として使用してはならない。
 

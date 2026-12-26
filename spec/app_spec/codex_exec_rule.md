@@ -69,6 +69,7 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 - schema または宣言済みの決定論的事後条件に含まれない意味的品質を、機械的な受理条件にしてはならない
 - 次の agent call では、Structured Output の自然言語部分を原則として日本語にするよう、各出力 schema [DEC-000022] で指定する [DEC-000130]
     - decision apply の spec 同期と realization 追従
+    - run join と session join の競合解消
     - realization refactor
     - feedback issue remediation
     - primary report の重要事項確認
@@ -102,7 +103,7 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 ### [SPC-000045] 補正 turn の実行条件
 
 - 補正 turn は Structured Output の修正専用とし、作業成果物を変更させてはいけない
-- 初回 Codex call 完了時に、agent call の開始前を基準とする作業成果物の差分を固定する
+- 最初の出力補正に入る直前に、agent call の開始前を基準とする作業成果物の差分を固定する。回復待ちを経て本来の作業を再開した場合も、その作業の完了分を含める。以後の補正とその再開で固定し直さない
 - Codex call ごとの prompt、log、および Structured Output schema の保存物は、本節でいう作業成果物の差分に含めない
 - 補正中は、固定した差分を変動させてはいけない。補正中に変動を検出した場合は、出力修正だけでは解消できない失敗として扱う。書き込む process の停止と差分の帰属を確認し、補正による変更だけを取り消す [DEC-000073]。既存の変更や並行した人間の編集を上書きせず、安全に戻せなければ残存差分と理由を示す
 - 補正 turn の cwd と Structured Output schema は、元の agent call と整合させる
@@ -114,7 +115,7 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 - 最大 2 回の補正後も検証に合格しない場合は、検証を緩和せず既存のエラー処理へ移る
 - prompt、schema、および validator が矛盾している場合は、補正によって矛盾を隠そうとせず既存のエラー処理へ移る
 - 作業成果物の差分変動、session の再開不能、またはその他の出力修正だけでは解消できない失敗も、検証を緩和せず既存のエラー処理へ移る
-- Structured Output の正式な結果を得られず既存のエラー処理へ移る場合は、`{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「rule registry」が定める `codex.structured_output_validation_exhausted` v1 event を、同仕様の安定 field とともに subcommand log へ記録する
+- Structured Output の検証を打ち切り正式な結果を得られなかった場合、`codex.structured_output_validation_exhausted` v1 event に呼び出し種別、agent call ID、最後の Codex call ID、schema hash、最後の failure stage を記録する。観測元のサブコマンドと実行 ID を subcommand log から照合できるようにする [SPC-000220]。受理した結果が作業の失敗や未完了を示すことを、出力の受理失敗としない
 
 ## [SPC-000047] `codex exec` の並列呼び出し
 

@@ -53,6 +53,7 @@ def build_merge_conflict_resolution_request(
                     "現在のパスに対する制限に加え、元の区分による読み書きの制限も維持すること",
                     "競合を構成するすべてのファイルが、元の各ツリーでも編集先でも書き込みを許された spec または realization と確認できる場合に限り、その競合を編集対象とすること",
                     "decision, reference など編集できない対象を含む場合、または元のファイルとの対応や区分を確定できない場合は、競合全体を変更せず未解決のまま残すこと",
+                    "ただし `{{work-root}}/.cmoc/gt/realization/refactor/state.json` だけの競合は別途処理されるため、編集せず、今回解決すべき競合から除くこと",
                     "付随編集と検証・テストで生じる読み書きにも同じ判定を適用すること",
                 ),
                 prohibit=(
@@ -87,8 +88,7 @@ def build_merge_conflict_resolution_request(
                 what_is_this="競合の解決状況の判定と報告に関する規定を以下に示す",
                 require=(
                     "編集対象の競合は、内容と配置（削除を含む）を決めて作業ツリーに反映した時点で解決済みとし、staging 待ちは未解決に含めないこと",
-                    "未解決の競合ごとに、該当箇所と理由を最終回答で報告すること",
-                    "人間の判断が必要な場合は、読み取りを許され、実際に確認できた範囲で両案の違いと決めるべき点を添えること",
+                    "一方が変更し他方が削除したファイルは、編集せず残す場合も、両側の変更を確かめて残すか削除するかを明示的に判断すること",
                     "memo など読み取りの許可を確認できない対象については、確認できたパス・競合状態と未解決の理由だけを報告すること",
                 ),
                 prohibit=(
@@ -102,7 +102,7 @@ def build_merge_conflict_resolution_request(
     file_access_mode = FileAccessMode.SPEC_AND_REALIZATION_WRITE
     prompt = build_complete_prompt(
         task="""
-        `{{source_commit}}` を `{{target_commit}}` にマージする際の競合を、編集できる範囲で解決し、未解決の箇所を報告すること
+        `{{source_commit}}` を `{{target_commit}}` にマージする際の競合を、編集できる範囲で解決すること
         """,
         scope="""
         - 競合解消とそれに伴う編集の対象は spec と realization に限る
@@ -129,7 +129,7 @@ def build_merge_conflict_resolution_request(
         agent_call_kind=build_merge_conflict_resolution_request.__name__,
         file_access_mode=file_access_mode,
         prompt=render_sd_node_as_markdown(*prompt),
-        structured_output_schema_path=None,
+        structured_output_schema_path=Path(__file__).with_suffix(".json"),
         agent_call_cwd=path_context.agent_call_cwd,
         enable_document_search_mcp=True,
     )

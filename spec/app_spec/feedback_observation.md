@@ -12,25 +12,15 @@
 
 ### [SPC-000209] 報告基準
 
-agent は、次の条件をすべて満たす問題だけを報告する。
+報告時と issue の処理時には、同じ `build_feedback_criteria` [DEC-000021] を使い、観測時点の根拠と作業範囲で判定する。realization の作業で仕様自体の問題を扱う場合の追加条件もこの定義に含む。仕様の具体化 [DEC-000082] や実装方法の選択 [DEC-000133] に裁量があるだけでは問題としない。
 
-- 未解決であり、現在の workload の規定範囲内では agent のセッション内で解決できない
-- 明確な問題であると断言できる具体的な根拠がある
-- agent のセッション外で行う automatic remediation または人間対応の候補となる
-
-報告対象は、後続の対応によって次のいずれかが可能になる問題に限定する。
-
-- 再発を防止する
-- 反復的な浪費を減らす
-- 外部挙動を左右する人間意図を確定する
-
-仕様どおりの制約そのものは報告しない。realization の作業で仕様自体の問題を報告する場合には、追加条件 [SPC-000203] も適用する。報告対象を発見した時点で reporter を使用し、その後も可能な限り本命 workload を継続する。報告対象がなければ、feedback 用の出力や reporter call を行わない。
+観測元では報告対象を発見した時点で reporter を使用し、その後も可能な限り本命 workload を継続する。報告対象がなければ、feedback 用の出力や reporter call を行わない。
 
 報告の成功・失敗を、セッションの中断・続行の判断根拠にしてはならない。reporter の利用不能または submission の拒否は、本命 workload の成功条件を変更しない。
 
 ### [SPC-000210] prompt instruction
 
-報告には本書の判定条件を適用する。agent に伝える基準と提出手順は feedback の共通文面 [DEC-000021]、完全 prompt への配置はプロンプトの組み立て [DEC-000020] に従う。
+報告を有効にした呼び出しでは判定基準と提出手順 [DEC-000021] を組み込む。既存 issue の修正では判定基準だけを組み込み、新たな報告を求めない [DEC-000072]。完全 prompt への配置はプロンプトの組み立て [DEC-000020] に従う。
 
 ### [SPC-000211] MCP interface
 
@@ -178,14 +168,22 @@ machine issue key は、次の canonical UTF-8 byte 列とする。
 
 timestamp、session ID、run ID、call ID、自由文、一時 path、および random ID を issue key に含めてはならない。
 
+再発を数える単位（recurrence scope）[DEC-000088] は、観測元が cmoc session に属すればその session ID、属さなければサブコマンドの実行 ID とする。異なる種類の ID は区別する。同じ session での再試行や、同じ agent call 内の出力補正だけで再発としない。
+
 初期 allowlist は、次の 2 rule に限定する。
 
 | `rule_id` | 対象 | threshold | 除外する状態 |
 |---|---|---|---|
 | `feedback.reporter_unavailable.v1` | reporter、collector、または transport の利用不能 | 30 日以内に異なる recurrence scope で 2 回 | 意図的な非提供、payload 拒否、rate limit、agent が reporter を呼ばなかった場合、`cmoc feedback report` invocation 内の失敗 |
-| `codex.structured_output_validation_exhausted.v1` | 同じ agent call kind での Structured Output 受理失敗 | 30 日以内に異なる agent call かつ異なる recurrence scope で 2 回 | 補正成功、Structured Output を使わない call、ユーザー中断、`cmoc feedback report` invocation 内の失敗 |
+| `codex.structured_output_validation_exhausted.v1` | 同じ呼び出し種別・同じ用途での Structured Output 受理失敗 | 30 日以内に異なる agent call かつ異なる recurrence scope で 2 回 | 補正成功、受理済みの未完了・失敗報告、Structured Output を使わない call、ユーザー中断、`cmoc feedback report` invocation 内の失敗 |
 
-最初の rule は、`component` と `failure_code` を subject に使用する。2 番目の rule は、低カーディナリティの `agent_call_kind` を subject に使用し、schema hash と最後の failure stage を evidence として保持する。
+最初の rule は、`component` と `failure_code` を subject に使用する。
+
+2 番目の rule は、受理失敗の event [SPC-000046] と観測元の実行情報から subject を決める。`agent_call_kind` は設定・ログと共通の値 [DEC-000094] を保つ。
+
+- 通常は `subject_type` を `agent_call_kind`、`normalized_subject_id` をその種別の値とする。同じ出力を求める呼び出しは、呼び出し元のサブコマンドが異なっても分けない。
+- `realization_edit` では `subject_type` を `agent_call_kind_and_task` とし、`normalized_subject_id` は `decision apply` の実装追従なら `realization_edit/decision_apply`、`realization refactor` なら `realization_edit/realization_refactor` とする。用途を確定できない記録を推測でどちらかに合算しない。
+- schema hash と最後の failure stage は調査用の evidence として保持し、issue key に含めない。
 
 sandbox escalation は、期待動作との区別と安定した subject を既存 event から決定できないため、初期 rule に含めない。必要な型付き field を producer が正本仕様化した後にだけ追加してよい。
 

@@ -77,4 +77,4 @@ cmoc が形式修正と各段階の変更をそれぞれ commit し、変更が�
 
 ## [DEC-000042] `cmoc run abandon` で編集 run を破棄する
 
-作業の停止を確認してから、run 専用の worktree と branch を未取り込みの変更ごと破棄する。session に取り込んだ成果と保存済みの報告は残す。feedback report で後処理を再開する run [DEC-000045] は破棄できない。
+session への取り込みが成立していないと確認できる run に限り、作業の停止を確認してから専用の worktree と branch を変更ごと破棄する。取り込み後は破棄できない。未完了の後処理を再開する [DEC-000045]。

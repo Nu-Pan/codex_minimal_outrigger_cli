@@ -317,7 +317,7 @@ invocation report の重要事項確認は、この不可分な finalization の
 
 feedback の publication、`incomplete` 診断 report の生成、active・history の更新、および observation の消費・cleanup は行わない。raw observation、直前の current pointer、必要な checkpoint を保持し、feedback work state に join 結果と publication 未実施を記録する。取り込みと必要な結果保存を終えたら、共通 join に従って `ready` 初期化と隔離資源 cleanup を行う。
 
-次の新しい `cmoc feedback report` は、現在の session tree、pending observation、および最新の active record を再確認する。保存した checkpoint を中断位置からの再開や publication の許可に使わない。この経路の join 後の失敗は共通の手動 join・abandon で復旧し、封印済み結果の publication recovery へ切り替えない。
+次の新しい `cmoc feedback report` は、現在の session tree、pending observation、および最新の active record を再確認する。保存した checkpoint を中断位置からの再開や publication の許可に使わない。この経路で取り込み成立後に停止した場合、`cmoc run join` で未完了の後処理だけを再開する [SPC-000355]。破棄や封印済み結果の publication recovery へ切り替えない。
 
 自然完了経路ですでに自動 join した run は、本節の明示 join の対象にせず、「join 後の publication failure」に従う。
 

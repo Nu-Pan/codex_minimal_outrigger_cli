@@ -9,169 +9,38 @@ from reference.prompt_builder.basic import PlaceholderMap
 def build_cmoc_basic_policy(
     path_context: AgentCallPathContext,
 ) -> tuple[PlaceholderMap, SDHeader]:
-    """cmoc が仮定するワークフローについての基本知識の説明文章を構築する。"""
+    """対象の worktree で四区分を判別するための共通文面を構築する。"""
     root_definitions = path_context.root_placeholder_definitions()
     return (
         {"work-root": root_definitions["work-root"]},
         SDHeader(
             "cmoc basic instruction",
             SDHeader(
-                "decision",
-                SDHeader(
-                    "説明",
-                    """
-                    - decision は、人間が今後も守りたい要求や判断を明文化したものである
-                    - GitHub Flavored Markdown で記述する
-                    """,
-                ),
-                SDHeader(
-                    "分類方法",
-                    """
-                    以下の条件をすべて満たすものを decision file とする
+                "分類の対象",
+                """
+                `{{work-root}}` 以下の通常ファイルから、次のものを除く。
 
-                    - regular file である
-                    - uncategorised file ではない
-                    - `{{work-root}}/decision/**/*.md` とマッチする
+                - `{{work-root}}/memo`（人間専用）、`{{work-root}}/.git`、`{{work-root}}/.agents`、`{{work-root}}/.codex`、`{{work-root}}/.cmoc` の各パス自身とその配下
+                - 配置を問わず、Git の管理情報と、ファイル名が `AGENTS.md` のもの
+                - そのファイルを含む最も内側の Git working tree で、未追跡かつ無視されるもの
 
-                    decision file 内の、見出し 1 件を decision 1 件とする
-                    """,
-                ),
+                直下の 5 パスと同じ名前が下位に現れても、その名前だけでは除外しない。入れ子の `.git` は実際に Git の管理情報と確認できた場合だけ除く。
+                無視の判定は `git -C <owning-repository-root> check-ignore --quiet -- <repository-relative-path>` と同じ基準を使う。追跡済みなら無視パターンに一致しても除外しない。
+                """,
             ),
             SDHeader(
-                "reference",
-                SDHeader(
-                    "説明",
-                    """
-                    - reference は、人間が保守する自由形式の資料やコードである
-                    - reference の各記述は、decision がその記述に委ねた事項の範囲でのみ、その decision の要求として扱う
-                    """,
-                ),
-                SDHeader(
-                    "分類方法",
-                    """
-                    以下の条件をすべて満たすものを reference file とする
+                "四区分と役割",
+                """
+                分類の対象に残ったファイルを次のように分ける。`**/` は途中にディレクトリがない場合も含む。
 
-                    - regular file である
-                    - uncategorised file ではない
-                    - `{{work-root}}/reference` ツリー内である
+                - decision file（`{{work-root}}/decision/**/*.md`）には、人間が今後も守りたい要求や判断を書く。
+                - reference file（`{{work-root}}/reference` 配下）は人間が保守する自由形式の資料やコードである。decision が対象箇所と委ねる事項を特定した範囲だけを要求として扱う。
+                - spec file（`{{work-root}}/spec/**/*.md`）には、エージェントが要求を具体化した仕様を書く。エージェントが補った条件は、spec に書かれただけでは人間の決定にならない。
+                - realization file（残りすべて）は、要求と現行の spec を満たす実装・テスト・補助ファイルである。実装の現状から人間の要求を逆算しない。
 
-                    reference file, reference は概念的には同じものを指す
-                    """,
-                ),
-            ),
-            SDHeader(
-                "spec",
-                SDHeader(
-                    "説明",
-                    """
-                    - spec は AI エージェントが decision の要求を具体化した仕様である
-                    - エージェントが補った仕様は、spec に書かれたことだけで人間の決定にはならない
-                    - GitHub Flavored Markdown で記述する
-                    """,
-                ),
-                SDHeader(
-                    "分類方法",
-                    """
-                    以下の条件をすべて満たすものを spec file とする
-
-                    - regular file である
-                    - uncategorised file ではない
-                    - `{{work-root}}/spec/**/*.md` とマッチする
-
-                    spec file 内の、見出し 1 件を spec 1 件とする
-                    """,
-                ),
-            ),
-            SDHeader(
-                "realization",
-                SDHeader(
-                    "役割",
-                    """
-                    - realization は decision の要求と現行の spec を満たすように AI エージェントが生成する実体 (実装、テスト、補助ファイル) である
-                    """,
-                ),
-                SDHeader(
-                    "分類方法",
-                    """
-                    以下の条件をすべて満たすものを realization file とする
-
-                    - regular file である
-                    - uncategorised file ではない
-                    - `{{work-root}}` ツリー内である
-                    - decision file, reference file, spec file, memo file のいずれでもない
-
-                    realization file, realization は概念的には同じものを指す
-                    """,
-                ),
-            ),
-            SDHeader(
-                "memo",
-                SDHeader(
-                    "役割",
-                    """
-                    - memo は人間専用のメモである
-                    """,
-                ),
-                SDHeader(
-                    "分類方法",
-                    """
-                    以下の条件をすべて満たすものを memo file とする
-
-                    - regular file である
-                    - uncategorised file ではない
-                    - `{{work-root}}/memo` ツリー内である
-
-                    memo file, memo は概念的には同じものを指す
-                    """,
-                ),
-            ),
-            SDHeader(
-                "uncategorised file",
-                SDHeader(
-                    "説明",
-                    """
-                    decision, reference, spec, realization, memo のいずれにも該当しない、分類対象外のファイルを指す
-                    """,
-                ),
-                SDHeader(
-                    "分類方法",
-                    SDHeader(
-                        "パスによる分類",
-                        """
-                        以下のパス自身とその配下を uncategorised file とする。入れ子の同名パスは名前だけで除外しない。
-
-                        - `{{work-root}}/.git`
-                        - `{{work-root}}/.agents`
-                        - `{{work-root}}/.codex`
-                        - `{{work-root}}/.cmoc`
-
-                        以下の名前を持つファイルはすべて uncategorised file とする。
-
-                        - `AGENTS.md`
-                        """,
-                    ),
-                    SDHeader(
-                        "git ignore による分類",
-                        """
-                        以下の条件をすべて満たすものを uncategorised file とする。
-
-                        - regular file である
-                        - git 未追跡である
-                        - git ignore 判定で無視される
-
-                        ただし、
-
-                        - `{{work-root}}` 内にネストした git working tree がある場合、最も内側の git repository を owning repository として git ignore 判定を行う
-                        - git ignore 判定は `git -C <owning-repository-root> check-ignore --quiet -- <repository-relative-path>` と意味的に等価であれば良い
-                        """,
-                    ),
-                    SDHeader(
-                        ".git による分類",
-                        """
-                        入れ子の `.git` は、通常ファイルまたはディレクトリで、実際に Git の管理情報であると確認できる場合だけ、そのパス自身と配下を uncategorised file とする。
-                        """,
-                    ),
-                ),
+                decision と spec は GitHub Flavored Markdown で記述し、見出し一つを一項目とする。
+                各区分の説明は読み書きの許可を意味しない。今回の作業範囲と file access policy に従うこと。
+                """,
             ),
         ),
     )

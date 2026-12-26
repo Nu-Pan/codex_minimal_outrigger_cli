@@ -173,7 +173,7 @@ history は案件の経緯と close 済み案件 ID の照合に使う。通常�
 
 ### [SPC-000235] threshold 未満の machine aggregate
 
-machine observation は、rule の canonical key と recurrence window で集約する。threshold 未満の場合は issue を作らず、判定に必要な count、distinct dimension、time bucket、代表 evidence、および fingerprint だけを bounded aggregate として保持する。
+machine observation は、検出規則 [SPC-000220] が定める canonical key と recurrence window ごとに集約する。呼び出し種別だけで、用途を区別した key と区別のない key を合算しない。threshold 未満の場合は issue を作らず、判定に必要な count、distinct dimension、time bucket、代表 evidence、および fingerprint だけを bounded aggregate として保持する。
 
 threshold を満たした aggregate は issue candidate へ昇格させる。同じ generation に aggregate として重複保存してはならない。window 外の occurrence を除いた結果が空なら aggregate を削除する。threshold 未満の aggregate は、人間向け report に表示しない。
 

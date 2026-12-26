@@ -20,7 +20,7 @@
 - cmoc は、Model、Reasoning Effort、および model provider の組み合わせに対する互換性検査や allowlist を持たない
 - Codex CLI が設定を拒否した場合、非対話 call は `{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「`codex exec` が失敗した場合」に従う。TUI process は `{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「対話 resume の process」に従う
 - Structured Output の補正、retry、および回復待ち後の再開を個別の設定単位にしてはならない
-- 廃止した自動復旧の設定 [DEC-000110] を要求・生成しない。保存済みの `codex.num_try_falv_recovery` を検出したら、他の設定を保ったまま該当項目の手動除去を案内し、起動を止める。
+- 読み書きの指示に基づく自動復旧の試行回数 [DEC-000110] は設定に含めない。`codex` 直下に `CmocConfigCodex` が定義しない項目があれば、通常の構造検証で起動前に拒否する。該当キーを示して手動での除去を案内し、保存された設定は書き換えない。
 - 設定構造、field 名、型と既定値は保存設定の定義 [DEC-000020] に従う。受理する設定キーと各 entry の既定値は `CmocConfigCodex.agent_calls` を使う
 - 取得した設定を Codex CLI の argv へ反映し、同じ agent call で維持する規則は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Model provider、Model、Reasoning Effort」を正本とする
 

@@ -32,7 +32,7 @@
     },
     "decisions": {
       "$ref": "#/$defs/nonblank_text",
-      "description": "決定事項とその理由。"
+      "description": "人間が決めたことと、確認できた理由。今回の依頼に限る判断と、decision にある要求を区別する。未採用の提案やエージェントが補った仕様は背景または未確定事項に記す。"
     },
     "open_questions": {
       "$ref": "#/$defs/nonblank_text",

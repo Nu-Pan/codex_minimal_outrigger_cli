@@ -23,7 +23,7 @@ editor input handoff は、別の prompt editor input で待機中の editor inp
 
 ### [SPC-000172] ガイドと instruction
 
-handoff ガイドの文面と完全 prompt skeleton の配置は、ガイドの生成 [DEC-000023] に従う。
+handoff ガイドの文面と完全 prompt skeleton の配置は、ガイドの生成 [DEC-000023] に従う。依頼の引き渡し [DEC-000013] では、送り元の会話にしかない前提を説明し、受け手の調査範囲 [DEC-000006] を保つ。例えば plan に渡す依頼では、実装の抜粋を要求の根拠として持ち込まない。
 
 handoff instruction は、利用条件、ガイド取得から送信までの手順、成果責務、および項目別入力から受信先の完全 prompt までの関係を伝える。文面は依頼の引き渡し [DEC-000021] に従う。
 
@@ -34,6 +34,8 @@ handoff instruction は、利用条件、ガイド取得から送信までの手
 `cmoc_editor_input.get_handoff_guide` の入力 field 名、型と受理条件、成功・失敗時の tool result の JSON 形式は、それぞれガイド取得の入力と結果の schema [DEC-000023] に従う。
 
 `cmoc_editor_input.overwrite` の field 名、型、必須・非空条件、参照の指定形式、および各項目の意味と記入条件を伝える説明は、依頼の上書き入力の schema [DEC-000023] に従う。該当なし・未確認の扱いと、参照内容・参照理由の記載先も同じ schema を使う。
+
+`decisions` に書かれたことや受け手が依頼本文を確定したことだけでは、人間が維持を求める条件は増えない [SPC-000265]。受け手は今回の依頼と、decision とその委任先で固定された要求を区別する。
 
 ### [SPC-000174] 本文と参照の構築
 

@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "report"],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["resolved", "unresolved"],
+      "description": "今回解決すべき競合をすべて解決した場合だけ resolved。未解決の競合や解決を確認できない箇所が一つでもあれば unresolved。検証・テストの成否は解決状況と分けて報告する。"
+    },
+    "report": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "採用した内容と理由、実施した検証とその結果、未実施の範囲と理由を原則日本語で記す。未解決の競合ごとに箇所と理由を示す。人間の判断が必要なら、読み取りを許され、実際に確認できた範囲で両案の違いと決めるべき点を添える。識別子、パス、コマンド、ログ原文、引用は元の表記でよい。"
+    }
+  }
+}
