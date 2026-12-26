@@ -24,7 +24,7 @@
 ### [SPC-000257] 準備と取り込み
 
 1. 対象と復旧情報を確認する。取り込み済みなら準備を繰り返さず、未完了の後処理へ進む。未取り込みなら残る準備を復旧し、コマンド固有の事前条件と差分検査を満たすことを確認する。
-2. 取り込み元で基準 HEAD を merge し、競合があれば本書の責務分担に従って内容の解消と機械検査を行う。元の成果の commit は書き換えず、準備変更を後続の履歴として扱う。
+2. 取り込み元で基準 HEAD を merge する。競合があれば解消し、競合の有無を問わず統合結果を機械検査する [SPC-000260]。元の成果の commit は書き換えず、準備変更を後続の履歴として扱う。
 3. 統合後の tree で refactor state の値を統合し、entry 集合を同期する。tracked 差分があれば取り込み元で commit する。同期内容は `{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「join での統合」「entry 集合の同期」に従う。
 4. cmoc が担当する機械検査を完了し、取り込み元の worktree と staging area を clean にする。準備完了 HEAD と検査・同期結果を、取り込みを始める前に保存する。先行する検査記録を使う場合も、その tree に適用できることを確認する。
 5. 取り込み元が準備完了 HEAD を指し、取り込み先が基準 HEAD を指し、両 worktree と staging area が clean であることを確認する。確認から取り込み成立までこの条件を保つ。取り込み先が途中で更新されていれば、その回は停止する。最新の取り込み先を統合し直すのは次の試行とする。
@@ -64,11 +64,14 @@ cmoc は次の管理処理を担当する。
 
 - 各 join の事前条件を検査し、merge 前の両 branch の HEAD と初期の競合状態を把握する。
 - agent call や競合の staging に先立ち、共通祖先・両 branch・作業ツリーの対応を調べる。移動・削除前のパスと Git が生成した一時パスの元も含め、競合を構成する各ファイルを元の区分と編集先の両方で判定する [DEC-000060]。
+- 自動統合されたパスも調べる。片側で spec・realization から decision・reference へ移動した場合は、移動先の内容・種別・モードを移動した側の確定済みのものと照合する。他方の移動元への編集が混入した場合や、移動先の変更の帰属を確認できない場合は、解消を委ねず、パスと理由を示して停止する。移動した側のまま取り込める場合は妨げない。
 - cmoc が扱う refactor state を除き、競合に decision・reference などの編集禁止対象が含まれる場合や、元の対応・区分を特定できない場合は、その時点で準備を止める。片側の採用や一括 staging をせず、パスと理由を記録して復旧する [SPC-000258]。競合しない人間の変更は統合する [DEC-000127]。
 - 内容の競合を解消する agent call を直列に実行し、終了状態と回答を保存し、解消状況 [SPC-000261] を確認する。文書検索の提供は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「文書検索 MCP」に従う。
 - refactor state の競合を解消する。refactor state は agent の直接編集対象にせず、この管理物だけが競合した場合は内容解消用 agent call を必要としない。
 - agent の編集前後を照合し、初期の競合と付随する追加・変更・rename・削除のすべてで編集範囲を検査する。許可外の変更があれば staging せず停止する。検査に合格した付随編集も含めて staging する。
-- staging 後に unmerged entry と変更されたテキストの conflict marker が残っていないことを確認して merge commit を作成する [DEC-000084]。開始・共通祖先・終了のマーカーは一つだけ残った場合も検出する。Markdown の見出しにも使う `=======` の一行だけで競合とは判定しない。
+- staging 後に unmerged entry と変更されたテキストの conflict marker が残っていないことを確認する [DEC-000084]。開始・共通祖先・終了のマーカーは一つだけ残った場合も検出する。Markdown の見出しにも使う `=======` の一行だけで競合とは判定しない。
+- 両側でそれぞれ定義が一つ以下だった項目 ID が、統合後の tree で重複していないかを区分ごとに確認する [DEC-000001]。見出し先頭の定義を数え、参照やコード例は数えない。統合で生じた重複は ID と各定義位置を報告し、採番や参照先の変更を行わず停止する。
+- 競合を解消した場合も自動統合だけの場合も、検査に合格した tree だけを取り込みに使う [SPC-000257]。競合解消の merge commit は検査後に作成する。
 - 各 join の state 更新、生成物の同期、report、および cleanup を行う。
 
 staging、commit、merge の開始・中止、branch・worktree 操作、および cmoc の管理 state の更新は cmoc が担当する。agent のファイル編集だけでは Git index の unmerged entry は解消されないため、内容の編集と cmoc による staging 後の確認を区別する。
@@ -118,6 +121,8 @@ run join の source は基準 session HEAD、target は差分検査と必要な�
 | 通常の内容競合 | 追加フラグなしで agent が両立可能な変更を統合し、可能な範囲で検証する。cmoc は解消の申告と機械検査の両方を確認して確定する。 |
 | 許可範囲の rename・削除を伴う競合 | agent は関連内容を含めて統合し、cmoc が rename・削除を含め staging する。 |
 | 移動元が decision・reference または不明の競合 | 現在のパスが spec・realization でも、マーカーの有無や `--force-resolve` の指定にかかわらず、解消を委ねず取り込みを止める。 |
+| 一方で spec を decision へ移し、他方で元の spec を編集した | Git が競合なしで編集を移動先に反映しても、両 join とも取り込まない。移動元・移動先と理由を報告し、両側の元の成果を保つ。他方に編集がなければ移動を取り込める。 |
+| 両側が別ファイルに同じ ID の項目を新設した | 競合の有無を問わず、統合後に定義が二つ残れば停止する。同じ項目が一つにまとまった場合や参照だけが増えた場合は止めない。 |
 | 初期の競合一覧外に必要な修正がある | agent がアクセス境界内で付随編集し、cmoc が観測した対象を記録する。一覧外という理由だけで拒否しない。 |
 | 内容の編集後に管理物の競合や staging 待ちの unmerged entry が残る | cmoc が管理物と staging を処理し、その後に残る unmerged entry と conflict marker を検査する。 |
 | run 開始後に session 側で競合しない decision・reference・spec または realization の変更が commit 済みである | run 側で統合し、session 由来の変更を workload の想定外差分として拒否・revert しない。元の workload の禁止対象検査と、競合解消 agent のアクセス境界は維持する。 |

@@ -22,7 +22,7 @@ merge source、merge target、および `{{repository-default-branch}}` の扱�
 
 1. 対象 session と復旧情報を確認する。取り込み済みなら、doctor・準備・merge を繰り返さず後処理へ進む。
 2. 事前条件を確認し、準備前の session HEAD を記録する。doctor preprocess を呼び出し、refactor state の entry 同期は統合後まで遅延する。
-3. session branch 上で基準 home HEAD を merge し、競合解消後の機械検査、および管理物の同期を完了する。
+3. session branch 上で基準 home HEAD を merge し、競合の有無を問わず統合結果の検査 [SPC-000260] と管理物の同期を完了する。
 4. 同じ worktree を home branch へ切り替え、準備完了の session を取り込む。未取り込み commit がなければ共通の no-op 条件を適用する。
 5. `{{cmoc-session-state-file}}` の `session.state` を `joined` にする。
 6. 安全に削除できる場合のみ session branch を削除する。実際の state と cleanup 結果を primary report に保存した後、join の完了を記録する。

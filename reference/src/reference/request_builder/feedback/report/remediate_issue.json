@@ -238,7 +238,7 @@
     },
     "already_resolved_result": {
       "type": "object",
-      "description": "処理時点ですでに問題が存在しない結果。",
+      "description": "観測時点では報告対象だったが、今回の作業開始時点ですでに解消していた結果。",
       "additionalProperties": false,
       "required": [
         "issue_id",
@@ -278,7 +278,7 @@
     },
     "not_actionable_result": {
       "type": "object",
-      "description": "feedback の報告基準を満たさない結果。",
+      "description": "観測時点で feedback の報告基準を満たしていなかった結果。",
       "additionalProperties": false,
       "required": [
         "issue_id",

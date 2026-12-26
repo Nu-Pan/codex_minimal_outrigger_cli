@@ -23,23 +23,22 @@
 
 ## [SPC-000613] repository root と Python interpreter を決定する
 
-検査対象は現在の worktree とする。Python interpreter は、現在の worktree、main worktree の順に、構築済み環境から選択する。
+検査対象は現在の worktree とする。Python interpreter は、現在の worktree、同じリポジトリの main worktree の順に、構築済み環境から選択する [DEC-000102]。
+
+次の例では、検査対象の root を `cmoc_work_root`、main の root を `cmoc_main_root` に絶対パスで設定しておく。cmoc の呼び出しでは作業先の定義 [DEC-000020] による `{{work-root}}` と `{{repo-root}}` を使う。
+
+手動で特定する場合は `git rev-parse --show-toplevel` と `git worktree list --porcelain -z` で作業先と登録を照合する。main の候補では、そこが worktree の root であり、Git の管理ディレクトリが検査対象の共通管理ディレクトリと一致することを確かめる。管理先を分離した配置もあるため、`--git-common-dir` の親を main と推定しない。必要な root を一意に確認できなければ、そこで検証を止める。
 
 ```bash
-cmoc_work_root="$(git rev-parse --show-toplevel)"
-cmoc_common_git_dir="$(git -C "$cmoc_work_root" rev-parse --path-format=absolute --git-common-dir)"
-cmoc_main_root="$(dirname "$cmoc_common_git_dir")"
-
+cd "${cmoc_work_root:?}" || exit 1
 if [[ -x "$cmoc_work_root/.venv/bin/python" ]]; then
     cmoc_python="$cmoc_work_root/.venv/bin/python"
-elif [[ -x "$cmoc_main_root/.venv/bin/python" ]]; then
+elif [[ -x "${cmoc_main_root:?}/.venv/bin/python" ]]; then
     cmoc_python="$cmoc_main_root/.venv/bin/python"
 else
     echo "cmoc Python environment is not built" >&2
     exit 1
 fi
-
-cd "$cmoc_work_root"
 ```
 
 - linked worktree に `.venv` がない場合は、main worktree の `.venv` を使用してよい。
@@ -78,7 +77,7 @@ cd "$cmoc_work_root"
 - 以下の pytest command で、marker だけでは Real Codex CLI を使う test を通常検証から除外できない場合は、test paths または node ID で対象を調整する。full test では、通常検証に属する test を全件含める。
 - Ruff の first-party 対象は `src`、`reference/src`、`test` とし、変更中は変更 path に絞ってよい。
 - mypy の対象は `src` と `reference/src` とし、`test` を追加しない。
-- 文書だけを変更した場合は、参照、用語、path、command、および project 設定との整合性を検査する。
+- 文書だけを変更した場合は、参照、用語、path、command、および project 設定との整合性を検査する。apply の spec 同期では読める範囲に限り、`pyproject.toml` など realization との照合は追従段階で行う [SPC-000315]。
 
 ## [SPC-000616] 選択した Python interpreter で pytest を実行する
 
@@ -122,7 +121,7 @@ pytest とテスト配置の根拠は、`{{cmoc-root}}/spec/dev_rule/test_rule.m
 
 ### [SPC-000620] pytest 連携と環境変数を設定する
 
-既存ワークスペースに Python 拡張の pytest 連携を設定する。次は、後続実装で既存設定との整合性を確認するための了承済み設定案であり、現状の設定値を示すものではない。
+既存ワークスペースに Python 拡張の pytest 連携を設定し、通常検証の対象を CLI と揃える [DEC-000081]。次は `real_path_integration` marker で追加検証を分離できる場合の設定例である。
 
 ```json
 {
@@ -133,7 +132,7 @@ pytest とテスト配置の根拠は、`{{cmoc-root}}/spec/dev_rule/test_rule.m
 }
 ```
 
-後続実装では、既存の `.code-workspace` と `pyproject.toml` などの設定を確認して統合する。設定ファイルの配置や分割は固定しない。marker だけでは対象を分離できない場合の調整は、本書の「focused test と検査対象を選択する」に従う。
+既存の `.code-workspace` と `pyproject.toml` などの設定を確認して統合する。設定ファイルの配置や分割は固定しない。marker だけでは対象を分離できない場合の調整は、検査対象の選択 [SPC-000615] に従う。
 
 環境変数の意味上の要件と適用範囲は、本書の「Python development mode と ResourceWarning 検査を適用する」を正本とする。同節の実行設定を、`python.envFile` で指定する環境変数ファイルから Python 拡張へ渡す。環境変数ファイルへの記述例は次のとおりとする。
 
@@ -142,7 +141,7 @@ PYTHONDEVMODE=1
 PYTHONWARNINGS=error::ResourceWarning
 ```
 
-環境変数ファイルの具体的な配置先は、既存のファイルと設定を後続実装で確認して決定する。設定後にテストを再探索し、pytest を実行する Python process に両変数が適用されることを確認する。統合ターミナルだけで環境変数を設定したことを、この確認の代わりにしてはいけない。
+環境変数ファイルの配置先は既存のファイルと設定に合わせて選ぶ。設定後にテストを再探索し、pytest を実行する Python process に両変数が適用されることを確認する。統合ターミナルだけで環境変数を設定したことを、この確認の代わりにしてはいけない。
 
 ### [SPC-000621] 通常テストを探索して実行する
 
@@ -157,11 +156,11 @@ PYTHONWARNINGS=error::ResourceWarning
 
 1. `python.testing.pytestArgs` を `["test", "-ra", "-m", "real_path_integration"]` に切り替える。
 2. `Test: Refresh Tests` で再探索し、実経路統合テストが対象になっていることを確認してから、個別・ファイル単位・全件のいずれかで実行する。
-3. 実行後は、後続実装で確定した通常テスト用の引数へ戻して再探索し、通常テストが既定対象に戻ったことを確認する。
+3. 実行後は、変更前の通常テスト用の引数へ戻して再探索し、通常テストが既定対象に戻ったことを確認する。
 
 agent による Real Codex CLI 使用テストの選択は、本書の「通常検証と追加検証を選択する」に従う。設定追加や UI 手順整備の依頼を、追加検証の実行に対する明示指示とみなしてはいけない。agent の sandbox と command の起動場所には、引き続き本書の「変更中の検査を実行する」「fresh な完了ゲートを実行する」「Real Codex CLI を使う追加検証を起動する」を適用する。
 
-### [SPC-000623] 後続実装の受入条件
+### [SPC-000623] VS Code のテスト連携の受入条件
 
 設定実装後、VS Code 上で次を確認する。
 
@@ -173,7 +172,7 @@ agent による Real Codex CLI 使用テストの選択は、本書の「通常�
 
 pytest 設定などの変更後の品質検査は、本書の「fresh な完了ゲートを実行する」「完了を判定する」に従う。UI の受入確認で完了ゲートを代替しない。
 
-既存設定との統合方法、環境変数ファイルの配置先、および marker による分離の十分性は、後続実装で確定する。仕様編集の完了は、設定実装、VS Code 上の動作確認、またはテスト実行の完了を意味しない。
+設定例の記載だけで、設定の反映、VS Code 上の動作確認、またはテスト実行を完了扱いにしない。
 
 VS Code の機能については、Microsoft の [Python testing](https://code.visualstudio.com/docs/python/testing)、[Python settings reference](https://code.visualstudio.com/docs/python/settings-reference)、[Python environments](https://code.visualstudio.com/docs/python/environments) を技術参考とする。cmoc の検証は、decision の要求 [DEC-000081] と本書を含む現行の spec に従う。
 
@@ -195,6 +194,8 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 ## [SPC-000625] fresh な完了ゲートを実行する
 
 `src`、`reference/src`、`test` の Python code、Ruff・mypy・pytest の設定、または開発依存関係を変更した場合は、最後の変更後に次の通常検証の全 command を現在の worktree で fresh に実行する。
+
+cmoc 自身への apply では、追従対象の差分 [SPC-000314] に含まれる `reference/src` の Python コードの変更も数える。realization の追加修正の有無にかかわらず、追従段階で実行する [DEC-000081]。
 
 ```bash
 "$cmoc_python" -m ruff check src reference/src test
@@ -227,7 +228,7 @@ realization refactor で変更を確定する時点は、`{{cmoc-root}}/spec/app
 
 ### [SPC-000627] 未実測事項
 
-親 sandbox 外での起動方針は採用済みだが、2026-10-07 時点では、その環境で子 Codex の shell が正常に動作することは未実測である。後続の明示指示による検証で子 shell の実行結果まで確認し、Codex CLI 自体の終了コード 0 だけで正常動作と判定してはいけない。仕様変更だけを、issue 解消や性能改善の実証として扱わない。
+親 sandbox 外での起動条件 [DEC-000056] を満たした環境で子 Codex の shell が正常に動くかは、2026-10-07 時点では未実測だった。明示された追加検証では子 shell の実行結果まで確認し、Codex CLI 自体の終了コード 0 だけで正常動作と判定してはいけない。仕様変更だけを、issue 解消や性能改善の実証として扱わない。
 
 ## [SPC-000628] 実経路統合テストを実行する
 

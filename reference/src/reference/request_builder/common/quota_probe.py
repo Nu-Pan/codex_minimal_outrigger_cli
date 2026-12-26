@@ -1,4 +1,4 @@
-"""quota availability probe の prompt 文面と起動パラメータの構築定義。"""
+"""quota と一時障害の回復確認に使う応答、指示文と起動パラメータの定義。"""
 
 from pathlib import Path
 
@@ -10,15 +10,18 @@ from reference.request_builder.basic import (
     FileAccessMode,
 )
 
+PROBE_RESPONSE = "OK"
+
 
 def build_quota_availability_probe_request(
     agent_call_cwd: Path,
 ) -> AgentCallParameter:
-    """Codex CLI の quota 回復確認用 agent call を構築する。"""
+    """Codex CLI の回復確認用 agent call を構築する。"""
     path_context = AgentCallPathContext(agent_call_cwd=agent_call_cwd)
     prompt = build_complete_prompt(
-        task="""
+        task=f"""
         - Codex CLI の利用可能性を確認するため、短い応答を 1 回返すこと
+        - 応答は `{PROBE_RESPONSE}` の文字列だけとし、引用符、装飾、説明は付けないこと
         """,
         non_goals="""
         - 追加の調査や作業を行わないこと

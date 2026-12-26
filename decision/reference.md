@@ -102,7 +102,7 @@ apply の両段階、両 join の競合解消、feedback の同一性判定・�
   `build_primary_report_review_request`
 
 - **回復確認**　[quota_probe.py](../reference/src/reference/request_builder/common/quota_probe.py)\
-  `build_quota_availability_probe_request`
+  `build_quota_availability_probe_request`、応答として求める文字列 `PROBE_RESPONSE`
 
 ## [DEC-000023] MCP tool と検索モデル
 

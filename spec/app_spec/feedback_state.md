@@ -123,7 +123,7 @@ machine issue の canonical key は、detector rule が定める machine issue k
 
 agent observation から新しい issue を作る場合は、最初の observation ID から安定した canonical key を作る。normalization agent が既存 issue との同一性を選んだ場合は、既存の issue ID と canonical key を維持する。
 
-issue ID は canonical key の hash から決定論的に生成する。同じ issue ID に対して異なる canonical key が見つかった場合は、collision として停止する。暗黙に salt を追加してはならない。
+issue ID は canonical key の hash から、同一性判定と修正の両方の出力 schema [DEC-000022] が受け付ける形式で決定論的に生成する。同じ issue ID に対して異なる canonical key が見つかった場合は、collision として停止する。暗黙に salt を追加してはならない。
 
 active state に残っていない過去の agent issue と、後日の observation の同一性は判定しない。machine issue は canonical key が同じであれば、再発時にも同じ issue identity を使用する。
 
@@ -153,9 +153,10 @@ active issue record は、次回の候補絞り込み、remediation、および�
 - 案件 ID、issue identity、origin、category、summary、および impact
 - occurrence count、affected session count、最初と最後の観測日時
 - bounded な representative evidence、subject、および fingerprint
+- agent の申告では、報告対象だったかを再確認するための観測時の作業範囲 [SPC-000215] と申告された制約
 - 最新の agent result、reason、確認できた current evidence、判定根拠、および確認時点。`human_required` では human action、`inconclusive` では確認できなかった内容と具体的な理由を保持する
 - 案件へ取り込んだ observation と、結果を確定した publication を追跡できる参照
-- machine issue の場合だけ、recurrence window を評価できる bounded summary
+- machine issue では、検出規則と観測元で解決できなかった理由、recurrence window を評価できる bounded summary
 
 evidence は、削除予定の raw observation、intake wave、または report cut だけを参照してはならない。次回 report で再確認できるよう、安定した subject と、人間が確認できる簡潔な説明を record に保存する。secret を複製してはならない。
 
@@ -208,7 +209,7 @@ wave 終了時の確定順序と境界間の observation の処理は、`{{cmoc-
 
 ### [SPC-000240] checkpoint
 
-normalization と issue remediation の output は、schema と宣言済みの決定論的事後条件を満たした後だけ正式な checkpoint として保存する。
+normalization と issue remediation の output は、schema と宣言済みの決定論的事後条件を満たした後だけ正式な checkpoint として保存する。受理した作業失敗の報告 [DEC-000119] は、理由と検証記録を診断に残し、判定の checkpoint は作らない。
 
 issue remediation checkpoint は、少なくとも次の情報を hash で結び付ける。
 
@@ -216,7 +217,7 @@ issue remediation checkpoint は、少なくとも次の情報を hash で結び
 - 固定入力、正式な Structured Output、および終端結果
 - その結果の判定根拠
 - 再確認の場合は、先行 checkpoint、再確認を必要とした根拠の変化、および旧結果と新結果の関係
-- spec・realization の net 差分、`changed_paths` の照合、および変更禁止対象の検査結果 [SPC-000389]
+- spec・realization の net 差分と `changed_paths` の照合 [SPC-000389]、および変更禁止対象の検査結果 [SPC-000390]
 - agent の検証結果と issue commit ID。差分がない場合は commit を作らなかったこと
 
 不適合 output、correction の途中結果、失敗した agent call、差分検査失敗、commit 失敗、および rollback 前の差分を正式な issue result checkpoint にしてはならない。これらは invocation error の診断情報として分離する。

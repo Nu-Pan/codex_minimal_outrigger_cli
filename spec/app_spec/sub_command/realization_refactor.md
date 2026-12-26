@@ -37,7 +37,7 @@ JSON のトップレベルは、正規化済みの `{{work-root}}` 相対 path �
 ### [SPC-000432] entry 集合の同期
 
 - entry の対象は、分類結果 [SPC-000275] に従い、同期時点で存在する decision・reference・spec・realization の全ファイルの和集合とする。
-- 対象 file と entry の過不足のない一致は、cmoc が同期を完了した時点の不変条件とする。同期時点には、通常の doctor preprocess、refactor の各処理単位、および run join の準備完了時点がある。join の同期場所と取り込み成立時の保証、初回 no-op・復旧の扱いは、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「merge と post-join」に従う。人間の編集直後を含め、常時一致することは要求しない。
+- 対象 file と entry の過不足のない一致は、cmoc が同期を完了した時点の不変条件とする。同期時点には、通常の doctor preprocess、refactor の各処理単位、run と session の両 join の準備完了時点がある。join の同期場所、取り込み成立時の保証と初回 no-op の扱い [SPC-000257]、復旧時の扱い [SPC-000258] は両 join で共通とする。人間の編集直後を含め、常時一致することは要求しない。
 - 新規 file には `last_investigated_at=null` の entry を作成する。
 - 削除 file の entry は削除する。rename は削除と追加として同期する。
 - 同じ path の既存 entry は、file 内容の変更にかかわらず日時を保持する。同期のための内容 hash の保存・比較は行わない。
@@ -45,7 +45,7 @@ JSON のトップレベルは、正規化済みの `{{work-root}}` 相対 path �
 
 ### [SPC-000433] join での統合
 
-run join の準備と、各 join での refactor state の競合解消では、cmoc が両 branch の確定済み state を path ごとに統合する。同じ path の値が異なる場合は、`null` より日時を採用し、日時同士なら新しい方を残す。片側だけに entry があればその値を使い、統合後の tree に対して「entry 集合の同期」を行う。merge や競合解消自体を調査実績にせず、新たな調査日時を付けない。
+run と session のどちらの join でも、競合の有無を問わず、準備中に cmoc が両 branch の確定済み state を path ごとに統合する [DEC-000061]。同じ path の値が異なる場合は、`null` より日時を採用し、日時同士なら新しい方を残す。片側だけに entry があればその値を使い、統合後の tree に対して entry 集合を同期する [SPC-000432]。merge や競合解消自体を調査実績にせず、新たな調査日時を付けない。
 
 ### [SPC-000434] 永続情報と巡回管理の区別
 

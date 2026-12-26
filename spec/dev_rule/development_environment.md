@@ -33,7 +33,7 @@
 - python3>=3.12.3 を前提とする
 - システムワイドの `python3` の直接使用は原則禁止（例外として venv 作成時のみ使用可）
 - Python 仮想環境として `{{cmoc-root}}/.venv` を使う
-- Python インタプリタは `{{cmoc-root}}/.venv/bin/python` を使う
+- 環境構築後の Python インタプリタは `{{cmoc-root}}/.venv/bin/python` を使う。検証時は対象 worktree を優先して構築済みの interpreter を選ぶ [SPC-000613]
 - pip は `{{cmoc-root}}/.venv/bin/python -m pip` を使う
 
 ## [SPC-000605] 仮想環境の管理

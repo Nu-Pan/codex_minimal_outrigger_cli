@@ -114,7 +114,7 @@ workload または join の停止失敗後は、書き込み得る process の�
 
 - 検査範囲は `run.fork_commit`（`{{cmoc-run-fork-commit}}`）から、本書の「merge と post-join」が定める統合前 run HEAD までとする。active workload の想定内差分だけを許可する。
 - 通常モードでは、この範囲の想定外差分を report して join を中止する。
-- `--force-resolve` は、この範囲の想定外差分だけを run 上で revert して続行する。元の commit は書き換えず、取消を後続の commit として確定し、session の変更を run に統合する前に処理を終える。通常の競合解消にこの option を要求しない。指定しても競合元の区分の検査 [SPC-000260] や編集制限を緩めない。
+- `--force-resolve` は、この範囲の想定外差分だけを run 上で revert して続行する。元の commit は書き換えず、取消を後続の commit として確定し、session の変更を run に統合する前に処理を終える。通常の競合解消にこの option を要求しない。指定しても統合結果の検査 [SPC-000260] や編集制限を緩めない。
 - run 開始後の session branch の commit 済み変更は、decision・reference・spec・realization の区分で制限せず統合対象とする。session 由来の変更を workload の想定外差分として拒否・revert してはいけない。
 
 この検査は元の workload の成果物に対する検査である。再試行でも保存した統合前 run HEAD を用い、session の統合、競合解消、または refactor state 同期を含む準備後の HEAD を終点にしない。取り込み済みの復旧では、この検査を再適用しない。
@@ -142,7 +142,7 @@ workload または join の停止失敗後は、書き込み得る process の�
 1. 既存の復旧情報を照合し、取り込み済みなら準備を繰り返さず後処理へ進む。未取り込みなら残る準備を安全に復旧する。
 2. 元の確定済み成果を統合前 run HEAD として記録する。join 前の doctor が run に管理更新を加える場合も、その更新より先に記録し、再試行では前回の統合前 run HEAD を保持する。
 3. doctor preprocess と事前条件を検査し、対象 run と今回の開始時の state を確定する。基準 session HEAD を記録し、「差分検査」と必要な `--force-resolve` の取消を終える。doctor の同期境界は、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「editing run の join での同期時点」に従う。
-4. 共通処理で session を run へ統合し、競合解消後の機械検査、および refactor state の同期を完了する。準備完了 run HEAD とその検査結果を保存する。
+4. 共通処理で session を run へ統合し、競合の有無を問わず統合結果の検査 [SPC-000260] と refactor state の同期を完了する。準備完了 run HEAD とその検査結果を保存する。
 
 #### [SPC-000352] session への取り込み
 

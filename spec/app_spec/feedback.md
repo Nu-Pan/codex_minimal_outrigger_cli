@@ -38,8 +38,8 @@ feedback 全体で使用する用語と issue remediation の結果を次に示�
 | 有効な結果 | 現在の状態に対して判定根拠の有効性を確認でき、再確認を必要としない issue の結果。 |
 | 再確認待ち（`recheck_pending`） | join 後または公開前の recovery で判定入力の変化を検出し、その report cut の公開を保留した invocation の結果。過去の issue result は保持し、次回の新しい report で再確認する。 |
 | `fixed` | spec・realization の一方または両方の修正で解決し、必要な検証が完了した。現在の案件一覧へ掲載しない。 |
-| `already_resolved` | 処理時点ですでに問題が存在しない。現在の案件一覧へ掲載しない。 |
-| `not_actionable` | feedback の報告基準を満たさない。現在の案件一覧へ掲載しない。 |
+| `already_resolved` | 観測時点では報告対象だったが、今回の修正作業の開始時点ですでに解消していた。現在の案件一覧へ掲載しない。 |
+| `not_actionable` | 観測時点で報告基準を満たしていなかった。現在の案件一覧へ掲載しない。 |
 | `human_required` | 問題が現在も存在し、decision・reference の変更、人間の意図の確定、外部状態の変更など、許された修正範囲を超える具体的な対応が必要である。現在の案件一覧へ掲載する。 |
 | `inconclusive` | 許可された情報では結果を判定できない、または再確認・再修正が同じ状態を往復して収束できないことが確認された。具体的な理由を持つ `incomplete` 診断として扱い、`human_required` へ変換しない。 |
 | invocation error | agent call failure、Structured Output 受理失敗、差分検査失敗、commit 失敗、merge 失敗、publication 失敗など、feedback issue の状態ではなく invocation の処理失敗である。issue remediation の結果へ変換しない。 |

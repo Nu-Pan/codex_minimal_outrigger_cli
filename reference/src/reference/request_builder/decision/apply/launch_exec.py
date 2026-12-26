@@ -89,6 +89,7 @@ def _build_decision_apply_request_impl(
             reference_scope = (
                 "decision, reference, spec に限る。realization 内の参照は対象外とする"
             )
+            verification = "decision の要求と同期後の spec との整合を確認していること。realization の読み取りを伴う検証は行わないこと"
             file_access_mode = FileAccessMode.SPEC_WRITE
             spec_policy = True
             realization_policy = False
@@ -97,6 +98,7 @@ def _build_decision_apply_request_impl(
             apply_from = "decision, reference, spec"
             apply_to = "realization"
             reference_scope = "realization に限る"
+            verification = "追従対象の変更と今回の編集の両方から必要な検証・テストを特定し、最終状態で合格を確認していること。委任先のコードを直接使う場合など、realization の編集が不要でも必要な検証を省かないこと"
             file_access_mode = FileAccessMode.REALIZATION_WRITE
             spec_policy = False
             realization_policy = True
@@ -121,6 +123,7 @@ def _build_decision_apply_request_impl(
         - 追従対象の変更は始点と終点の commit で、今回の編集は作業ツリーの編集前後で原文を照合していること
         - 確認対象の参照元について、差分に現れないファイルも含め、影響を受ける参照の整合性を確認していること
         - 変更への追従によって発生する周辺への影響についても整合性が取れていること
+        - {verification}
         - 差分の取得に失敗した場合は作業を止めること。取得失敗を空差分として扱わないこと
         """,
         non_goals=None,

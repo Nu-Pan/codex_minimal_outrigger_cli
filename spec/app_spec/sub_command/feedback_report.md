@@ -119,9 +119,11 @@ normalization と remediation の agent 入出力は、引き続き issue ID を
 
 issue remediation agent call は、1 issue について次の処理を同じ call 内で行う。
 
-1. 現在状態の確認
+1. 観測時点で報告対象だったかと、この呼び出しの開始時点で問題が残っていたかの確認 [DEC-000064]
 2. 入力 issue の解決に必要な spec・realization の一方または両方の修正
 3. 修正後の検証
+
+agent の申告には観測元の作業・権限 [SPC-000215] と申告された制約を、機械検出には検出規則 [SPC-000220] に基づく根拠と当時解決できなかった理由を添える。再発の集計 [SPC-000383] は agent に委ねない。raw observation の削除後は未終了案件の記録 [SPC-000233] を使う。
 
 再確認 call には、現在の入力に加えて、先行判定とその判定根拠、再確認を必要とした変化、および関連する再確認履歴を渡す。
 
@@ -142,48 +144,39 @@ issue remediation call は、保存設定 [DEC-000020] の `realization_edit` �
 
 ### [SPC-000388] Structured Output と結果分類
 
-agent は、`{{cmoc-root}}/spec/app_spec/feedback.md` の「用語と結果分類」に従って issue remediation result を 1 つ返す。
+一つの issue について、判定結果 [SPC-000199] または作業失敗の報告 [DEC-000119] を受け取る。出力の構造は修正用の schema [DEC-000022] に従う。
 
-`inconclusive` があっても、残りの issue は可能な限り処理する。
+- 必要な確認を行っても情報が足りない場合や、再修正が収束しないと確認した場合は `inconclusive` とする。残りの issue は可能な限り処理する。
+- 必要な確認・修正・検証に失敗して続行できなかった場合は `result.error` を使う。受理後は理由と検証記録を残し、続行不能な失敗 [SPC-000402] として扱う。出力補正、案件の判定、出力検証の失敗としての集計は行わない。
 
 ### [SPC-000389] net 差分と機械的受理条件
 
-cmoc は、論理 agent call の開始時点から正式な終了時点までの spec・realization の net 差分 [DEC-000064]を算出する。Structured Output correction 中の差分不変性は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「補正 turn の実行条件」を正本とする。
+共通の機械的検証 [SPC-000043] で schema への適合を確認した後、どちらの出力でも `result.issue_id` と入力の issue ID の完全一致を確認する [DEC-000119]。作業失敗の報告には変更パスを求めない。
 
-正式な output には、schema に加えて次の決定論的事後条件をすべて要求する。
+判定結果に限り、次の事後条件も照合する [DEC-000064]。再開・補正を挟んでも論理 agent call の開始時点を差分の起点とし、補正中は成果物を変えない [SPC-000045]。
 
-- output の issue ID が入力 issue identity と一致する。
-- schema の `changed_paths` に重複がなく、そこから得る path 集合が実際に変更した spec・realization の path の和集合と一致する。
+- `result.changed_paths` に重複がなく、申告した集合が回答時点に残る spec・realization の実際の変更パスの和集合と一致する。
 - path は、正規化済みの `{{work-root}}` 相対 path とする。変更の種類ごとの表現は次のとおりとする。
     - 追加と変更：終了時点の path
     - 削除：開始時点の path
     - rename：rename 前後の path
-- `fixed` には spec・realization の少なくとも一方に実際の差分があり、最後の修正後に必要な検証すべてに合格していることを求める。
-- spec を変更した場合は、入力 issue の範囲で、decision の要求への適合、影響を受ける参照と関連する realization との整合を確認する。spec だけの修正にも適用する。
+- `fixed` には実際の差分を求める。`human_required` では部分修正の有無に応じて照合する。
 - `already_resolved`、`not_actionable`、および `inconclusive` は実際の差分を持たない。
-- `human_required` が差分を持つ場合、その差分は独立して安全であり、必要な verification が成功している。
-
-処理単位の commit 受理条件として、`changed_paths` の照合とは別に、run worktree の全 net 差分を検査する。decision・reference、禁止 path、または workload の想定外 path に変更があれば、その処理単位を確定してはならない。
-
-差分検証の共通規則は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「agent call の差分検証」を正本とする。
-
-agent が返した `fixed` の自己申告だけを、意味的な正しさの証明として扱ってはならない。正式な結果とするには、次の両方を満たす必要がある。
-
-- agent が必要な検証を実行し、結果を報告している。
-- cmoc が、schema、決定論的事後条件、差分、および検証記録を照合できる。
 
 ### [SPC-000390] issue 単位の commit と rollback
 
-受理済み結果ごとに、cmoc は次の処理を 1 つの整合した issue 単位として行う。
+判定結果を受理したら、cmoc は次の処理を一つの issue 単位として行う。
 
-1. agent による spec・realization の差分と verification result を検査する。
+1. 変更パスの照合とは別に run worktree の差分全体 [SPC-000023] と検証記録を検査する。decision・reference、禁止パス、想定外の変更を含む単位は確定しない。
 2. 必要な refactor state と tracked processing state を機械的に同期する。
 3. 想定内差分と変更禁止対象を再検査し、run branch の 1 commit として確定する。
 4. commit ID と正式な result を feedback checkpoint に durable 保存する。
 
 実際の tracked 差分が空の場合は、空 commit を作らない。`already_resolved`、`not_actionable`、`inconclusive`、および差分のない `human_required` は、commit なしの正式な checkpoint としてよい。
 
-`human_required` であっても、安全で独立して検証済みの部分修正は、同じ issue commit に残してよい。変更を安全に部分確定できない場合は、処理単位全体を agent call 開始時点へ rollback する。
+差分を残すには、最後の修正後に必要な検証をすべて実施し、合格した記録が必要である。`human_required` では人間の対応を待たず独立して安全に確定できる部分修正だけを残す。spec だけの修正でも、agent は decision の要求、影響を受ける参照、関連する realization との整合を確認する。申告や機械検査の成功だけで修正の正しさを保証しない [DEC-000128]。
+
+安全に確定できなければ、その単位を開始時点に戻す [SPC-000402]。検証の不足や失敗を出力の書き直しで補わない。
 
 commit が成功する前に `fixed` として publication、active state からの除外、または observation cleanup を行ってはならない。commit または rollback 後は、次の issue call を開始する前に run worktree と staging area が整合した clean 状態でなければならない。
 
@@ -198,7 +191,7 @@ intake wave と high-watermark の state 契約は、`{{cmoc-root}}/spec/app_spe
 各 wave の終了時は、次の順序で停止判定を行う。
 
 1. wave に含まれる全 issue identity を終端結果まで処理する。
-2. wave の remediation agent call について、`{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「call の終了」に従い、作成済み reporter context の受付停止と受付済み submission の保存完了を確定する。
+2. wave 内で reporter を提供した呼び出しについて、受付停止と受付済み submission の保存完了を確認する [SPC-000217]。同一性判定と修正には reporter を提供せず [SPC-000380]、存在しない context の終了を待たない。
 3. collector が durable に受理済みの observation に対する high-watermark を atomic に確定する。
 4. 前回境界より後、今回の high-watermark 以前にある observation を validation、normalization、および deduplication する。
 5. 後続の修正、機械的同期、および追加 evidence による判定根拠の変化を、全結果分類について確認する。
@@ -325,7 +318,7 @@ feedback の publication、`incomplete` 診断 report の生成、active・histo
 
 本節は本命の issue 処理と join・publication の失敗を扱う。primary report の重要事項確認用 call の停止・失敗は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認の停止・失敗と保存」「確認結果と終了結果の分離」に従う。
 
-本命処理の続行不能な失敗では、実行中の issue 処理単位を正式な結果と commit まで確定できる場合だけ commit し、それ以外は処理単位全体を rollback する。成立済み run を `run.state=error` とし、自動 join しない。run 成立前なら新しい run state を作らない。
+本命処理の続行不能な失敗では、判定結果と必要な commit・checkpoint を一体で確定できる場合に限り、実行中の単位を確定する。`result.error` を受理した単位は確定できない [DEC-000119]。書き込み得るプロセスの停止と変更の帰属を確認してから、その単位の未確定差分だけを取り消す。安全に戻せない場合は作業先と診断を保つ。成立済み run を `run.state=error` とし、自動 join しない。run 成立前なら新しい run state を作らない。
 
 確定済み issue commit、run branch、run worktree、raw observation、current pointer、正式な checkpoint、および再確認に必要な診断情報を保持する。失敗を新しい publication または `incomplete` 診断で確定せず、observation cleanup は行わない。すでに publication point を通過した場合は、本書の「join 後の publication failure」に従い、確定済み state を保持する。
 
