@@ -2,7 +2,7 @@
 
 ## [SPC-000066] goal
 
-- realization file の編集を主目的とする対象 call の model provider、Model、および Reasoning Effort を一つの設定元にまとめ、複数モデルによる編集の不整合と余計な修正コストを減らす
+- 呼び出し種別に対応する設定を使う [DEC-000094]。実装の編集方針の揺れと修正コストを抑えるために設定を共有する場合も、編集範囲や出力の条件は作業ごとの定義 [DEC-000022] で決まる
 - Codex CLI が受理する名前を意味を変えずに渡し、cmoc 固有の論理分類や変換を介在させない
 
 ## [SPC-000067] agent call ごとの直接設定
@@ -20,6 +20,7 @@
 - cmoc は、Model、Reasoning Effort、および model provider の組み合わせに対する互換性検査や allowlist を持たない
 - Codex CLI が設定を拒否した場合、非対話 call は `{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「`codex exec` が失敗した場合」に従う。TUI process は `{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「対話 resume の process」に従う
 - Structured Output の補正、retry、および回復待ち後の再開を個別の設定単位にしてはならない
+- 廃止した自動復旧の設定 [DEC-000110] を要求・生成しない。保存済みの `codex.num_try_falv_recovery` を検出したら、他の設定を保ったまま該当項目の手動除去を案内し、起動を止める。
 - 設定構造、field 名、型と既定値は保存設定の定義 [DEC-000020] に従う。受理する設定キーと各 entry の既定値は `CmocConfigCodex.agent_calls` を使う
 - 取得した設定を Codex CLI の argv へ反映し、同じ agent call で維持する規則は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Model provider、Model、Reasoning Effort」を正本とする
 
@@ -37,7 +38,7 @@ plan で先に行う形式検証・修正の設定は、調査・提案に引き
 
 この例外は、一時障害による待機と、quota 待機から一時障害の確認へ切り替えた場合に適用する。一時障害の確認を始めた後に理由が quota へ変わっても、停止した呼び出しを再開するまで同じ確認条件を維持する。異なる条件での probe 成功を、その呼び出しの一時障害の復旧確認として使ってはならない。
 
-一時障害の確認を含まない既存 quota 待機では、quota availability probe 自身の `agent_call_kind` に対応する設定を使用する。この経路全体への設定継承の拡張は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「未確定事項」に従う。待機理由の変更と確認結果の共有は、同文書の「回復待ちと再開」に従い、異なる確認条件の結果を混同しない。
+一時障害の確認を含まない quota 待機では、quota availability probe 自身の `agent_call_kind` に対応する設定を使用する [DEC-000073]。待機理由の変更と確認結果の共有には回復待ちと再開の規則 [SPC-000058] を適用し、異なる確認条件の結果を混同しない。
 
 この例外は、通常の作業呼び出しの設定取得・固定、probe の読み取り専用という境界、または provider に対する責務を変更しない。認証の解釈・更新は Codex CLI に委ね、cmoc が認証情報を解釈して複製・更新することは要求しない。
 
@@ -61,6 +62,6 @@ plan で先に行う形式検証・修正の設定は、調査・提案に引き
 ## [SPC-000072] non-goal
 
 - model provider の設定や設定の共有を理由に、各 workload の意味・権限・prompt・call 数、sandbox、file access policy、network access、または通知設定を変更することは目的としない
-- join の競合解消と汎用 TUI は spec も扱うため、これらの経路の設定を realization 編集用の共有設定へ統一することは目的としない
+- 編集できる区分から設定キーを推測しない。例えば、feedback の修正と join の競合解消は spec と realization を編集できるが、異なる設定を使う [DEC-000126]
 - 汎用 profile 機構は設けない
 - 旧設定との互換対応、移行、旧形式の読み込み、または旧 key 専用の検出・診断・案内は行わず、現行の設定構造だけを生成・検証する

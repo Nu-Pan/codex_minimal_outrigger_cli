@@ -53,6 +53,7 @@ def build_tui_request(
             """,
             scope="""
             - 作業範囲はユーザーの依頼に従い、各規定を根拠に広げてはいけない
+            - 実装だけを依頼された場合は現行の spec に従うこと。仕様の見直しを依頼された範囲でのみ、decision の要求を保って spec を編集してよい
             - reference integrity policy、spec policy、realization policy は、その作業範囲内で適用すること
             """,
             file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,

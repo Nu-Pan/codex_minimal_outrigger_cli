@@ -19,7 +19,7 @@ decision の要求の変更を spec に同期し、同期後の spec と要求�
     - `null` の場合は `session.session_fork_commit`。
 - cmoc は各段階で始点と終点の commit ID を渡す。plan の提案や対話履歴は入力にしない [DEC-000004]。agent は作業先の `{{work-root}}` で指定された両 commit 間の差分を Git から取得する [SPC-000030]。
 - 両端でそれぞれファイルを分類し、対象区分の追加・削除・移動を拾う。区分をまたぐ移動は対象側で追加または削除として扱い、読み取りが禁止された側の本文を取得しない [DEC-000058]。
-- reference の変更は委任された範囲だけを反映する。委任自体の変更も確認する [SPC-000267]。
+- 始点と終点それぞれの decision から委任範囲を特定し、委任の変更と委任された内容の変更を反映する [SPC-000267]。
 - 影響を受ける箇所は差分にないファイルも調べる。各段階の読み書きの上限 [DEC-000006] は越えない。
 - apply 中に session branch に加わった変更は、join 準備で統合されても次回の比較範囲に残す。準備完了時の run HEAD で比較の終点や次回の基点を置き換えない。
 
@@ -27,7 +27,7 @@ decision の要求の変更を spec に同期し、同期後の spec と要求�
 
 形式検証・修正、spec 同期、realization 追従には、`{{cmoc-run-worktree}}` を cwd とする独立した非対話の agent call [SPC-000003] を一回ずつ使う。指示文と起動パラメータは作業ごとの呼び出し [DEC-000022] に従う。
 
-- 形式検証・修正では decision だけを読み書きし、内容を変えずに形式違反を修正する。検証 MCP の合格を確認してから spec 同期へ進む [DEC-000003]。
+- 形式検証・修正では decision だけを読み書きし、内容を変えずに形式違反を修正する。検証 MCP の合格 [SPC-000411] を確認してから spec 同期へ進む [DEC-000003]。
 - spec 同期では decision・reference・spec を読み、今回の差分を反映するために spec だけを編集する。影響の及ぶ範囲では、エージェントが補った仕様を見直せる [SPC-000270]。この段階では realization を読み書きしない。
 - realization 追従では、decision の要求と同期後の spec に照らして適合性を判断し [SPC-000272]、realization だけを編集する。今回変更されていない仕様も遵守する。spec に問題が残っていれば、影響と未完了の範囲を示す [SPC-000268]。
 
@@ -47,6 +47,8 @@ TUI の起動、各段階の分割、収束のための反復、別の call に�
 6. realization 追従の変更を確定する。差分がなくても `run.state=joinable` にして自動 join [SPC-000344] の準備を進める。join 後 hook [SPC-000320] も適用する。
 7. 共通 join の post-join、結果保存、state 初期化、および cleanup の結果を primary report に含め、最外側の invocation の終了を確定する。
 
+手順 3 と 5 では共通の出力 schema [DEC-000022] で結果を受け取る。呼び出しの成功 [DEC-000073] と、機械的検証 [SPC-000043] に合格した `status` が `completed` であることを確かめて次へ進む。比較に成功し変更不要と確認できた場合も含む。本文の表現から成否を推測しない。
+
 各処理の確定時に差分を検査し、変更があれば run branch に commit する。変更がなければ空 commit を作らず、直前の commit を使う。
 
 ## [SPC-000318] エラー
@@ -55,6 +57,8 @@ TUI の起動、各段階の分割、収束のための反復、別の call に�
 
 - 次のいずれかに該当する場合は、成立済み run の `run.state` を `error` にする。run 成立前の失敗では、存在しない run を作らない。
     - 本命 agent call を正常に開始または終了できない。
+    - 形式検証の合格を確認できない、または各段階の出力を受理できない。
+    - `incomplete` を受理した。これは作業の未完了であり、出力補正 [SPC-000044] を求めない。
     - 差分を整合した単位として commit または rollback できない。
     - 自動 join または必要な後処理に失敗した。
 - 本命処理が失敗した run は自動 join しない。エラー後の手動 join・abandon、取り込み前後の復旧、および残存資源の扱いは、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「join の失敗と復旧」に従う。
@@ -64,17 +68,17 @@ TUI の起動、各段階の分割、収束のための反復、別の call に�
 実行 ID と primary report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。
 
 - `natural_completion` と `error` のすべての終了経路で report を保存する。共通開始条件違反など、run branch、run worktree、または本命 agent call の開始前に確定したエラーも対象とする。
-- 共通 run 項目に加え、terminal result の共通分類、各段階の比較に使った両端の commit、Codex CLI の終了結果、変更 path、検証結果、エラー、および関連ログを含める [DEC-000058]。変更がなければ理由を示し、途中停止時は確定済みの成果と未実行の作業を区別する。
+- 共通 run 項目に加え、terminal result の共通分類、各段階の比較に使った両端の commit、Codex CLI の終了結果、各段階で受理した完了状態と報告、変更 path、検証結果、エラー、および関連ログを含める [DEC-000058]。変更がなければ理由を示し、途中停止時は確定済みの成果と未実行の作業を区別する。
 - 実行情報には、この invocation で reporter が受理した feedback の情報を含める。
     - `feedback_observation_count` は件数を表す。0 件の場合も 0 を含める。
     - `feedback_observations` は、`observation_id` と raw observation file の full `path` を持つ object の配列とする。0 件の場合は空配列とする。
 - 比較の終点と `{{cmoc-run-fork-commit}}` が同じ場合も、それぞれの役割を明示する [DEC-000118]。
-- AI による意味的な変更要約は生成しない。primary report の重要事項確認にも、この変更要約や追従成果の再認定を行わせない。
+- 各段階の報告は最終回答の原文を掲載する [DEC-000100]。別途エージェントに変更の要約を生成させない。primary report の重要事項確認にも、変更要約や追従成果の再認定を行わせない。
 - `{{repo-root}}/.cmoc/gu/report/decision/apply/{{execution-id}}.md` に保存し、この report を primary report とする。自動 join と後処理の掲載内容は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「workload の report」に従う。
 - report 生成時点で確定していない共通 run 項目、比較の両端の commit、Codex CLI の終了結果、または変更 path は、`null` または未実行として記録する。
 - 自動 join と必要な終了処理を終えて `ready` に戻った `natural_completion` は終了コード 0、`error` は非 0 とする。`joinable` への遷移だけでは正常終了しない。
 
-自動 join の競合解消 call を含め、feedback の収集には `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「feedback reporter と collector context」を適用する。apply 固有の Structured Output field、終了後の発見用 agent call、または feedback 件数による終了コード変更を追加してはならない。詳細は `{{cmoc-root}}/spec/app_spec/feedback.md` の「既存 workload との境界」と「non-goal」を正本とする。
+自動 join の競合解消 call を含め、feedback の収集には `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「feedback reporter と collector context」を適用する。feedback 収集用の Structured Output field、終了後の発見用 agent call、または feedback 件数による終了コード変更を追加してはならない。詳細は `{{cmoc-root}}/spec/app_spec/feedback.md` の「既存 workload との境界」と「non-goal」を正本とする。
 
 ## [SPC-000320] join 後 hook
 
@@ -86,4 +90,4 @@ TUI の起動、各段階の分割、収束のための反復、別の call に�
 
 join 失敗で `run.state=error` になり比較始点を更新できなかった場合は、次の apply が以前の比較範囲を再確認することを許容する。失敗した apply の部分成果を `error` から手動 join しても比較始点は更新しない。過去の追従作業の成功を記録・復元して更新資格を判定する処理や、そのための永続 field、成功 flag、状態値を追加してはならない。
 
-CLI の終了コードだけで join の成立や比較始点の更新を判定してはならない。資格を満たして更新済みの値は、その後の report 保存や cleanup の失敗だけを理由に戻さない。取り込み確定後の rollback・recovery は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「join の失敗と復旧」「report と terminal result」に従う。
+取り込み済みの後処理を再開する場合は、取り込みが成立した join の記録で開始時の状態を確認する。更新資格を確認できなければ基点を進めず、理由を報告する。CLI の終了コードだけで join の成立や比較始点の更新を判定してはならない。資格を満たして更新済みの値は、その後の report 保存や cleanup の失敗だけを理由に戻さない。取り込み確定後の rollback・recovery は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「join の失敗と復旧」「report と terminal result」に従う。

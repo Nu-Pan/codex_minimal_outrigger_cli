@@ -17,7 +17,7 @@
 3. 人間が決定と成果を照らし合わせ、必要に応じて次の作業を繰り返す [DEC-000043]。
     - 相談が必要なら `cmoc decision plan` で、人間が固定した要求と、エージェントが spec で補った仕様を区別して編集案を検討する。
     - 今後も守りたい条件は人間が decision に書き、必要なら reference に詳細を委ねる [DEC-000031]。変更を採用する場合は `{{cmoc-session-branch}}` 上で commit し、`cmoc decision apply` を実行する。差分の影響が及ぶ範囲で spec を見直し、同期後の spec に realization を追従させる。人間は報告と session branch へ自動で取り込まれた成果を確認する。変更を破棄した場合は必要に応じて相談に戻る。
-    - 人間の要求を変えずにエージェントが補った仕様を見直したいときは、`cmoc tui` で個別に依頼できる [DEC-000038]。その都度 decision を追加する必要はない [DEC-000082]。
+    - 要求を変えずにエージェントが補った仕様を見直す場合は、`cmoc tui` で個別に依頼できる [DEC-000038]。人間が変更を確かめ、採用する成果を session branch で commit する [DEC-000043]。その都度 decision を追加する必要はない [DEC-000082]。
 4. 必要に応じて、仕様への適合と必要な回帰検出能力を保ち、テストと実装のムダを網羅的に削減する。
     1. 人間が `cmoc realization refactor` を呼び出す。
     2. 巡回の進捗、確定済み変更、測定済みのテスト時間を見て、人間が適当な時点で `Ctrl+C` を押す。変更なしの巡も反復し、全件処理や数値目標の達成では自動終了しない。
@@ -31,14 +31,15 @@
     - `inconclusive` があれば結果は `incomplete` となるが、案件 ID と判定根拠は active に保存される。以後の確認・操作には最新状態の案件 ID を使う。
     - 人間が外部で解決を確認した `inconclusive` 案件は、`cmoc feedback close <案件ID> --reason "外部で修正し、人間が解決を確認した"` で閉じる。成功直後の最新一覧から対象が除かれ、理由と経緯は history に残る。
     - 後から同じ問題が観測された場合も、通常の検出・判定を経て新しい案件として現れる。以前の案件 ID に対する close の再実行は再発分へ作用しない。
-6. 人間が `{{cmoc-session-branch}}` 上で `cmoc session join` を呼び出す。
-    - cmoc は `{{cmoc-session-branch}}` を `{{cmoc-session-home-branch}}` へ merge する。
+6. 人間が `{{cmoc-session-branch}}` 上で成果を確認し、取り込みか破棄を選ぶ。
+    - 採用する場合は `cmoc session join` [DEC-000036] で分岐元へ取り込む。
+    - session ごと取りやめる場合は `cmoc session abandon` [DEC-000037] で session にしかない変更を破棄する。
 
 ## [SPC-000516] 異常時の run 復旧
 
-正常終了した workload に追加の手動 join は不要である。異常時は primary report の失敗段階・残存資源・次の操作を確認し、`cmoc run join` で取り込みを再試行するか確定済み部分成果を取り込み、または `cmoc run abandon` で残る隔離資源を破棄する。取り込み済みの session commit は abandon でも取り消されない。
+正常終了した編集 run に手動 join は不要である。異常時は primary report で取り込みの成否と残る処理を確認し、復旧手順 [DEC-000045] に従う。成否が不明な間は再取り込みも破棄も行わない。
 
-自然完了経路で自動 join 済みの feedback run は、`cmoc feedback report` で未完了の確定処理を再開する。中断後の非 publication 経路は共通の手動復旧に従う。各操作の可否は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「join の失敗と復旧」を参照する。
+未取り込みなら `cmoc run join` で確定分を取り込むか、`cmoc run abandon` で破棄する。失敗した apply の途中成果を取り込んだ場合も、次の apply で未反映分を確認する [DEC-000132]。取り込み済みなら後処理だけを再開する [SPC-000355]。自然完了時の自動 join が成立した feedback run は `cmoc feedback report` で復旧する。
 
 ## [SPC-000517] workload の使い分け
 

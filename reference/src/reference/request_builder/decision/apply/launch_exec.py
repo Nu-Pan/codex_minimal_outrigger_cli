@@ -87,9 +87,7 @@ def _build_decision_apply_request_impl(
             apply_from = "decision, reference"
             apply_to = "spec"
             reference_scope = (
-                "decision の変更については spec、"
-                "spec の編集については decision, reference, spec に限る。"
-                "realization 内の参照は対象外とする"
+                "decision, reference, spec に限る。realization 内の参照は対象外とする"
             )
             file_access_mode = FileAccessMode.SPEC_WRITE
             spec_policy = True
@@ -98,9 +96,7 @@ def _build_decision_apply_request_impl(
         case "to_realization":
             apply_from = "decision, reference, spec"
             apply_to = "realization"
-            reference_scope = (
-                "decision と spec のどちらの変更についても realization に限る"
-            )
+            reference_scope = "realization に限る"
             file_access_mode = FileAccessMode.REALIZATION_WRITE
             spec_policy = False
             realization_policy = True
@@ -114,19 +110,17 @@ def _build_decision_apply_request_impl(
         """,
         scope=f"""
         - 今回の {apply_from} の変更が影響する {apply_to} すべてが修正対象となり得る。差分に直接対応しない関連箇所も含め、反映に必要な範囲で修正すること
-        - reference の差分のうち decision から委ねられていない箇所は {apply_to} に反映する対象ではない
+        - reference については、始点・終点それぞれの decision が明示的に委ねた範囲だけを要求として扱うこと。委任先の本文に差分がなくても、委任の追加・変更・解除による影響を調べること
         - 変更の影響を確認する参照元は、{reference_scope}
         """,
         completion_criteria=f"""
         - {decision_apply_change.ref_tag} が示す始点と終点の commit で、その時点の {apply_from} に属するファイルに範囲を絞り、両者のパスと内容の差分を Git で確認していること
-        - 反映対象とした範囲内について、終点の {apply_from} と作業結果の {apply_to} との間に齟齬がないこと
+        - 追加・削除・移動も調べ、区分をまたぐ移動は比較対象側の削除または追加として扱うこと。読み取り禁止の側の本文は取得しないこと
+        - 反映対象とした範囲内で、終点の {apply_from} のうち従うべき条件と作業結果の {apply_to} との間に齟齬がないこと
         - 追従対象の変更は始点と終点の commit で、今回の編集は作業ツリーの編集前後で原文を照合していること
         - 確認対象の参照元について、差分に現れないファイルも含め、影響を受ける参照の整合性を確認していること
         - 変更への追従によって発生する周辺への影響についても整合性が取れていること
-        - 差分を取得できない場合は失敗として報告し、正常に取得できた空差分とは区別すること
-        - 最終応答で、{apply_to} への反映を完了できたかと、実際に行った確認・検証の結果を報告すること
-        - {apply_to} を変更しなかった場合は、その理由を示すこと
-        - 反映すべき変更や必要な確認・検証が残った場合は、未完了の範囲と理由を示すこと
+        - 差分の取得に失敗した場合は作業を止めること。取得失敗を空差分として扱わないこと
         """,
         non_goals=None,
         file_access_mode=file_access_mode,
@@ -145,7 +139,7 @@ def _build_decision_apply_request_impl(
         agent_call_kind=agent_call_kind,
         file_access_mode=file_access_mode,
         prompt=render_sd_node_as_markdown(*complete_prompt),
-        structured_output_schema_path=None,
+        structured_output_schema_path=Path(__file__).with_suffix(".json"),
         agent_call_cwd=path_context.agent_call_cwd,
         enable_document_search_mcp=True,
     )

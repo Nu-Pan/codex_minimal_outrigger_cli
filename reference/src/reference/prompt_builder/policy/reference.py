@@ -14,12 +14,9 @@ def build_reference_policy() -> tuple[PlaceholderMap, SDHeader]:
             SDPolicy(
                 what_is_this="情報源への参照形式に関する規定を以下に示す",
                 require=(
-                    "decision への参照は「◯◯◯については [DEC-XXXXXX] を参照すること」の形式で記述すること",
-                    "spec への参照は「◯◯◯については [SPC-XXXXXX] を参照すること」の形式で記述すること",
-                    "decision・spec への参照には、対象を一意に指す正しい形式の ID（XXXXXX は数字 6 桁）を使うこと",
-                    "その他の情報源への参照は「◯◯◯については `<major-location>` の `<minor-location>` を参照すること」の形式で記述すること",
-                    "`<major-location>` には、「ファイルパス」「URL」などの、読むべきファイルのパス情報を書くこと",
-                    "`<minor-location>` には、「見出し名」「参照先の記述の一部」などの、`<major-location>` 内の詳細位置を特定出来る短いヒントを書くこと",
+                    "decision・spec の項目を参照するときは、何を指すかを短く説明し、その項目を一意に指す ID を添えること",
+                    "ID は decision では `[DEC-XXXXXX]`、spec では `[SPC-XXXXXX]` とし、XXXXXX は数字 6 桁とすること",
+                    "その他の情報源は、ファイルパスや URL に加えて、見出し名や関数名など対象箇所を特定できる情報を示すこと",
                     "原文や参照先を一意に特定できない場合は、確認できた事実と判断できない点を区別すること",
                 ),
                 prohibit=(

@@ -138,8 +138,9 @@ def build_cmoc_basic_policy(
                     SDHeader(
                         "パスによる分類",
                         """
-                        以下のディレクトリツリー内のファイルはすべて uncategorised file とする。
+                        以下のパス自身とその配下を uncategorised file とする。入れ子の同名パスは名前だけで除外しない。
 
+                        - `{{work-root}}/.git`
                         - `{{work-root}}/.agents`
                         - `{{work-root}}/.codex`
                         - `{{work-root}}/.cmoc`
@@ -167,16 +168,7 @@ def build_cmoc_basic_policy(
                     SDHeader(
                         ".git による分類",
                         """
-                        以下の条件、
-
-                        - regular file or regular directory である
-                        - 名前が `.git` である
-                        - 実際に git repository metadata である (たまたま名前が一致しただけではない)
-
-                        をすべて満たすものについて、
-                         
-                        - `.git` file なら、それを uncategorised file とする
-                        - `.git` directory なら、そのツリー内全体を uncategorised file とする
+                        入れ子の `.git` は、通常ファイルまたはディレクトリで、実際に Git の管理情報であると確認できる場合だけ、そのパス自身と配下を uncategorised file とする。
                         """,
                     ),
                 ),

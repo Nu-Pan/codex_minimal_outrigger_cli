@@ -39,6 +39,8 @@ cmoc 本体と doctor を起動するための Python 環境・起動用依存�
 9. cmoc が管理する local stdio MCP reporter/client の利用可能性と collector との protocol compatibility を事前検証する
 10. ここまでの作業で発生した tracked 差分を、それぞれの修復対象 root の owning repository・worktree で git commit する。検索設定の補完差分も含め、差分がなければ commit を作らない
 
+追跡状態の修復から commit まで、人間のステージ済み・未ステージ・未追跡の変更を保つ [DEC-000068]。各 worktree の index と作業ツリーを区別し、doctor 自身の変更だけを commit する。修復対象と既存の差分を安全に分離できない場合は変更前に停止する。途中で失敗しても人間の staging を解除せず、doctor が加えた未確定の index 更新だけを安全に取り消す。帰属が不明なら上書きせず、残存差分を報告する。
+
 通常起動でも、検索設定・検索用コンポーネント以外の既存の管理ファイルの修復・同期と、それに伴う commit は本書の各規則に従って行う。検索用コンポーネントの準備を明示 doctor に集約することを理由に、これらの管理責務を省略しない。
 
 ## [SPC-000129] 作業用配置先の存在保証
@@ -83,10 +85,10 @@ doctor は repo-root と処理対象 work-root に適用する。加えて、共
 
 完了判定では、次の両方を満たすことを確認する。
 
-- `git -C <対象root> ls-files -- .cmoc/gu` の出力が空である。
-- `git -C <対象root> check-ignore -q .cmoc/gu/.__cmoc_ignore_probe__` が成功する。
+- `git -C <対象root> ls-files -- .cmoc/gu` が成功し、出力が空である。
+- `.cmoc/gu` ディレクトリ自体が Git の無視対象である [DEC-000139]。実在するディレクトリに対し、末尾に `/` を付けず `git -C <対象root> check-ignore -q -- .cmoc/gu` で確認する。未作成なら空のディレクトリを用意してよい。管理ファイルは確認後に書き込む。
 
-後者の probe path は、将来作成されるファイルが git ignore 対象になることを確認するために使う。この probe のために実ファイルを作成する必要はない。
+個別の probe path や末尾に `/` を付けた path だけでは、`/.cmoc/gu/*` で子だけを無視し、`!/.cmoc/gu/report/` で一部を再び追跡可能にした状態も通り得る。この状態を合格にしない。
 
 ### [SPC-000134] 修復
 
@@ -176,7 +178,7 @@ doctor preprocess の後に作成する run worktree の初回同期にも、同
 
 `cmoc session join` にも同じ同期境界を適用し、entry 集合の同期は home を session 側で統合した後に行う。取り込み済みの session join の再開では doctor・同期を繰り返さない。未完了の session join がある worktree の通常の doctor は、保存した準備や確定済み成果を上書きせず、先に session join の復旧を求める。
 
-join 前の doctor preprocess は、refactor state の追跡状態と schema を検証し、entry 集合の同期を run 側での準備へ遅延する。`decision_apply` もこの対象に含む。session と run の独立した同期更新を避け、統合後の tree に一度集約するためである。
+join 前の doctor preprocess は、refactor state の追跡状態と schema を検証し、entry 集合の同期は取り込み元での統合後に一度だけ行う。`decision_apply` を含む編集 run の join では run 側、session join では session 側で同期する。
 
 同期・commit の順序、初回 no-op、および取り込み済みの復旧で再同期しない境界は、`{{cmoc-root}}/spec/app_spec/merge_conflict_resolution.md` の「共通の準備・取り込み・復旧」を正本とする。後処理だけを復旧する起動を通常同期の経路と誤認しないよう、同期に先立って対象 join の復旧情報を確認する。
 

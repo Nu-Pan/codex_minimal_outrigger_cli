@@ -43,7 +43,7 @@ active session context を必要とするサブコマンドは、次の条件を
 編集 run を開始する workload 固有コマンド、`cmoc session join`、および `cmoc session abandon` は、さらに次の共通事前条件を満たす。
 
 - `run.state` が `ready` である。
-- `{{cmoc-session-branch}}` 側の worktree に git 未コミット差分がない。
+- `{{cmoc-session-branch}}` 側の worktree と staging area のどちらにも未コミット差分がない [DEC-000008]。ステージ済みの変更だけが残る場合も開始しない。
 
 `ready` 初期化後の実行中または停止した invocation の扱いは、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「同時実行の境界」「join の失敗と復旧」に従い、復旧情報も確認する。
 
@@ -86,7 +86,7 @@ session の fork 元 branch であり、join 先でもある。`cmoc session for
 
 ### [SPC-000304] `session.last_joined_apply_fork_commit`
 
-その session の apply の追従対象差分の始点として保持する commit であり、session 新規作成直後の初期値は `null` とする。更新条件と保存する commit は、`{{cmoc-root}}/spec/app_spec/sub_command/decision_apply.md` の「join 後 hook」を正本とする。
+apply の両段階で共用する比較の始点 [SPC-000314]。初期値は `null` で、その間は session の分岐元 [SPC-000303] から比較する。取り込み成立後の更新条件は join 後 hook [SPC-000320] に従う。
 
 ## [SPC-000305] run field
 
@@ -115,7 +115,7 @@ active な編集 run の workload [SPC-000338] を表し、join と abandon は�
 
 ### [SPC-000309] `run.fork_commit`
 
-active run の `{{cmoc-run-fork-commit}}` であり、apply の追従対象差分の終点と run join の成果差分検査の始点に使用する。同じ run の join 準備・再試行でも不変とする。
+active run の分岐元 [SPC-000550] を保持する。形式修正・spec 同期で比較の終点が進んでも、join の準備や再試行を行っても、同じ run では変えない [DEC-000058]。
 
 ## [SPC-000310] 状態遷移
 

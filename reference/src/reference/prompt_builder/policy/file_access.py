@@ -10,12 +10,11 @@ from reference.request_builder.basic import FileAccessMode
 def build_file_access_policy(
     mode: FileAccessMode,
     path_context: AgentCallPathContext,
-) -> tuple[PlaceholderMap, SDHeader] | None:
+) -> tuple[PlaceholderMap, SDHeader]:
     """エージェントに伝えるファイルアクセス制限規定の文面を構築する。
 
     Returns:
-        共通 file access policy の placeholder 定義と文面。
-        `None` は、有効な mode に共通 file access policy が存在しないことだけを表す。
+        共通制限と作業別の制限を含む文面と、その placeholder 定義。
 
     NOTE
         保護対象は [DEC-000010]、作業ごとの読み書きの上限は [DEC-000006]、
@@ -32,12 +31,6 @@ def build_file_access_policy(
             #   調査系タスク、cmoc が書き込みを代行するケースで使われる想定
             mode_prohibit = [
                 "decision, reference, spec, realization は書き込み禁止",
-            ]
-        case FileAccessMode.REPO_WRITE:
-            # NOTE
-            #   リポジトリ書き込み可能
-            mode_prohibit = [
-                # decision, reference, spec, realization (つまり全部) が読み書き許可
             ]
         case FileAccessMode.DECISION_PLAN:
             # NOTE
@@ -77,12 +70,6 @@ def build_file_access_policy(
                 "decision, reference は書き込み禁止",
                 # spec, realization は読み書き許可
             ]
-
-        case FileAccessMode.NO_POLICY:
-            # NOTE
-            #   NO_POLICY は有効な mode であり、
-            #   共通 file access policy が空であることが正しい。
-            return None
         case _:
             raise ValueError(f"Invalid mode (mode={mode})")
     # 規定全体を構築して返す
@@ -95,15 +82,12 @@ def build_file_access_policy(
                 require=(
                     "ツールや他のエージェントに作業を依頼する場合も、この policy に従うこと",
                     # NOTE
-                    #   読み取り禁止区分 (e.g. `SPEC_WRITE`` なら realization は読み取り禁止) が明示しているのは `{{work-root}}` の中だけなので、
-                    #   `{{work-root}}` 外の経路を使えば読み取り禁止を迂回できてしまう。
-                    #   迂回を防ぐために、`{{work-root}}` 外の経路も読み取り禁止にする。
+                    #   別の worktree や履歴でも該当時点の区分を使う。
                     "`{{work-root}}` と対応するリポジトリのファイルは、取得経路を問わず、「参照先のツリー上での区分」に従って読み取り可否を判定すること",
                 ),
                 prohibit=(
                     # NOTE
-                    #   Codex の repo-write サンドボックスのアクセス制限をここで明言
-                    #   一時ディレクトリ系の規則を exception に書くのは、制限の迂回に使えてしまうのでダメ
+                    #   一時領域を保護対象や区分別の禁止より優先させない。
                     "`{{work-root}}`, `/tmp`, `$TMPDIR` いずれのツリー内でもない領域は書き込み禁止",
                     "`{{work-root}}/.git` ツリー内は書き込み禁止",
                     "Git metadata は配置先によらず変更禁止",
@@ -127,7 +111,8 @@ def build_file_access_policy(
                     "Structured Output を受け取った外部ツールによるファイル書き込みは、この policy の書き込み制限の対象外とする",
                 ),
                 supplemental=(
-                    "この policy は deny list で記述しており、禁止されていない読み書きは暗黙に許容される",
+                    "この policy で禁止されていない読み書きも、今回の作業の目的・範囲と各 tool の利用条件に従うこと",
+                    "`/tmp` と `$TMPDIR` は一時作業に使えるが、その中でも保護対象や区分別の制限は変わらない",
                 ),
             ),
         ),

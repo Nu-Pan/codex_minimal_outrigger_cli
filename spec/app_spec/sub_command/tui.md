@@ -32,9 +32,9 @@ cmoc は、ユーザーから与えられたプロンプトへ cmoc 固有の契
 
 - `build_tui_request` が返したパラメータを変更せずに使う。具体的な起動経路はバックエンドの規約に従う
 - 汎用 TUI の指示文と新規起動・再開のパラメータは、作業ごとの呼び出し [DEC-000022] に従う
-- 人間の依頼の範囲 [DEC-000038] で spec と realization を編集できる。decision・reference は読み取りに限る
+- 人間の依頼の範囲 [DEC-000038] で spec と realization を編集できる。実装だけの依頼では現行の spec に従い、仕様の見直しを含む場合だけ spec を編集する。decision・reference は読み取りに限る
 - spec の変更を伴う作業には見直しの判断基準 [SPC-000270] を適用する。実装だけを依頼された場合は現行の spec に従い、依頼の範囲を広げない [SPC-000269]
-- installed skill は任意の追加規定として利用してよいが、cmoc 固有契約と競合する場合は cmoc 固有契約を優先する
+- installed skill は作業の補助に使える。導入の有無や内容によって、依頼の範囲、権限、判断基準を変えない [DEC-000053]
 - 共通 feedback instruction、各 process の collector context、および accepted observation の保持は、`{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「feedback observation の収集」に従う
 - このサブコマンドの初回処理完了・応答完了と終了時の Windows toast 通知は、`{{cmoc-root}}/spec/app_spec/windows_toast_notification.md` の「TUI の通知境界」を正本とする
 

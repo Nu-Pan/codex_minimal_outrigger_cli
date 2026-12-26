@@ -18,7 +18,7 @@
 
 1. doctor preprocess を呼び出す
 2. prompt editor input の lifecycle に従って、ユーザーの依頼を受け取る
-3. main worktree で独立した非対話の形式検証・修正 [DEC-000003] を行う。依頼本文を渡さず、decision だけを読み書きする。検証 MCP の合格を確認できなければ調査へ進まない。会話の再開時には繰り返さない
+3. main worktree で独立した非対話の形式検証・修正 [DEC-000003] を行う。依頼本文を渡さず、decision だけを読み書きする。検証 MCP の合格 [SPC-000411] を確認できなければ調査へ進まない。会話の再開時には繰り返さない
 4. `build_decision_plan_request` で完全 prompt と調査・提案の初回 exec 用のパラメータを構築する
 5. 下記の「Codex CLI の起動」に従い、初回 exec の成功・終了を確認して同じ会話の TUI へ自動移行する
 
@@ -46,7 +46,7 @@
 - 調査結果は Codex CLI の TUI でユーザーへ回答する
 - 人間が editor input handoff を要求した場合の本文と回答の責務は、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「agent の責務と権限」に従う
 - 根拠とした decision・reference・spec の原文を特定し、人間が固定した要求とエージェントが補った仕様を区別する [SPC-000265]
-- エージェントが補った仕様の見直し [SPC-000270] だけで目的を達成できる場合は、その理由と影響を示す。人間がその条件を今後も固定したい場合は decision・reference の編集案を示す
+- エージェントが補った仕様の見直し [SPC-000270] だけで目的を達成できる場合は、人間による変更が不要な理由と影響を示す。人間がその条件を今後も固定したい場合は decision への追加と必要な委任を提案する
 - 初回の指示文で、調査結果と編集案の自然言語部分は原則として日本語で回答するよう指定する [DEC-000130]。識別子、パス、コマンド、ログ原文、引用は元の表記を保ってよい
 - 調査・提案の初回 exec と TUI はいずれも読み取り専用とし、realization は読まない。提案した変更を実行しない [DEC-000006]
 - 一時作業領域の利用は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「一時作業領域」に従う

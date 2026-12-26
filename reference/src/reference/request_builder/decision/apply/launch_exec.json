@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "report"],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["completed", "incomplete"],
+      "description": "比較に成功し、反映と必要な確認・検証をすべて終えた場合は completed。変更不要と確認できた場合を含む。差分取得の失敗、未反映、必要な検証の未実施・不合格などがあれば incomplete。"
+    },
+    "report": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "反映の結果と実際に行った確認・検証の根拠を原則日本語で記す。変更しなかった場合はその理由を、未完了の場合は残った範囲と理由を含める。識別子、パス、コマンド、ログ原文、引用は元の表記でよい。"
+    }
+  }
+}

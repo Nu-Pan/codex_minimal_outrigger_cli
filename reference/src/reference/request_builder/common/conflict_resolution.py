@@ -80,7 +80,7 @@ def build_merge_conflict_resolution_request(
                     "許された操作と適用される規定の範囲内で解決不能な場合、未解消のままで良い",
                 ),
                 supplemental=(
-                    "マージ結果に求める状態が realization policy と競合する場合は、この規定を優先する",
+                    "マージ結果に求める状態が realization policy と競合する場合も、独立した部分成果は残すこと。完了できなかった検証は範囲と理由を報告し、要求や仕様を緩めて解決済みと扱ってはいけない",
                 ),
             ),
             SDPolicy(

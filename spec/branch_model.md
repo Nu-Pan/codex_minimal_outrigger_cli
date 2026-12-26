@@ -31,7 +31,7 @@ cmoc は、人間が作業する session と、そこから隔離して成果物
 - `{{cmoc-managed-branch}}` の作成元 commit から `HEAD` までの commit 上で起きたこと
 - working tree または staging area で起きていること
 
-削除済み file は対象から除外する。rename は rename 後の path を対象とする。
+現在のファイルを列挙する場合は、削除済みのものを除き、移動後のパスを使う。差分の検査 [SPC-000343] や apply の比較 [SPC-000314] では、削除・移動前のパスと区分も確認する。
 
 ### [SPC-000544] `{{cmoc-session-branch}}`
 
@@ -70,7 +70,8 @@ no-op join ではこの commit は存在せず、state または report では `
 
 - `{{cmoc-run-branch}}` の分岐元 commit である。
 - run 開始時点の `{{cmoc-session-branch}}` HEAD である。
-- apply の追従対象差分の終点、run join 時の差分検査、および run report は、この名前を一貫して使用する。
+- run join の差分検査の始点 [SPC-000349] と、条件を満たした apply の取り込み後に保存する次回の比較基点 [SPC-000320] に使う。
+- 今回の apply の比較は、spec 同期では形式修正の確定後、realization 追従では spec 同期の確定後までを対象とする [SPC-000314]。変更がなく同じ commit が終点を兼ねる場合も、分岐元と終点の役割を区別する。
 
 ### [SPC-000551] `{{cmoc-run-join-commit}}`
 

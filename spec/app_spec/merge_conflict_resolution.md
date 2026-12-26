@@ -2,7 +2,7 @@
 
 ## [SPC-000254] 目的と適用範囲
 
-`cmoc run join`、編集 run を作る workload の自動 join、および `cmoc session join` は、取り込み元で統合と本書に定める機械検査を終えてから、その結果を取り込み先へ確定する。通常の Git merge を先に試み、内容の競合があれば追加フラグなしで agent に統合を委ねる。agent は両 branch の両立可能な変更を保持し、必要な付随修正を含め、可能な限り競合を解消して検証・テストに合格する状態を目指す。
+`cmoc run join`、編集 run を作る workload の自動 join、および `cmoc session join` は、取り込み元で統合と本書に定める機械検査を終えてから、その結果を取り込み先へ確定する。通常の Git merge を先に試み、編集可能と確認した内容の競合があれば追加フラグなしで agent に統合を委ねる。agent は両 branch の両立可能な変更を保持し、必要な付随修正を含め、可能な限り競合を解消して検証・テストに合格する状態を目指す。
 
 本書は、join の準備・取り込み・復旧、および競合解消の共通判断基準と責務を所有する。両 join はこれらを一つの共通実装で扱い、コマンド側は対象の決定、固有の事前条件、state 更新、post-join、および資源回収を担当する。汎用 Git merge wrapper、新しい人間意図の決定、または元の workload の権限拡大を目的としない。コマンド固有の契約は次の正本に従う。
 
@@ -46,7 +46,7 @@ merge commit の確定、または no-op 成立の記録が、取り込み前後
 
 agent は両 commit の共通祖先以降の変更と進行中の競合状態を基本的な根拠とし、解消の過程で必要と判断した変更・ファイルを追加の根拠にしてよい。両 branch の両立可能な変更をマージ結果に保持し、可能な限り多くの競合を解消する。
 
-妥当な解決方法が複数ある場合は一つを選ぶ。解消に必要なら、両 branch の元の内容をそのまま残さずに書き直してよい。関連ファイルの組み直し、rename・削除、テストの調整、および初期の競合一覧にないファイルの付随編集も、必要に応じて行ってよい。
+編集を許された競合について、妥当な解決方法が複数ある場合は一つを選ぶ。解消に必要なら、両 branch の元の内容をそのまま残さずに書き直してよい。関連ファイルの組み直し、rename・削除、テストの調整、および初期の競合一覧にないファイルの付随編集も、必要に応じて行ってよい。
 
 spec の見直し [SPC-000270] は、両側の変更の統合に必要な範囲に限る。統合後の realization には、統合後の spec を適用する [SPC-000269]。
 
@@ -63,9 +63,12 @@ agent は、調査、内容の統合、および可能な範囲での検証を�
 cmoc は次の管理処理を担当する。
 
 - 各 join の事前条件を検査し、merge 前の両 branch の HEAD と初期の競合状態を把握する。
+- agent call や競合の staging に先立ち、共通祖先・両 branch・作業ツリーの対応を調べる。移動・削除前のパスと Git が生成した一時パスの元も含め、競合を構成する各ファイルを元の区分と編集先の両方で判定する [DEC-000060]。
+- cmoc が扱う refactor state を除き、競合に decision・reference などの編集禁止対象が含まれる場合や、元の対応・区分を特定できない場合は、その時点で準備を止める。片側の採用や一括 staging をせず、パスと理由を記録して復旧する [SPC-000258]。競合しない人間の変更は統合する [DEC-000127]。
 - 内容の競合を解消する agent call を直列に実行し、call の終了状態を確認して回答を保存する。文書検索の提供は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「文書検索 MCP」に従う。
 - refactor state の競合を解消する。refactor state は agent の直接編集対象にせず、この管理物だけが競合した場合は内容解消用 agent call を必要としない。
-- 初期の競合 path に限定せず、付随する追加・変更・rename・削除も staging する。staging 後に unmerged entry と変更されたテキストの conflict marker が残っていないことを確認して merge commit を作成する。
+- agent の編集前後を照合し、初期の競合と付随する追加・変更・rename・削除のすべてで編集範囲を検査する。許可外の変更があれば staging せず停止する。検査に合格した付随編集も含めて staging する。
+- staging 後に unmerged entry と変更されたテキストの conflict marker が残っていないことを確認して merge commit を作成する [DEC-000084]。開始・共通祖先・終了のマーカーは一つだけ残った場合も検出する。Markdown の見出しにも使う `=======` の一行だけで競合とは判定しない。
 - 各 join の state 更新、生成物の同期、report、および cleanup を行う。
 
 staging、commit、merge の開始・中止、branch・worktree 操作、および cmoc の管理 state の更新は cmoc が担当する。agent のファイル編集だけでは Git index の unmerged entry は解消されないため、内容の編集と cmoc による staging 後の確認を区別する。
@@ -80,7 +83,7 @@ cmoc の差分検証は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の
 
 各 join を行った最外側の invocation の primary report から、次を読み取れるようにする。自動 join 用の primary report は別に作らない。
 
-- 統合した両 commit と初期の競合。
+- 統合した両 commit と初期の競合。変更と削除が衝突するなど、作業ツリーにマーカーが現れず、内容を編集しなくても staging で未統合状態が消える場合も、当初の競合の種類と確定した内容または削除を追跡できるようにする。
 - agent call の実行状態、回答原文、および call log。未実行や出力がない場合はその状態。
 - cmoc が観測した付随編集の対象。rename・削除と、初期の競合一覧外の編集を含む。
 - cmoc の機械検査、commit、取り込み、state、復旧、および cleanup の結果と、失敗時に確認できた理由。
@@ -109,11 +112,13 @@ run join の source は基準 session HEAD、target は差分検査と必要な�
 | 状況 | 確認する結果 |
 |---|---|
 | 通常の内容競合 | 追加フラグなしで agent が両立可能な変更を統合し、可能な範囲で検証する。cmoc は固定回答形式を要求せず、機械検査後に確定する。 |
-| rename・削除を伴う競合 | agent は関連内容を含めて統合し、cmoc が rename・削除を含め staging する。 |
+| 許可範囲の rename・削除を伴う競合 | agent は関連内容を含めて統合し、cmoc が rename・削除を含め staging する。 |
+| 移動元が decision・reference または不明の競合 | 現在のパスが spec・realization でも、マーカーの有無や `--force-resolve` の指定にかかわらず、解消を委ねず取り込みを止める。 |
 | 初期の競合一覧外に必要な修正がある | agent がアクセス境界内で付随編集し、cmoc が観測した対象を記録する。一覧外という理由だけで拒否しない。 |
 | 内容の編集後に管理物の競合や staging 待ちの unmerged entry が残る | cmoc が管理物と staging を処理し、その後に残る unmerged entry と conflict marker を検査する。 |
-| run 開始後に session 側の decision・reference・spec または realization が commit 済みである | run 側で統合し、session 由来の変更を workload の想定外差分として拒否・revert しない。元の workload の禁止対象検査と、競合解消 agent のアクセス境界は維持する。 |
+| run 開始後に session 側で競合しない decision・reference・spec または realization の変更が commit 済みである | run 側で統合し、session 由来の変更を workload の想定外差分として拒否・revert しない。元の workload の禁止対象検査と、競合解消 agent のアクセス境界は維持する。 |
 | feedback の判定入力が統合で変わる | 共通の内容統合と取り込みを完了する。cmoc が入力変化を検出し、当該 report cut の公開を保留する。判定記録と入力を保持して次回 report の再確認へ回す。 |
+| 編集範囲内の変更と削除が衝突し、作業ツリーの内容が変わらずに staging された | マーカーや未統合項目が残らなくても、どちらの変更が結果に残ったかを報告から確認できる。機械検査の合格だけで agent が意図して選んだとは扱わない。 |
 | 両 branch の相反する変更を解決できない | agent は未解消を最終回答で報告し、可能な範囲の部分成果を未コミットで残す。 |
 | 回答に未解消・検証不足が記載されている、または回答が空である | 回答本文から受理可否を判定しない。call が正常終了し、機械検査に合格した場合は取り込む。 |
 | call、機械検査、または取り込み前の管理操作が失敗する | 両 join とも、安全な復旧を確認して準備変更だけを取り消し、元の成果と取り込み先の既存変更を保持する。取り込み確定後は結果を保持し、後処理だけを再開する。 |

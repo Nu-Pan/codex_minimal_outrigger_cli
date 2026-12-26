@@ -1,7 +1,7 @@
 """decision の形式検証 MCP tool の公開定義。
 
 検証処理と stdio server は、この定義を直接利用する realization として実装する。
-cmoc の事前検証と MCP からの再検証では、同じ検証処理を使用する。
+初回の検証と修正後の再検証には、同じ MCP tool を使用する。
 """
 
 VALIDATION_MCP_SERVER = "cmoc_decision_validation"

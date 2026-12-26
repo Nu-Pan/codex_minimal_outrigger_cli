@@ -146,15 +146,10 @@ def build_complete_prompt(
             fundamental_policy_prompt,
             build_editor_input_handoff_policy(),
         )
-    file_access_policy_result = build_file_access_policy(
-        file_access_mode,
-        path_context,
+    _append(
+        fundamental_policy_prompt,
+        build_file_access_policy(file_access_mode, path_context),
     )
-    if file_access_policy_result is not None:
-        _append(
-            fundamental_policy_prompt,
-            file_access_policy_result,
-        )
     _append(fundamental_policy_prompt, build_fundamental_policy())
     if routing_policy:
         _append(

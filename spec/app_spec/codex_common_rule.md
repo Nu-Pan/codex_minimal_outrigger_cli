@@ -132,17 +132,15 @@ sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_m
 
 #### [SPC-000017] 共通制限と mode 別の追加制限
 
-agent による `{{work-root}}/.agents` ツリー内の直接編集は、file access mode にかかわらず禁止する [DEC-000010]。
+すべての mode で作業先の保護対象 [DEC-000010] に共通制限を適用する。
 
-`NO_POLICY` 以外の全 file access mode には、次の共通制限を適用する。
-
-- `{{work-root}}` ツリー外への書き込みを禁止する。
-- `{{work-root}}/.git`、`{{work-root}}/.codex`、および `{{work-root}}/.cmoc` ツリー内の書き込みを禁止する。
+- `{{work-root}}` の外への直接書き込みは、一時作業領域 [SPC-000018] に限る。
+- `{{work-root}}/.git`、`{{work-root}}/.agents`、`{{work-root}}/.codex`、および `{{work-root}}/.cmoc` ツリー内の書き込みを禁止する。
 - Git metadata は配置先によらず変更を禁止する。
 - `AGENTS.md` の書き込みを禁止する。
 - `{{work-root}}/memo` の読み書きを禁止する。
 
-`NO_POLICY` 以外の各 mode は、共通制限に次の制限を追加する。
+作業別の制限 [DEC-000006] に対応する mode は次の六つとする。
 
 | file access mode | 追加制限 |
 |---|---|
@@ -152,13 +150,10 @@ agent による `{{work-root}}/.agents` ツリー内の直接編集は、file ac
 | `SPEC_WRITE` | decision・reference の書き込みと realization の読み書きを禁止する。 |
 | `REALIZATION_WRITE` | decision・reference・spec の書き込みを禁止する。 |
 | `SPEC_AND_REALIZATION_WRITE` | decision・reference の書き込みを禁止する。 |
-| `REPO_WRITE` | 追加の制限を設けない。 |
-
-`NO_POLICY` は、共通 file access policy が存在しない有効な特殊 mode とする。必要な instruction は個別の `AgentCallParameter` builder がすべて構築する。
 
 #### [SPC-000018] 一時作業領域
 
-`NO_POLICY` 以外の agent call では、共通 file access policy の例外として `/tmp` と `$TMPDIR` のツリー内の読み書きを許可し、一時作業領域として使ってよい。例外の優先関係は、本書の「SDPolicy の例外」に従う。
+読み取り専用の作業を含め、`/tmp` と `$TMPDIR` を一時作業に使える。作業先がその下にある場合も、保護対象と区分別の制限は維持する [DEC-000093]。
 
 一時作業領域を、禁止・制限事項の迂回に使ってはならない。
 
@@ -170,9 +165,7 @@ agent が直接読む場合、`{{work-root}}` ツリー外であることだけ�
 
 #### [SPC-000020] prompt の構築と sandbox との関係
 
-`build_file_access_policy` の結果は、共通 file access policy の有無を表す。戻り値の型、不在値、各 mode の文面は直接アクセスの制限と例外 [DEC-000021] に従う。一時作業領域の例外は制限と同じ policy 内で表現する。
-
-共通 file access policy を完全 prompt に組み込む条件は、プロンプトの組み立て [DEC-000020] の `build_complete_prompt` に従う。
+完全 prompt には、すべての mode で `build_file_access_policy` が返す共通制限、作業別の制限と例外 [DEC-000021] を組み込む [DEC-000020]。
 
 path ごとの読み書き可否などの詳細な制限を sandbox に反映しようとしてはならない。詳細なファイルアクセス制限がプロンプトだけで指示され、sandbox では強制されないことを許容する。
 
@@ -204,7 +197,7 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 仕様にない検証の追加によって、正常な作業が停止することを防ぐ。
 
 - cmoc が agent call の差分を機械的に検証するのは、各処理が明示的に求める条件に限る [DEC-000054]。
-- ファイルアクセス制限や agent の作業範囲の指示だけを根拠に、差分の検証、受理拒否、またはリカバリ処理を追加してはならない。
+- 読み書きや作業範囲の指示だけを根拠とする違反判定・受理拒否・自動復旧と、そのための設定は設けない [DEC-000110]。編集 run の処理単位ごとの検査 [SPC-000343] は行う。
 
 本節は、agent 自身が守るファイルアクセス制限を緩和せず、通常の実装修正やテスト実行一般を新たに禁止しない。
 
@@ -336,6 +329,14 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 - handoff instruction の文面は依頼の引き渡し [DEC-000021] に従う
 - 有効な各 Codex process について、cmoc の起動・呼び出し管理経路が、実際の送信元情報を MCP の呼び出し元コンテキストへ供給する。情報の意味と process 間の分離 [SPC-000186]、送信元情報の構造 [DEC-000023] に従う
 - 各 process の起動前に、その process の Codex call ID の確保、MCP への送信元情報の供給、および `{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「handoff 送信元情報の記録」に従う記録と flush を完了する。ログの対応付けと MCP への供給には同じ実際の値を使い、別の call の ID を代用せず、当該 process の起動時に別の ID を再発行しない
+
+## [SPC-000411] decision の形式検証 MCP
+
+- `AgentCallParameter.enable_decision_validation_mcp` [DEC-000020] を有効にするのは plan・apply の形式検証・修正 [DEC-000003] だけとする。回復後も同じ作業先を使う。提案・対話・同期など別の呼び出しには引き継がない。
+- 起動管理側は検証 tool の公開定義 [DEC-000023] に従って local stdio MCP を提供する。plan では main、apply では run の worktree に対象を固定する。利用者の同名 server 設定や tool の入力で検証先を変更できないようにする。
+- 初回も修正後もエージェントが検証 MCP を呼び出す。cmoc はこの呼び出しに属する最後の検証結果を、検証対象となった decision 全体のパスと内容に対応付けて確認する。保存済みの最終状態と一致し、結果が出力 schema に適合し、合格条件 [DEC-000003] を満たす場合だけ次へ進む。
+- 未実行、通信・検査の失敗、違反の残存、検証後の追加・削除・変更、結果と対象の対応が不明な場合はいずれも未完了とする。以前の合格、CLI の正常終了やエージェントの申告で代用しない。検証は決定内容の妥当性や参照意図の保存を保証しない。
+- 未完了の理由と判明した問題箇所を記録して人間に示す。plan は途中の修正を残し [DEC-000121]、apply は失敗した単位の取り消し規則 [DEC-000132] に従う。
 
 ## [SPC-000034] 文書検索 MCP
 
