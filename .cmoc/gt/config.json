@@ -7,48 +7,52 @@
       }
     },
     "agent_calls": {
+      "spec_edit": {
+        "model_provider": "openai",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "max"
+      },
       "realization_edit": {
         "model_provider": "openai",
         "model": "gpt-6.1-sol",
         "reasoning_effort": "xhigh"
       },
-      "build_session_join_conflict_resolution_parameter": {
+      "build_merge_conflict_resolution_request": {
         "model_provider": "openai",
         "model": "gpt-6-astra",
         "reasoning_effort": "max"
       },
-      "build_oracle_investigation_launch_tui_parameter": {
+      "build_decision_plan_request": {
         "model_provider": "openai",
         "model": "gpt-6-astra",
         "reasoning_effort": "max"
       },
-      "build_oracle_edit_main_launch_exec_parameter": {
-        "model_provider": "openai",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "max"
-      },
-      "build_feedback_normalize_issue_parameter": {
+      "build_decision_format_request": {
         "model_provider": "openai",
         "model": "gpt-6.1-sol",
         "reasoning_effort": "max"
       },
-      "build_tui_launch_tui_parameter": {
-        "model_provider": "openai",
-        "model": "gpt-6-astra",
-        "reasoning_effort": "max"
-      },
-      "build_primary_report_review_parameter": {
+      "build_feedback_issue_normalization_request": {
         "model_provider": "openai",
         "model": "gpt-6.1-sol",
         "reasoning_effort": "max"
       },
-      "build_quota_availability_probe_parameter": {
+      "build_tui_request": {
+        "model_provider": "openai",
+        "model": "gpt-6-astra",
+        "reasoning_effort": "max"
+      },
+      "build_primary_report_review_request": {
+        "model_provider": "openai",
+        "model": "gpt-6.1-sol",
+        "reasoning_effort": "max"
+      },
+      "build_quota_availability_probe_request": {
         "model_provider": "openai",
         "model": "gpt-6-luna",
         "reasoning_effort": "low"
       }
-    },
-    "num_try_falv_recovery": 1
+    }
   },
   "document_search": {
     "chunk_tokens": 512,

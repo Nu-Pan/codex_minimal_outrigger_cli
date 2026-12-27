@@ -183,7 +183,7 @@ Git 操作は人間が行い、スクリプトは commit、stash、branch 切替
 
 `move` は directory の rename を行う。既存の移設先を上書き・merge せず、全組合せを確認してから開始する。移設前の fingerprint を `transition/work/move.json` に保存し、内容、path、permission、空 directory の一致を確認する。移設元に含まれる通常ファイルは ignored なものも保持する。
 
-symlink、特殊ファイル、Git metadata 等の保護対象が tree にあれば停止する。`reference/test` は空の場合だけ除去できる。内容がある場合や oracle 直下に他の材料がある場合は、人間が行き先を決め、スクリプトと手順を更新してから進める。
+symlink、特殊ファイル、Git metadata 等の保護対象が tree にあれば停止する。移設元の `oracle/test` と移設先の `reference/test` は空の場合だけ除去できる。どちらかに内容がある場合や oracle 直下に他の材料がある場合は、人間が行き先を決め、スクリプトと手順を更新してから進める。
 
 `move` は一つずつ rename するため、複数 tree 全体を一括で原子的に切り替える処理ではない。中断した場合はファイルを編集せず、同じ `move` を再実行する。receipt と一致する移設済み部分を認識し、残りだけ進める。receipt の破損、両側にファイルがある状態、移設開始後の内容変更は停止理由になる。receipt を削除して無理にやり直さない。
 

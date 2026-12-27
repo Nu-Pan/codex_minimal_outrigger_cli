@@ -18,6 +18,7 @@ from markdown_it.token import Token
 
 # receipt と旧パスの解釈に使うため、移設後も移設元の名前を保持する。
 _MOVES = {"oracle/src": "reference/src", "oracle/doc": "spec"}
+_UNMAPPED_TEST_DIRS = ("oracle/test", "reference/test")
 _RECEIPT = "transition/work/move.json"
 _ID = re.compile(r"\[(DEC|SPC)-([^\]\s]+)\]")
 _HEADING_ID = re.compile(r"^\[(DEC|SPC)-([^\]\s]+)\](?:\s|$)")
@@ -110,17 +111,19 @@ def _fingerprint(directory: Path) -> str:
     return digest.hexdigest()
 
 
-def _check_unmapped_oracle(root: Path) -> None:
-    # reference/test 等を暗黙に別の所有区分へ割り当てない。
+def _check_unmapped_sources(root: Path) -> None:
+    # 移設元と移設先の test はどちらも移設対象外。空であることを移設前に確認する。
+    for relative in _UNMAPPED_TEST_DIRS:
+        path = _path(root, relative)
+        if path.exists() and _entries(path):
+            raise MigrationError(f"No migration destination is defined for: {path}")
     oracle = _path(root, "oracle")
     if not oracle.exists():
         return
     if not oracle.is_dir():
         raise MigrationError(f"Expected a directory: {oracle}")
     for child in oracle.iterdir():
-        if child.name in {"src", "doc"}:
-            continue
-        if child.name == "test" and not _entries(child):
+        if child.name in {"src", "doc", "test"}:
             continue
         raise MigrationError(f"No migration destination is defined for: {child}")
 
@@ -148,7 +151,7 @@ def _load_receipt(root: Path) -> dict[str, str] | None:
 
 def _move_plan(root: Path) -> tuple[dict[str, str], list[tuple[Path, Path]]]:
     # 全組合せの確認が終わるまで、directory 作成も rename も行わない。
-    _check_unmapped_oracle(root)
+    _check_unmapped_sources(root)
     receipt = _load_receipt(root)
     fingerprints: dict[str, str] = {}
     pending: list[tuple[Path, Path]] = []
@@ -197,7 +200,7 @@ def _move(root: Path) -> None:
             raise MigrationError(f"Destination appeared during move: {target}")
         target.parent.mkdir(parents=True, exist_ok=True)
         source.rename(target)
-    for relative in ("reference/test", "oracle"):
+    for relative in (*_UNMAPPED_TEST_DIRS, "oracle"):
         path = _path(root, relative)
         if path.is_dir() and not any(path.iterdir()):
             path.rmdir()
