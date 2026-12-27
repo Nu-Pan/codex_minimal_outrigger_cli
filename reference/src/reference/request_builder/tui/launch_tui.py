@@ -52,9 +52,11 @@ def build_tui_request(
             - このセッションの各規定に反しない範囲で、{original_prompt_block.ref_tag} の要求を満たすこと
             """,
             scope="""
-            - 作業範囲はユーザーの依頼に従い、各規定を根拠に広げてはいけない
+            - 入力と対話で受けた依頼の範囲で作業すること。各規定を根拠に範囲を広げてはいけない
+            - 依頼を decision の変更として扱わず、人間が固定した要求と両立しない部分は変更を見送り、理由を示すこと
             - 未コミットの変更があれば、依頼に関係のない変更を残し、今回の作業で加えた変更と区別すること
             - 実装だけを依頼された場合は現行の spec に従うこと。仕様の見直しを依頼された範囲でのみ、decision の要求を保って spec を編集してよい
+            - spec だけの変更を依頼された場合は realization を変更せず、実装への影響や残る確認事項を報告すること
             - reference integrity policy、spec policy、realization policy は、その作業範囲内で適用すること
             """,
             file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,

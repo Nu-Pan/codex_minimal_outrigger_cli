@@ -16,10 +16,10 @@ editor input handoff は、別の prompt editor input で待機中の editor inp
 
 ### [SPC-000171] 共通仕様
 
-- prompt editor input の writer 境界と最終読み取りは、`{{cmoc-root}}/spec/app_spec/prompt_editor_input.md` の「ファイルの役割」と「editor input の確定手順」を正本とする。
+- 本文ファイルへの書き込みは段階ごとの役割 [SPC-000282]、最終読み取りは入力確定手順 [SPC-000285] に従う。
 - agent は editor input file を直接編集しない [SPC-000016]。handoff MCP によるガイドの取得と本文の上書きには、読み書きの責任分界 [SPC-000021] と本書の利用条件を適用する。
-- 初回 exec と TUI での提供判断と初回 prompt への handoff instruction の注入は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「editor input handoff MCP の準備」を正本とする。接続の共通契約は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「editor input handoff MCP」に従う。
-- 送信元情報の記録と保存済みログへの到達は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「handoff 送信元情報の記録」を正本とする。
+- 初回 exec と TUI での提供判断と初回 prompt への指示の組み込みは引き渡し用 MCP の準備 [SPC-000080]、接続は共通契約 [SPC-000033] に従う。
+- 送信元情報と保存済みログの対応を記録する [SPC-000120]。
 
 ### [SPC-000172] ガイドと instruction
 
@@ -45,19 +45,19 @@ handoff instruction は、利用条件、ガイド取得から送信までの手
 
 ## [SPC-000175] handoff target
 
-- prompt editor input は、editor input file と handoff ガイドファイルの生成後かつ editor の起動前に、新しい target ID を発行して target を登録し、その ID を人間へ表示する。書式と採番は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」に従う。
-- target は登録から無効化まで同じ target ID を保持して active とし、受信先の実行 ID、editor input file、および本書の「handoff ガイド」で定めるファイルを対応付けて保持する。実行 ID は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」に従う。
-- target は editor の待機中だけ submission を受け付ける。
-- editor から処理が戻った後は、次の順に処理する。
+- prompt editor input は、editor input file と handoff ガイドファイルの生成後かつ editor の起動前に、新しい target ID を発行して target を登録し、その ID を人間へ表示する。共通 ID の書式 [SPC-000249]、プレフィックス [SPC-000250]、採番規則 [SPC-000251] に従う。
+- target は登録から無効化まで同じ target ID を保持して active とし、受信先の実行 ID [SPC-000089]、editor input file、ガイドファイル [SPC-000176] を対応付けて保持する。
+- target は editor の起動に成功し、終了を待っている間だけ submission を受け付ける。登録だけでは上書きを受け付けない。
+- 待機終了時は以下を順に行う。登録後に起動できなかった場合や異常終了・待機の取消時も手順 3 まで行う [DEC-000074]。
     1. submission の新規受付を停止する。
     2. 受付済みの submission を完了させる。
-    3. target を無効にし、handoff ガイドファイルを削除する。
-    4. editor input file を最終読み取りする。
+    3. target を無効にし、今回作成した handoff ガイドファイルを削除する。
+    4. 正常終了と手順 3 までの完了を確認した場合だけ、入力確定手順 [SPC-000285] に従って本文を検証し、最終読み取りする。
 - target の登録、routing、および handoff ガイドの保持は一時的な runtime state とする。target 一覧、handoff 履歴、永続的な active state、および排他的 editor lock は設けない。
 
 ## [SPC-000176] handoff ガイド
 
-handoff ガイドは、受信先へ依頼を作成するための Markdown 文書とする。使い方、記入の目安、およびその受信先の完全 prompt の雛形を含め、受信側の作業範囲・制約・入力位置を確認できるようにする。受信先の完全 prompt skeleton の構築は、`{{cmoc-root}}/spec/app_spec/prompt_editor_input.md` の「構築定義の参照」に従う。
+handoff ガイドは、受信先へ依頼を作成するための Markdown 文書とする。使い方、記入の目安、およびその受信先の完全 prompt の雛形を含め、受信側の作業範囲・制約・入力位置を確認できるようにする。雛形の構築 [SPC-000281] 後、ガイドは新規作成する。既存のガイドと衝突した場合はそれを変更・削除せず、target の登録前に停止する。
 
 cmoc は、受信先の完全 prompt skeleton を `build_editor_input_handoff_guide` へ渡し、生成結果を editor input file と独立した handoff ガイドファイルへ保存する。ガイドを editor input file の初期値へ埋め込まず、送信元の設定から別の雛形を再構築しない。ガイドファイルの文面は、handoff による上書きや人間による editor input file の編集に伴って変更せず、target の有効期間中に取得可能とする。
 
@@ -77,7 +77,7 @@ target の探索・一覧、現在編集中の本文の読み取り、汎用 fil
 ### [SPC-000179] 上書き
 
 - tool input には、人間が提示した target ID と、input schema に従った項目別の内容を指定する。送信元情報と完成済み Markdown 全文は入力項目に含めない。
-- cmoc は、`{{cmoc-root}}/spec/app_spec/prompt_editor_input.md` の「editor input の確定手順」で定めるファイル検証を、上書きのたびにも行う。条件を満たさない場合は上書きせず、失敗を返す。
+- cmoc は、入力確定手順でのファイル検証 [SPC-000285] を上書きのたびにも行う。条件を満たさない場合は上書きせず、失敗を返す。
 - MCP は input schema に適合する入力と、呼び出し元の送信元情報を使い、本書の「本文の生成」に従って本文を構築する。参照情報は本書の「参照情報」に従って型付きの値へ変換する。入力・参照情報・target・送信元情報の検証または本文生成に失敗した場合は上書きせず、失敗を返す。
 - accepted submission は生成した本文で editor input file 全体を置換する。同じ target への accepted submission は直列化し、最後に適用した内容を残す。
 - `overwrite` は上書きが完了した場合だけ成功を返す。この成功は、受信先の入力確定を意味しない。
@@ -130,7 +130,7 @@ MCP はファイルパスが指定された場合だけ文字列を `Path` に�
 送信元情報は、handoff を行う Codex process と、それを起動した cmoc の実行を識別する次の値とする。対象は、本書の「概要」で定める初回 exec と対話 TUI に限る。
 
 - 送信元のサブコマンド名
-- `{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」で定める、送信元の `{{execution-id}}`
+- 送信元の実行 ID [SPC-000089]
 - 送信元 Codex process に対応する既存の Codex call ID
 - 対応する診断用サブコマンドログのフルパス
 
@@ -142,7 +142,7 @@ cmoc は実際の呼び出しに付与・保持する値を、送信元 Codex pr
 
 並行する Codex process 間でコンテキストを取り違えず、同じ送信元 TUI process の各 turn では、その process に対応する実行情報を使用する。受信先 target の情報から送信元を推定せず、target ID と送信元の識別子を相互に代用しない。必要な送信元情報を取得できない場合は、推測・捏造で補わず handoff の失敗を返す。
 
-起動・呼び出し管理経路からの供給と準備順序は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「editor input handoff MCP」に従う。内部 transport や module の分割は、本書の責務と lifecycle を満たす範囲で実装に委ねる。
+起動・呼び出し管理経路からの供給と準備順序は、引き渡し用 MCP の共通契約 [SPC-000033] に従う。内部 transport や module の分割は、本書の責務と lifecycle を満たす範囲で実装に委ねる。
 
 ## [SPC-000187] non-goal
 

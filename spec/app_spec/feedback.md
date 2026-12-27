@@ -96,7 +96,9 @@ feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema�
 
 primary report の重要事項確認は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「重要事項確認用 call」に従い、掲載済み本文から注意点を抽出する。新しい問題の探索・報告とは区別し、その抽出結果や確認未完了を observation・issue・remediation result へ変換しない。既存の allowlist rule による call の機械的診断は、この抽出結果とは区別する。
 
-realization の作業で見つけた仕様自体の問題にも、観測時点の報告基準 [SPC-000209] を適用する。例えば、実装が spec どおりでも spec が decision と矛盾し、観測元に spec の編集権限がないなら、その矛盾を報告できる。後で spec を直せる場合にまで人間の対応を求めない [DEC-000136]。
+realization の作業で見つけた仕様自体の問題にも、観測時点の報告基準 [SPC-000209] を適用する。例えば、実装が spec どおりでも spec が decision と矛盾し、観測元に spec の編集権限がないなら、その矛盾を報告できる。
+
+参照が切れていた場合も、現在の要求を原文で確かめ、spec の修正で解決できるかを判断する。観測元で直せなかったことだけで人間の対応を求めない [DEC-000136]。要求を特定できない場合は参照先を推測せず、人間の対応が必要な根拠がある場合と判定材料が不足する場合を区別する [DEC-000014]。
 
 accepted observation は、TUI の終了、ユーザー中断、または Codex process の異常終了にかかわらず保持する。本命成果物の commit または rollback と連動させない。
 

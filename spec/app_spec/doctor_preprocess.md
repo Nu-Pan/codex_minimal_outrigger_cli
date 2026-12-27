@@ -88,6 +88,8 @@ doctor は repo-root と処理対象 work-root に適用する。加えて、共
 - `git -C <対象root> ls-files -- .cmoc/gu` が成功し、出力が空である。
 - `.cmoc/gu` ディレクトリ自体が Git の無視対象である [DEC-000139]。実在するディレクトリに対し、末尾に `/` を付けず `git -C <対象root> check-ignore -q -- .cmoc/gu` で確認する。未作成なら空のディレクトリを用意してよい。管理ファイルは確認後に書き込む。
 
+実行 ID の発行 [SPC-000089] は前処理より先に行う。採番状態の保存 [SPC-000251] や診断ログの作成 [SPC-000116] でも、確認前の `.cmoc/gu` に書き込まない。
+
 個別の probe path や末尾に `/` を付けた path だけでは、`/.cmoc/gu/*` で子だけを無視し、`!/.cmoc/gu/report/` で一部を再び追跡可能にした状態も通り得る。この状態を合格にしない。
 
 ### [SPC-000134] 修復
@@ -109,7 +111,8 @@ agent が書き込めない `.agents` は、doctor preprocess があらかじめ
 ### [SPC-000137] 修復
 
 - `{{work-root}}/.agents` が存在しなければ作成する
-- `{{work-root}}/.agents` ツリー内に tracked file がない場合は `{{work-root}}/.agents/.gitkeep` を用意し、git index に追加する
+- ツリー内に tracked file がなく、`.agents/.gitkeep` を安全に新規作成できるときだけ、空のファイルを作成して git index に追加する。`.agents` や `.gitkeep` がリンクなら、たどって作成・追跡しない
+- 既存の `.gitkeep` の内容・モードを空ファイルのもので置き換えない。未追跡の同名ファイルを取り込んだり、ステージ済みの削除を元に戻したりせず、修復を分離できなければ変更前に停止し、該当パスと対処を示す [DEC-000068]
 - 修復後も `{{work-root}}/.agents` ツリー内に tracked file がない場合はエラー終了する
 
 ## [SPC-000138] `{{work-root}}/.cmoc/gt/config.json` の追跡保証

@@ -6,7 +6,7 @@
 
 ## [SPC-000514] 準備・修復と索引更新
 
-処理対象の work-root で `cmoc doctor` を呼び出す。通常起動で準備不足を案内された場合も、診断に従って修復する。処理内容、正常終了の意味、および結果の確認先は、`{{cmoc-root}}/spec/app_spec/sub_command/doctor.md` の「cmoc doctor」に従う。
+処理対象の work-root で `cmoc doctor` を呼び出す。通常起動で準備不足を案内された場合も、診断に従って修復する。処理内容、正常終了の意味、および結果の確認先は doctor の実行手順 [SPC-000330] に従う。
 
 ## [SPC-000515] 想定 workflow
 
@@ -15,14 +15,15 @@
     - cmoc は現在の branch を `{{cmoc-session-home-branch}}` として記録する。
     - cmoc は `{{cmoc-session-branch}}` を作成して checkout する。
 3. 人間が決定と成果を照らし合わせ、必要に応じて次の作業を繰り返す [DEC-000043]。
-    - 相談が必要なら `cmoc decision plan` で、人間が固定した要求と、エージェントが spec で補った仕様を区別して編集案を検討する。
+    - 相談が必要なら `cmoc decision plan` で、人間が固定した要求と、エージェントが spec で補った仕様を区別して編集案を検討する。提案を採用しないときも、main worktree に残った形式修正を確認し [DEC-000121]、次の編集 run や session 終了の前に未コミットの変更を整理する [DEC-000008]。
     - 今後も守りたい条件は人間が decision に書き、必要なら reference に詳細を委ねる [DEC-000031]。変更を採用する場合は `{{cmoc-session-branch}}` 上で commit し、`cmoc decision apply` を実行する。差分の影響が及ぶ範囲で spec を見直し、同期後の spec に realization を追従させる。人間は報告と session branch へ自動で取り込まれた成果を確認する。変更を破棄した場合は必要に応じて相談に戻る。
     - 要求を変えずにエージェントが補った仕様を見直す場合は、`cmoc tui` で個別に依頼できる [DEC-000038]。人間が変更を確かめ、採用する成果を session branch で commit する [DEC-000043]。その都度 decision を追加する必要はない [DEC-000082]。spec だけを変更した場合も、同じ session で `cmoc decision apply` を実行すれば、実装追従の比較にその変更が含まれる [SPC-000314]。
+    - 現行の仕様と実際の動作に違いがあれば、`cmoc tui` に調査や修正を依頼できる。採用する修正は人間が session branch で commit する。plan では実装を調べず [SPC-000329]、apply では今回の差分と無関係な修正を扱わない [SPC-000272]。
 4. 必要に応じて、仕様への適合と必要な回帰検出能力を保ち、テストと実装のムダを網羅的に削減する。
     1. 人間が `cmoc realization refactor` を呼び出す。
     2. 巡回の進捗、確定済み変更、測定済みのテスト時間を見て、人間が適当な時点で `Ctrl+C` を押す。変更なしの巡も反復し、全件処理や数値目標の達成では自動終了しない。
     3. cmoc は子 process の停止と未確定作業の rollback を終え、確定済み成果物と refactor state を自動 join して正常中断を完了する。
-    4. 続ける場合は、新しい `cmoc realization refactor` を開始する。選択順序は `{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「調査対象の選択」に従い、同じ run の実行途中は復元しない。
+    4. 続ける場合は、新しい `cmoc realization refactor` を開始する。調査対象の選択順序 [SPC-000438] に従い、同じ run の実行途中は復元しない。
 5. 必要に応じて、人間が `cmoc feedback report` を呼び出す。
     - session worktree と staging area は clean にする。
     - cmoc は run 上で spec・realization の安全な修正を issue ごとに commit し、処理中の新しい issue も intake wave で可能な限り処理する。
@@ -60,6 +61,6 @@ cmoc resume exec_000010_2026-09-29_15-04
 
 元の TUI 種別は実行ログから自動判定される。入力エディタを経由せず、追加指示は再開した TUI で入力する。今回表示される新しい実行 ID も、終了後に次の `cmoc resume` に指定できる。
 
-再開する会話は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「TUI の固定 session ID」に従う。初回 exec の成功後に TUI の準備・起動が失敗した場合や、TUI が異常終了した場合も、下記の適格性を満たせば同じ入口で再開できる。元の prompt は再送せず、初回作業を繰り返さない。初回 exec 自体の失敗・取消は再開対象外とする。
+初回 exec で確定した会話 ID [SPC-000083] を引き継ぐ。初回 exec の成功後に TUI の準備・起動が失敗した場合や、TUI が異常終了した場合も、下記の適格性を満たせば同じ入口で再開できる。元の prompt は再送せず、初回作業を繰り返さない。初回 exec 自体の失敗・取消は再開対象外とする。
 
-`cmoc decision apply` など非 TUI の実行 ID は拒否される。対象条件・ログ不足や未終了時の拒否・会話選択は、`{{cmoc-root}}/spec/app_spec/sub_command/resume.md` の「ログからの種別解決」「対象の適格性と会話選択」を参照する。ID の書式と採番は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「採番と順序保証」を共用する。
+`cmoc decision apply` など非 TUI の実行 ID は拒否される。ログからの種別解決 [SPC-000458]、再開の適格性と会話選択 [SPC-000459] に従い、ログ不足や未終了の場合も再開しない。ID は共通の書式 [SPC-000249] と採番規則 [SPC-000251] を使う。

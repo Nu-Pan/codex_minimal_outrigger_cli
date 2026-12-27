@@ -18,7 +18,8 @@ decision の要求の変更を spec に同期し、同期後の spec と要求�
     - `session.last_joined_apply_fork_commit` が `null` でない場合は、その commit。
     - `null` の場合は `session.session_fork_commit`。
 - cmoc は各段階で始点と終点の commit ID を渡す。plan の提案や対話履歴は入力にしない [DEC-000004]。agent は作業先の `{{work-root}}` で指定された両 commit 間の差分を Git から取得する [SPC-000030]。
-- 両端でそれぞれファイルを分類し、対象区分の追加・削除・移動を拾う。区分をまたぐ移動は対象側で追加または削除として扱い、読み取りが禁止された側の本文を取得しない [DEC-000058]。
+- 本文の取得前に各 commit のパスとファイル種別で分類する [SPC-000275]。現在の作業先で存在しない、無視されている、または検索に出ないことを理由に、その commit で追跡された対象を除外しない。
+- 追加・削除・移動を拾い、区分をまたぐ移動は対象側で追加または削除として扱う。読み取り禁止の側の本文は取得しない [DEC-000058]。例えば `decision/a.md` が `decision/a.txt` に変わった場合、spec 同期では decision の削除を確認し、realization に移った本文は取得しない。
 - 始点と終点それぞれの decision から委任範囲を特定し、委任の変更と委任された内容の変更を反映する [SPC-000267]。
 - 各段階の比較対象について、区間内で変更後に元に戻った箇所も履歴から拾い、取り込み済みの途中成果に影響が残っていないか確認する [DEC-000132]。各時点の区分で読み取りを制限する。途中の要求を再適用せず、終点で有効な条件に合わせる。
 - 影響を受ける箇所は差分にないファイルも調べる。各段階の読み書きの上限 [DEC-000006] は越えない。
@@ -66,11 +67,11 @@ TUI の起動、各段階の分割、収束のための反復、別の call に�
     - `incomplete` を受理した。これは作業の未完了であり、出力補正 [SPC-000044] を求めない。
     - 差分を整合した単位として commit または rollback できない。
     - 自動 join または必要な後処理に失敗した。
-- 本命処理が失敗した run は自動 join しない。エラー後の手動 join・abandon、取り込み前後の復旧、および残存資源の扱いは、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「join の失敗と復旧」に従う。
+- 本命処理が失敗した run は自動 join しない。エラー後の手動 join・abandon、取り込み前後の復旧、および残存資源の扱いは join 失敗時の復旧手順 [SPC-000355] に従う。
 
 ## [SPC-000319] report と終了コード
 
-実行 ID と primary report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。
+実行 ID の開始表示 [SPC-000089] と primary report の共通規則 [SPC-000095] に従う。
 
 - `natural_completion` と `error` のすべての終了経路で report を保存する。共通開始条件違反など、run branch、run worktree、または本命 agent call の開始前に確定したエラーも対象とする。
 - 共通 run 項目に加え、terminal result の共通分類、各段階の比較に使った両端の commit、Codex CLI の終了結果、各段階で受理した完了状態と報告、変更 path、検証結果、エラー、および関連ログを含める [DEC-000058]。変更がなければ理由を示し、途中停止時は確定済みの成果と未実行の作業を区別する。
@@ -79,11 +80,11 @@ TUI の起動、各段階の分割、収束のための反復、別の call に�
     - `feedback_observations` は、`observation_id` と raw observation file の full `path` を持つ object の配列とする。0 件の場合は空配列とする。
 - 比較の終点と `{{cmoc-run-fork-commit}}` が同じ場合も、それぞれの役割を明示する [DEC-000118]。
 - 各段階の報告は最終回答の原文を掲載する [DEC-000100]。別途エージェントに変更の要約を生成させない。primary report の重要事項確認にも、変更要約や追従成果の再認定を行わせない。
-- `{{repo-root}}/.cmoc/gu/report/decision/apply/{{execution-id}}.md` に保存し、この report を primary report とする。自動 join と後処理の掲載内容は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「workload の report」に従う。
+- `{{repo-root}}/.cmoc/gu/report/decision/apply/{{execution-id}}.md` に保存し、この report を primary report とする。自動 join と後処理の掲載内容は workload の報告規則 [SPC-000365] に従う。
 - report 生成時点で確定していない共通 run 項目、比較の両端の commit、Codex CLI の終了結果、または変更 path は、`null` または未実行として記録する。
 - 自動 join と必要な終了処理を終えて `ready` に戻った `natural_completion` は終了コード 0、`error` は非 0 とする。`joinable` への遷移だけでは正常終了しない。
 
-自動 join の競合解消 call を含め、feedback の収集には `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「feedback reporter と collector context」を適用する。feedback 収集用の Structured Output field、終了後の発見用 agent call、または feedback 件数による終了コード変更を追加してはならない。詳細は `{{cmoc-root}}/spec/app_spec/feedback.md` の「既存 workload との境界」と「non-goal」を正本とする。
+自動 join の競合解消 call を含め、feedback の収集には reporter と collector の共通規則 [SPC-000032] を適用する。既存の作業との境界 [SPC-000203] と feedback の対象外の事項 [SPC-000205] に従い、feedback 収集用の Structured Output field、終了後の発見用 agent call、または feedback 件数による終了コード変更を追加しない。
 
 ## [SPC-000320] join 後 hook
 
@@ -95,4 +96,4 @@ TUI の起動、各段階の分割、収束のための反復、別の call に�
 
 join 失敗で `run.state=error` になり比較始点を更新できなかった場合は、次の apply が以前の比較範囲を再確認することを許容する。失敗した apply の部分成果を `error` から手動 join しても比較始点は更新しない。過去の追従作業の成功を記録・復元して更新資格を判定する処理や、そのための永続 field、成功 flag、状態値を追加してはならない。
 
-取り込み済みの後処理を再開する場合は、取り込みが成立した join の記録で開始時の状態を確認する。更新資格を確認できなければ基点を進めず、理由を報告する。CLI の終了コードだけで join の成立や比較始点の更新を判定してはならない。資格を満たして更新済みの値は、その後の report 保存や cleanup の失敗だけを理由に戻さない。取り込み確定後の rollback・recovery は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「join の失敗と復旧」「report と terminal result」に従う。
+取り込み済みの後処理を再開する場合は、取り込みが成立した join の記録で開始時の状態を確認する。更新資格を確認できなければ基点を進めず、理由を報告する。CLI の終了コードだけで join の成立や比較始点の更新を判定してはならない。資格を満たして更新済みの値は、その後の report 保存や cleanup の失敗だけを理由に戻さない。取り込み確定後の扱いは join の復旧手順 [SPC-000355] と report・終了結果の規則 [SPC-000362] に従う。
