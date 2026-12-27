@@ -34,19 +34,26 @@ def build_decision_format_request(
     # decision 全体の検査が必要なので、差分や文書検索による対象の絞り込みはしない。
     file_access_mode = FileAccessMode.DECISION_WRITE
     validation_tool = f"{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}"
+    scope = (
+        "- 対象は `{{work-root}}` ツリー内の decision file すべて\n"
+        "- 修正は、検証 MCP が指摘した形式違反と、それに関連する decision 内の参照に限定すること"
+    )
+    # plan は人間の作業中のファイルを直接扱う。
+    if command == "plan":
+        scope += (
+            "\n- 現在の保存内容を基準に、ステージ済み・未ステージ・未追跡の変更を保つこと。"
+            "変更の退避や巻き戻し、ステージ、commit は行わず、途中で止める場合も行った形式修正を残すこと"
+        )
     complete_prompt = build_complete_prompt(
         task=f"""
         決定内容と参照先を保ち、MCP tool `{validation_tool}`（検証 MCP）による形式検証に合格するよう decision を修正すること
         """,
-        scope="""
-        - 対象は `{{work-root}}` ツリー内の decision file すべて
-        - 修正は、検証 MCP が指摘した形式違反と、それに関連する decision 内の参照に限定すること
-        """,
+        scope=scope,
         completion_criteria="""
         - 一部だけを修正した場合も、変更を保存し、最後の修正後に検証 MCP を実行すること。検証後に対象が変わったら decision 全体を再検証すること
         - 最後の検証で `status` が `ok` かつ `problems` が空配列の場合だけ、形式検証に合格したと判断すること
         - decision の決定内容と意味、および一意で形式が正しい既存 ID を保持していること
-        - 最終応答には、検証 MCP の結果と、修正したファイルと ID を記載すること
+        - 最終応答には、検証 MCP の結果と、今回自分が修正したファイルと ID を記載すること。元からあった変更を今回の形式修正に含めないこと
         - 問題が残る場合は、問題ごとに該当箇所（関係する見出しや参照を含む）と未解消の理由を報告すること
         - 検証結果を取得できないなど、合格を確認できなかった場合は、作業が未完了であることとその理由を報告すること
         """,
@@ -63,8 +70,9 @@ def build_decision_format_request(
                     what_is_this="decision が満たすべき規定を以下に示す",
                     require=(
                         # NOTE 参照システムを確実に機能させたい
-                        r"decision の見出しの先頭には `\[DEC-\d{6}\]` の形式で参照用 ID を付与する事",
+                        r"decision の見出しの先頭には `\[DEC-[0-9]{6}\]` の形式で参照用 ID を付けること",
                         "参照用 ID は decision 全体で一意であること",
+                        "見出しの ID と決定への参照は、インラインコードやコードブロックの外に書くこと",
                     ),
                     allow=(
                         # NOTE 参照システムを確実に機能させたい
@@ -86,7 +94,10 @@ def build_decision_format_request(
                         "ID の重複や参照切れなどで未確定だった参照先は、修正前の decision だけで意図された参照先を一意に特定できる場合に限り確定すること",
                         "決定内容や参照先の推測が必要なら、その判断に依存する変更をすべて見送り、独立して行える修正だけを進めること",
                     ),
-                    prohibit=("検証 MCP の合格を、参照先を選ぶ根拠にしてはいけない",),
+                    prohibit=(
+                        "全角数字などを半角に置き換えるだけで参照先を決めてはいけない",
+                        "検証 MCP の合格を、参照先を選ぶ根拠にしてはいけない",
+                    ),
                 ),
             )
         ],

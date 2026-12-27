@@ -15,7 +15,8 @@ def build_reference_policy() -> tuple[PlaceholderMap, SDHeader]:
                 what_is_this="情報源への参照形式に関する規定を以下に示す",
                 require=(
                     "decision・spec の項目を参照するときは、何を指すかを短く説明し、その項目を一意に指す ID を添えること",
-                    "ID は decision では `[DEC-XXXXXX]`、spec では `[SPC-XXXXXX]` とし、XXXXXX は数字 6 桁とすること",
+                    "ID は decision では `[DEC-XXXXXX]`、spec では `[SPC-XXXXXX]` とし、XXXXXX は ASCII 数字（0〜9）6 桁とすること",
+                    "decision・spec の見出しの ID と項目への参照は、インラインコードやコードブロックの外に書くこと。コード例の表記は参照として数えないこと",
                     "その他の情報源は、ファイルパスや URL に加えて、見出し名や関数名など対象箇所を特定できる情報を示すこと",
                     "原文や参照先を一意に特定できない場合は、確認できた事実と判断できない点を区別すること",
                 ),

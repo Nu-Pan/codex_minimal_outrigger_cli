@@ -18,18 +18,21 @@
 - detached HEAD 上で実行された
 - `{{remote-tracking-branch}}` や commit hash など、`{{local-branch}}` ではない場所から実行された
 - `cmoc/session/...` や `cmoc/run/...` など `{{cmoc-managed-branch}}` 上で実行された
-- git 未コミット差分が存在する
-- 現在の `{{cmoc-session-home-branch}}` に active な `{{cmoc-session-branch}}` が既に存在する
+- worktree または staging area に未コミット差分がある
+- 同じ分岐元の active session が既にある。session branch が見当たらなくても、保存済みの状態 [SPC-000301] と分岐元 [SPC-000302] を確認する
+- 状態ファイルの破損や分岐元の欠落などで、同じ分岐元の active session がないと確認できない
 
 ## [SPC-000478] 実行手順
 
-1. doctor preprocess を呼び出す
-2. 現在 checkout している `{{local-branch}}` 名を `{{cmoc-session-home-branch}}` として取得する
-3. 現在の HEAD commit を `{{cmoc-session-fork-commit}}` として取得する
-4. 本書の「`{{cmoc-session-branch}}` の命名規則」に従って、新しい session の `{{session-id}}` を発行する
-5. `{{cmoc-session-branch}}` を作成して checkout する
-6. `{{cmoc-root}}/spec/app_spec/session_state.md` の「概要」「スキーマ定義」「session field」「run field」に従って、session 情報と初期状態を保存する
-7. terminal result のサブコマンド固有結果に、作成した `{{cmoc-session-branch}}` 名と `{{cmoc-session-home-branch}}` 名を含める
+1. 同じ worktree で未完了の session join があれば復旧を案内して止める [DEC-000135]。それ以外は doctor preprocess を呼び出す。
+2. 事前条件 [SPC-000477] をすべて検査し、分岐元の branch 名とその時点の HEAD commit を確定する。
+3. 命名規則 [SPC-000479] に従って session ID を発行する。確定した commit を明示して session branch を新規作成し、checkout する。分岐元の先端がその後進んでも、実際の分岐点と記録する `{{cmoc-session-fork-commit}}` を一致させる。
+4. 新しい session の状態ファイル [SPC-000299] を作成し、初期状態の保存をもって開始成立とする。
+5. terminal result のサブコマンド固有結果に、作成した session branch 名と分岐元の branch 名を含める。
+
+同じ分岐元について、事前条件の検査から開始成立または失敗時の復旧までを、他の fork や session 終了処理と重ねない [DEC-000083]。別の worktree からの操作も含め、待機した場合は待機後の状態で検査する。既存の branch や状態ファイルは、ID が衝突しても上書きしない。
+
+成立前に失敗したら、安全に戻せる範囲で元の branch に戻り、今回作成したと確認できる未変更の資源だけを回収する。並行した変更や帰属不明の資源は保ち、残存箇所と対処を報告する。成立後の報告失敗を理由に session を取り消さない。
 
 ## [SPC-000479] `{{cmoc-session-branch}}` の命名規則
 

@@ -32,7 +32,7 @@ run の分岐を表す fork、`run.fork_commit`、branch model の commit 名、
 
 1 session に active な編集 run は高々 1 つとする。active run の state field は、`{{cmoc-root}}/spec/app_spec/session_state.md` の「run field」を正本とする。
 
-`run.state` が `running`、`joinable`、または `error` の間は、新しい editing run を開始しない。
+`run.state` が `running`、`joinable`、または `error` の間は、新しい editing run を開始しない。`ready` の検査から `running` の保存または開始失敗時の回収までの間も、同じ session で別の run 開始や session 終了を並行して進めない [DEC-000083]。事前に読んだ `ready` を使い回さず、開始できる時点で共通事前条件 [SPC-000341] を確かめる。
 
 `joinable` の run は、同じ invocation の自動 join と後処理でも active なままとする。自動・明示 join、abandon または workload 固有 recovery の開始から終了処理を終えるまでは、同じ session の別の run 開始・join・abandon・recovery、および session join・abandon を重ねて開始しない。cleanup に先立つ `ready` への遷移だけで、この実行中の処理との重複を許可しない。`ready` 初期化後に停止した invocation の未完了処理は、本書の「join の失敗と復旧」に従って識別し、新しい run の開始や session の終了に先立って扱いを確定する。
 
@@ -224,7 +224,7 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 ### [SPC-000361] 破棄と cleanup
 
 - session branch、その commit、session home branch、保存済み report、session state file 自体を破棄してはいけない。
-- `run.state` が `running` の場合は対応する process を停止し、停止を確認してから cleanup する。停止失敗後の run も、`error` であることを理由に停止確認を省略しない。realization refactor 固有の停止確認は、`{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「その他のエラー」に従う。
+- `run.state` が `running` の場合は対象を照合して対応する process を停止し、停止を確認してから cleanup する [SPC-000506]。停止失敗後の run も、`error` であることを理由に停止確認を省略しない。realization refactor 固有の停止確認は、`{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「その他のエラー」に従う。
 - 停止確認後、破棄に入る前に、対象が同じ run で未取り込みのままであることを再確認する [DEC-000042]。途中で自動 join に移った場合は破棄しない。
 - 削除対象の外から、対象を再確認して run worktree、run branch の順で取り除く [DEC-000105]。未 merge の成果や対象 run の未確定差分は破棄してよい。
 - cleanup 後に `run.state` を `ready` にして active run 情報を初期化する。

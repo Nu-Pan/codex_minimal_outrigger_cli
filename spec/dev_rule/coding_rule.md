@@ -19,8 +19,8 @@ cwd を表す内部識別子には、cwd の主体または具体的な役割を
 
 ## [SPC-000590] 型ヒント
 
-- 型注釈は、`{{cmoc-root}}/src` と `{{cmoc-root}}/reference/src` にある関数・メソッドの引数と戻り値に必須とする
-- `{{cmoc-root}}/test` は、型注釈の必須範囲に含めない
+- 型注釈は、`{{work-root}}/src` と `{{work-root}}/reference/src` にある関数・メソッドの引数と戻り値に必須とする
+- `{{work-root}}/test` は、型注釈の必須範囲に含めない
 - `Any` は外部境界など必要な局所範囲に限って許容し、型付け済みの値へ不必要に流出させない
 - 型エラーは実装または正確な型注釈で解消する
 - 広範な `type: ignore`、根拠のない `cast`、`Any`、または検査対象からの除外によって型エラーを隠してはいけない
@@ -28,15 +28,15 @@ cwd を表す内部識別子には、cwd の主体または具体的な役割を
 
 ## [SPC-000591] import のルール
 
-- `{{cmoc-root}}/src/` をルートとした相対 import が可能であることを前提とする
+- 実行に使う Python 環境 [SPC-000613] にかかわらず、開発中は対象の `{{work-root}}/src` と `{{work-root}}/reference/src` を import の探索先とする
 - 可能なら `.` を起点とする相対 import を行う
 - 循環参照は、まずモジュール分割や構造調整で回避を試みる
 - どうしても回避不能な場合のみ `TYPE_CHECKING` を使ってよい
 
 ## [SPC-000592] docstring
 
-- docstring の機械検査対象は、`{{cmoc-root}}/src` と `{{cmoc-root}}/reference/src` の公開 module・class・function・method とする
-- private helper と `{{cmoc-root}}/test` は、この機械検査を必須としない
+- docstring の機械検査対象は、`{{work-root}}/src` と `{{work-root}}/reference/src` の公開 module・class・function・method とする
+- private helper と `{{work-root}}/test` は、この機械検査を必須としない
 - docstring は Google style に従う
 - シグネチャや型注釈を言い換えるだけの説明は避ける。Google style を成立させるために必要な構造は、冗長とは扱わない
 - コードだけでは役割を読み取りにくい対象には説明を残す。説明の有用性は人手で判断する

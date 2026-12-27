@@ -18,7 +18,9 @@
 
 ### [SPC-000076] 新規起動の二段階実行
 
-1. editor input を確定し、workload の builder で完全 prompt を確定する。
+新規起動では、所属リポジトリの登録から確定した main worktree を保持する [DEC-000124]。ガイドの雛形、plan の形式検証・修正、初回 exec の各段階で、builder が返した作業先と照合してから使う。不一致ならガイドの提示やその呼び出しを止め、作業先や prompt を書き換えて続行しない。
+
+1. editor input を確定する。plan では独立した形式検証・修正の合格 [SPC-000411] を確認してから、調査・提案の builder で完全 prompt を確定する。汎用 TUI は入力確定後にその builder で構築する。
 2. `{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「prompt の保存と stdin 入力」に従って初回 Codex call 用の完全 prompt を保存し、その保存本文を stdin 入力として初回 exec を開始する。
 3. `{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「非対話 call の会話 ID の取得」に従って ID を取得し、同文書の「最終的な成功と失敗の判断」に従って CLI の正常終了と当該 call の最終成功を確認する。ID の取得だけでは初回完了としない。
 4. 初回 process の終了と必要な記録の保存を確認し、以下の検査済み再開入力を構築する。新しい TUI process 用の設定・MCP・通知を準備する。

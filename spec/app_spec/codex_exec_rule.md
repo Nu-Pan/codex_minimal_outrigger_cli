@@ -31,13 +31,14 @@ feedback reporter の提供が無効な call の補正・再開 prompt に報告
 - stdout は `{{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_stdout.jsonl` に出力すること
 - stderr は `{{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_stderr.log` に出力すること
 - stdout, stderr をコンソールに出力しないこと
+- stdout は元の出力を保存し、各行を JSON オブジェクトとして読み取る。空行、不正な JSON、オブジェクト以外の値を読み飛ばしてはならない。末尾の行終端自体は空行に数えない。異常時は行番号と理由を診断に残す [DEC-000099]
 
 ## [SPC-000040] 非対話 call の会話 ID の取得
 
 次の規則は、`codex exec` と `codex exec resume` に適用する。
 
 - Codex call の session ID は、対応する `{{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_stdout.jsonl` から読み取る
-- `type == thread.started` である要素の `thread_id` field を session ID とする
+- `type == thread.started` の `thread_id` は空白だけでない文字列をそのまま使う。同じ ID の再出現は許す。値の欠落・不正、同じ call 内または再開先との不一致は、イベント自体がなかった場合 [SPC-000061] と区別する。別の会話に切り替えない
 
     ```json
     {"type":"thread.started","thread_id":"019efe07-4886-7423-b252-625febbe31eb"}
@@ -140,7 +141,8 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 
 ### [SPC-000052] 最終的な成功と失敗の判断
 
-- CLI の正常終了と、当該 Codex call の最終的な成功をともに確認できた場合は、途中にエラーが記録されていても通常の出力取得・検証へ進む。途中のエラー記録だけで回復待ちを開始してはならない
+- 実行記録 [SPC-000039] を読み取れない場合や会話 ID に不正・矛盾がある場合 [SPC-000040] は、終了コードが 0 で最終回答があってもその call を失敗とする [DEC-000073]。一部の行から回復待ち・再開を決めたり、最終回答の出力補正に進んだりしない。
+- CLI の正常終了と、当該 Codex call の最終的な成功をともに確認できた場合は、途中に有効なエラーイベントがあっても通常の出力取得・検証へ進む。途中のエラー記録だけで回復待ちを開始してはならない
 - 成功を確認できない場合や終端情報が矛盾する場合は、回復済みと推定しない。最終的な失敗を識別できる診断に基づいて以下の分類を行い、原因を判別できなければ回復待ちの対象外とする
 - CLI の実行成功と、Structured Output を正式な結果として受理できることは区別する。出力受理には本書の「機械的検証と正式な結果」を適用する
 

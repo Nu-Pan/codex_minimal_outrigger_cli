@@ -45,6 +45,8 @@ active session context を必要とするサブコマンドは、次の条件を
 - `run.state` が `ready` である。
 - `{{cmoc-session-branch}}` 側の worktree と staging area のどちらにも未コミット差分がない [DEC-000008]。ステージ済みの変更だけが残る場合も開始しない。
 
+同じ session に対する run の開始・session join・session abandon は、事前条件を検査する時点から互いに競合させない [SPC-000340]。session の終了処理では、同じ分岐元の fork [SPC-000478] に対しても、終了または失敗時の復旧が済む前に `joined` や `abandoned` の保存だけで次の開始を許さない。
+
 `ready` 初期化後の実行中または停止した invocation の扱いは、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「同時実行の境界」「join の失敗と復旧」に従い、復旧情報も確認する。
 
 未完了の session join がある場合は、同じ worktree の通常の編集や session の開始・破棄より復旧を優先する。session join 自体の再開には、`{{cmoc-root}}/spec/app_spec/sub_command/session_join.md` の「事前条件」「その他、コマンドが想定外に失敗した場合」を適用する。

@@ -47,11 +47,14 @@ primary report 自体を保存できない場合は、元の失敗結果に代�
 - internal failure のスタックトレースをサブコマンドログへ保存する
 - スタックトレースを console に表示する場合は stderr に表示し、簡潔なエラー terminal result より前に表示する
 
-## [SPC-000195] エラーとして扱わない結果
+## [SPC-000195] 受理した結果とエラーの区別
 
-個別仕様が正常な処理結果として定義する状態は、internal failure として扱わない。これには、`attention` および `incomplete` を含む。
+出力の受理 [SPC-000043] と、依頼した作業の成否を別々に判定する [DEC-000017]。受理した結果が未完了を示すことだけを理由に、出力補正や internal failure の扱いに移らない。
 
-primary report の重要事項確認の未完了には、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認結果と終了結果の分離」が定める例外を適用する。
+- `decision apply` の `incomplete` は作業の失敗として処理を止め、失敗した単位の取り消し規則に従う [SPC-000318]。
+- `feedback report` の `attention`・`incomplete` は個別の条件を満たして公開した結果である [SPC-000397] [SPC-000398]。再確認待ちによる公開保留 [SPC-000395] とも区別する。
+- `realization refactor` で変更が残り、必要な検証が未完了であれば、出力を受理しても変更を確定しない [SPC-000442]。
+- primary report の重要事項確認の未完了だけでは、本命処理の終了結果を変えない [SPC-000110]。
 
 中断可能サブコマンドのユーザー中断要求は、`{{cmoc-root}}/spec/app_spec/subcommand_interruption.md` の「サブコマンドのユーザー中断」に従って正常系として扱う。ユーザー中断要求では、stdout と stderr のどちらにもスタックトレースまたはコールスタックを表示しない。
 

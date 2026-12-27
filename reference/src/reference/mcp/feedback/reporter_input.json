@@ -120,7 +120,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1024,
-            "description": "file、log の repository 内 path。"
+            "description": "file、log の参照先。相対パスは今回の作業先の worktree ルートを基準にする。絶対パスも指定できる。作業先または同じリポジトリの main worktree の配下に限る。"
           },
           "location": {
             "type": "string",

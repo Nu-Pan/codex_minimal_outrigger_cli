@@ -3,9 +3,8 @@
 
 ## パス表記の基本ルール
 
-- cmoc 上では、ファイル・ディレクトリパスを絶対パス・相対パスどちらで書いても良い
-- 相対パスを書く時は、そのルートディレクトリパスを `{{place-holder}}/relative/path/to/file` のように、プレースホルダ＋相対パスの形式で表記する
-- `src/foo.py` のようなプレースホルダを持たない相対パスでの表記は禁止
+- このモデルで root を表すには絶対パス、または `{{work-root}}/src/foo.py` のように root を指定したパスを使う
+- 個別の入出力で基準ディレクトリが決まっている相対パスは、その入出力の規定に従う
 
 ## ルートパスプレースホルダ一覧
 
@@ -40,7 +39,7 @@ class RootPathPlaceHolder(StrEnum):
     """
 
     # cmoc 自体のリポジトリのルートディレクトリ
-    # cmoc 自体のソースコード・ドキュメントを指す時に使う
+    # 起動中の cmoc の配置先。開発対象の worktree とは区別する
     CMOC = "{{cmoc-root}}"
 
     # AgentCallPathContext.repo_root に対応する placeholder
@@ -83,7 +82,9 @@ class AgentCallPathContext:
 
     def __post_init__(self) -> None:
         """agent_call_cwd を正規化し、同じ起点から派生 root を初期化する。"""
-        # agent call で実際に使用できる絶対ディレクトリへ正規化する
+        # 相対パスを process の cwd で補わない。
+        if not self.agent_call_cwd.is_absolute():
+            raise ValueError("agent_call_cwd must be absolute")
         resolved_agent_call_cwd = self.agent_call_cwd.resolve()
         if not resolved_agent_call_cwd.is_dir():
             raise ValueError(
@@ -107,7 +108,9 @@ class AgentCallPathContext:
         どの種別でも親の worktree や symlink の転送先への切替は許さない。
         """
         try:
-            requested = Path(os.path.abspath(agent_call_cwd))
+            if not agent_call_cwd.is_absolute():
+                raise ValueError("agent_call_cwd must be absolute")
+            requested = Path(os.path.normpath(agent_call_cwd))
             if agent_call_cwd.resolve(strict=True) != requested:
                 raise ValueError("Worktree path is redirected by a symlink")
             context = cls(requested)

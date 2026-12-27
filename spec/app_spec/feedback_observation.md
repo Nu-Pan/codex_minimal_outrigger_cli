@@ -73,13 +73,13 @@ reporter と collector は、安全に保存できるかだけを検査する。
 
 - input schema に適合する。
 - payload 全体が UTF-8 で 32 KiB 以下である。
-- `file | log` evidence の path が正規化後も capability に拘束された `{{repo-root}}` 内にある。
+- `file | log` evidence の path が、当該 call の capability で確定した `{{work-root}}` または `{{repo-root}}` の配下に収まる [DEC-000088]。
 - evidence が空ではない。
 - accepted observation は 1 Codex call あたり 8 件以下である。
 - accepted observation は同じ Codex call から 60 秒以内に 3 件以下である。
 - private key block、Authorization header、および既知 credential prefix を安全にマスキングできる。
 
-存在する evidence path は symlink 解決後に検査する。存在しない path は `.` と `..` を字句正規化して検査する。
+相対パスは観測時の `{{work-root}}` を基準とし、ファイルがなくても `{{repo-root}}` から探し直さない。絶対パス・相対パスとも、存在する親の symlink を含め、リンクと `..` を出現順に解決する。存在しない部分だけを字句的に扱い、`..` で既存部分に戻ったら再び実体を照合する。範囲内と確認できなければ `path_outside_repo` で拒否し、参照先の内容を取得しない。
 
 マスキング後も evidence の意味が残る場合は、`[REDACTED:{{kind}}]` へ置換して受理する。必須 evidence が空になる場合、または安全に部分置換できない場合は、`suspected_secret` として拒否する。entropy だけを根拠とする広範な secret 判定は行わない。
 
@@ -94,7 +94,7 @@ collector は、call-scoped capability から次の context を確定する。ag
 - `{{repo-root}}`、`{{work-root}}`、観測時の HEAD commit
 - subcommand log と Codex call log
 - reporter、protocol、observation schema、および detector rule の version
-- evidence path の正規化結果、fingerprint、および fingerprint を取得できなかった理由
+- evidence path の基準と正規化結果、fingerprint、および fingerprint を取得できなかった理由
 
 subcommand の識別情報には、サブコマンド名と、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」で定める `{{execution-id}}` を使用する。他の識別情報と log は、その観測を受理した実行 ID に対応付ける。
 

@@ -84,7 +84,9 @@ class AgentCallParameter:
     tui_resume_session_id: str | None = None
 
     def __post_init__(self) -> None:
-        """初期 prompt と対話 resume の指定を排他的にする。"""
+        """絶対パスの作業先を必須とし、初期 prompt と対話 resume を排他的にする。"""
+        if not self.agent_call_cwd.is_absolute():
+            raise ValueError("agent_call_cwd must be absolute")
         if self.tui_resume_session_id is None:
             if self.prompt is None:
                 raise ValueError("prompt is required unless resuming a TUI")

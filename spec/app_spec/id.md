@@ -47,6 +47,8 @@ ID は `<プレフィックス>_<6桁の36進通番>_YYYY-MM-DD_HH-mm` 形式と
 
 本書の共通規則は、「プレフィックス」で適用を明示した ID に使用する。発行は cmoc の管理処理が担い、呼び出される agent の指示文へ発行責務を移さない。
 
+decision・spec の項目 ID は文書内の識別と参照 [DEC-000001] に用いる。共通 ID の通番・日時や発行手順を適用しない。
+
 Codex が返す session ID、Git commit ID、hash から決定する issue ID、および event から決定する machine observation ID は、それぞれの生成契約に従う。共通 ID に置き換えない。
 
 feedback の案件 ID には共通 ID を使い、issue identity を表す既存の issue ID とは別に採番する。案件と issue identity の対応・発行時点・再開時の引継ぎは、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「案件 ID と状態遷移」に従う。

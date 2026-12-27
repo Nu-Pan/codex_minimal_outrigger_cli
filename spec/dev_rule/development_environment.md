@@ -10,7 +10,7 @@
 
 - WSL2 Ubuntu 24.04 on Windows 11
 - VS Code (with Remote Development Extension)
-- `{{cmoc-root}}/codex_minimal_outrigger_cli.code-workspace` を VS Code で開いた環境
+- `{{work-root}}/codex_minimal_outrigger_cli.code-workspace` を VS Code で開いた環境
 - Microsoft の Python 拡張 (`ms-python.python`) を WSL 側にインストールし、有効にした環境
 - Codex CLI が利用可能
 
@@ -32,29 +32,29 @@
 
 - python3>=3.12.3 を前提とする
 - システムワイドの `python3` の直接使用は原則禁止（例外として venv 作成時のみ使用可）
-- Python 仮想環境として `{{cmoc-root}}/.venv` を使う
-- 環境構築後の Python インタプリタは `{{cmoc-root}}/.venv/bin/python` を使う。検証時は対象 worktree を優先して構築済みの interpreter を選ぶ [SPC-000613]
-- pip は `{{cmoc-root}}/.venv/bin/python -m pip` を使う
+- 環境を構築する `{{work-root}}` は開発対象の worktree とし、そこで `pyproject.toml` と `.venv` を扱う。起動した cmoc の配置先からは決めない
+- 環境構築後の Python インタプリタは `{{work-root}}/.venv/bin/python` を使う。検証時は対象 worktree を優先して構築済みの interpreter を選ぶ [SPC-000613]
+- pip は `{{work-root}}/.venv/bin/python -m pip` を使う
 
 ## [SPC-000605] 仮想環境の管理
 
-### [SPC-000606] `{{cmoc-root}}/.venv` の新規作成
+### [SPC-000606] `{{work-root}}/.venv` の新規作成
 
 ```bash
-cd "{{cmoc-root}}"
+cd "{{work-root}}"
 /usr/bin/python3 -m venv .venv
 ```
 
-### [SPC-000607] `{{cmoc-root}}/.venv` へのパッケージインストール
+### [SPC-000607] `{{work-root}}/.venv` へのパッケージインストール
 
 権限昇格付きでの実行が必要なら、ユーザーに依頼すること。
 
 ```bash
-cd "{{cmoc-root}}"
+cd "{{work-root}}"
 ./.venv/bin/python -m pip install -e '.[dev]'
 ```
 
-### [SPC-000608] `{{cmoc-root}}/.venv` への新規パッケージ追加
+### [SPC-000608] `{{work-root}}/.venv` への新規パッケージ追加
 
 - `pyproject.toml` に依存関係を追記する
 - その後、上記のインストール手順を実行する

@@ -44,7 +44,7 @@ agent call の path context は、その call に設定する cwd を起点に�
 | `work_root` | `agent_call_cwd` を含む最寄りの Git worktree root |
 | `repo_root` | `work_root` が属する Git repository の main worktree root |
 
-`AgentCallParameter.agent_call_cwd` は必須の呼び出しパラメータとし、cmoc process の cwd から暗黙に補完してはならない。`work_root` と `repo_root` は、linked worktree、submodule、および separate git directory を含め、Git が保持する repository metadata から導出する。名前が `.git` であるだけの通常の file または directory を、Git repository metadata として扱ってはならない。
+`AgentCallParameter.agent_call_cwd` は絶対パスを必須とする [DEC-000124]。相対パスは解決前に拒否し、cmoc process の cwd から補完しない。`work_root` と `repo_root` は、linked worktree、submodule、および separate git directory を含め、Git が保持する repository metadata から導出する。名前が `.git` であるだけの通常の file または directory を、Git repository metadata として扱ってはならない。
 
 各 root の導出、placeholder の受け渡しと完全 prompt への組み込みは、作業先と呼び出しの共通部分 [DEC-000020] に従う。
 
@@ -241,24 +241,13 @@ prompt literal には cmoc 自身の仕様を定義する文を含めない。�
 
 ### [SPC-000027] caller 固有の objective
 
-caller 固有の objective は、名目的な担当 role ではなく、その agent call 固有の目的を伝える。
+作業ごとの指示 [DEC-000022] では、その呼び出しで行う操作と対象を task で伝える。肩書だけで責務を表さず、独立した role は設けない。設定・記録で使う呼び出し種別 [SPC-000003] とも区別する。
 
-- task は常に設け、その agent call で実行する行為と対象を示す。
-- scope は、対象、根拠、起点、または作業範囲を task だけでは特定できない場合に設ける。scope は file access の許可または禁止を定義しない。
-- completion criteria は、agent call 終了後に検証可能で、schema または policy だけでは表現されない call 固有の完了状態がある場合に設ける。
-- non-goals は、隣接作業への逸脱が予想される場合に限り、call 固有の対象外を示す。一般的な禁止操作またはアクセス制限を置かない。
+- scope は対象の原文、比較の起点、依頼の範囲など、task だけでは特定できない条件を補う。アクセス権限は `file_access_mode` と file access policy で定め、scope で追加・変更しない。
+- completion criteria は作業後に確認できる固有の完了条件を示す。出力 schema の項目・受理条件を別に定義しない [SPC-000042]。
+- non-goals は取り違えやすい隣接作業を示す。一般的な禁止事項は共通の指示 [DEC-000021] に従う。
 
-独立した role または role 用の構造は設けない。agent call の種別を機械的に識別する値は `AgentCallParameter.agent_call_kind` とする。評価方向または責務に意味がある場合は、task の行為と判断対象、named policy、または call 固有の static prompt で具体化する。
-
-objective は、専用機構が所有する次の内容を重複させない。
-
-- 権限と一般的なアクセス禁止は、`AgentCallParameter.file_access_mode` と file access policy が所有する。
-- 再利用する判断基準と作業規定は、named policy が所有する。
-- call 固有の判断基準と、schema 外の決定論的事後条件は、caller の static prompt が所有する。
-- runtime input は、caller の dynamic prompt が所有する。
-- Structured Output の構造と schema で表現できる出力要件は、`AgentCallParameter.structured_output_schema_path` が指す schema が所有する。
-
-objective の外側の block、引数、項目名、構築順序、任意項目の省略条件、および rendering は、プロンプトの組み立てと Markdown 表現 [DEC-000020] に従う。
+共通の判断基準は該当する policy、作業固有の判断基準と schema 外の決定論的事後条件 [DEC-000128] はその作業の静的な指示、呼び出し時の入力は動的な部分で扱う。目的の説明からそれらを参照するときも、独立した規則を重ねない [SPC-000266]。構成要素の選択は作業ごとの定義 [DEC-000022]、組み立てと Markdown 表現は共通の定義 [DEC-000020] に従う。
 
 ### [SPC-000028] call 固有の実行時指示の優先関係
 
@@ -330,7 +319,7 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 
 - `AgentCallParameter.enable_decision_validation_mcp` [DEC-000020] を有効にするのは plan・apply の形式検証・修正 [DEC-000003] だけとする。回復後も同じ作業先を使う。提案・対話・同期など別の呼び出しには引き継がない。
 - 起動管理側は検証 tool の公開定義 [DEC-000023] に従って local stdio MCP を提供する。plan では main、apply では run の worktree に対象を固定する。利用者の同名 server 設定や tool の入力で検証先を変更できないようにする。
-- 検証対象は decision 全体とし、項目の ID と表題中の参照 [DEC-000001] を区別する。表題の参照切れと、項目 ID の重複はどちらも違反とする。検証のために spec を読まない。
+- 検証対象は decision 全体とし、項目の ID と表題中の参照 [DEC-000001] を区別する。ID を正規化して異なる表記を一致させない。表題の参照切れと、項目 ID の重複はどちらも違反とする。検証のために spec を読まない。
 - 初回も修正後もエージェントが検証 MCP を呼び出す。cmoc はこの呼び出しに属する最後の検証結果を、検証対象となった decision 全体のパスと内容に対応付けて確認する。保存済みの最終状態と一致し、結果が出力 schema に適合し、合格条件 [DEC-000003] を満たす場合だけ次へ進む。
 - 未実行、通信・検査の失敗、違反の残存、検証後の追加・削除・変更、結果と対象の対応が不明な場合はいずれも未完了とする。以前の合格、CLI の正常終了やエージェントの申告で代用しない。検証は決定内容の妥当性や参照意図の保存を保証しない。
 - 未完了の理由と判明した問題箇所を記録して人間に示す。plan は途中の修正を残し [DEC-000121]、apply は失敗した単位の取り消し規則 [DEC-000132] に従う。
@@ -354,4 +343,5 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 
 - Codex CLI 呼び出しに関する情報は `{{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_call.json` に保存すること
 - 呼び出し記録から、親の実行 ID、agent call ID、および個々の Codex call ID の対応を追跡可能にする
+- プロセスの生成に失敗した場合も、確保した ID に失敗段階・原因・取得済みの記録を対応付ける [DEC-000099]。実際には得ていない戻り値・会話 ID・出力を補わない
 - 後続の Codex call は、先行する Codex call の log または出力を上書きしてはならない
