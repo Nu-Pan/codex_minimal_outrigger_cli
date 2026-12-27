@@ -2,7 +2,7 @@
 
 ## [SPC-000275] 分類結果
 
-四区分 [DEC-000030] の列挙結果は、`{{work-root}}` 配下の全 file を拡張子で制限せず glob し、本節の条件で分類した結果と完全に一致させる。実装やテストの配置を仮定して列挙範囲を絞らない。この full glob は結果の契約であり、検証済みの常時対象外 subtree まで物理的に traversal することは要求しない。
+四区分 [DEC-000030] の列挙結果は、`{{work-root}}` 配下の全 file を拡張子で制限せず glob し、本節の条件で分類した結果と完全に一致させる [DEC-000069]。実装やテストの配置を仮定して列挙範囲を絞らない。この full glob は結果の契約であり、検証済みの常時対象外 subtree まで物理的に traversal することは要求しない。
 
 列挙上の常時対象外 root は、次の `{{work-root}}` 直下の exact path とする。
 
@@ -30,7 +30,7 @@ Git ignore 判定の意味は次のとおりとする。
 
 単純な `git ls-files` の結果だけを列挙結果として使用してはならない。
 
-doctor preprocess と realization refactor の refactor state 同期は、この列挙結果を使用する。そのため、列挙の最適化によって、entry 集合や対象 path の正規化を変更してはならない。同期で保持・更新する情報は、`{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「entry 集合の同期」に従う。
+doctor preprocess と realization refactor の refactor state 同期は、この列挙結果を使用する。そのため、列挙の最適化によって、entry 集合や対象 path の正規化を変更してはならない。同期で保持・更新する情報は、巡回記録の対象ファイルとの同期 [SPC-000432] に従う。
 
 列挙順、repository context の検出手段、一括判定に使用する具体的な command または API、および call-local cache の内部構造は定義しない。
 
@@ -64,7 +64,7 @@ directory が Git ignore 対象であることだけを理由に pruning して�
 
 ## [SPC-000277] Git ignore 判定の性能不変条件
 
-Git ignore 判定では、regular file の分類候補と pruning されなかった領域の symlink の各 path を、owning repository ごとに一括処理する。本書の「分類結果」が定める通常の index-aware な意味を維持し、次の性能不変条件を満たす。
+Git ignore 判定では、regular file の分類候補と pruning されなかった領域の symlink の各 path を、owning repository ごとに一括処理する。ファイルの分類 [SPC-000275] が定める通常の index-aware な意味を維持し、次の性能不変条件を満たす。
 
 - Git subprocess 数を候補 path 数に比例させない
 - 同じ repository context と同じ ignore source の検証結果を、1 回の列挙内で再利用する

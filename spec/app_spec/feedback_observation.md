@@ -8,7 +8,7 @@
 
 本節の報告義務は、reporter の提供を有効にした agent call に適用する。意図的な非提供は、提供が有効な call で reporter を利用できない障害とは区別する。
 
-提供判断、無効化対象への参照、prompt 注入の整合、および実効設定の管理は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「feedback reporter と collector context」に従う。意図的に無効にした call に、報告義務や代替の報告経路を要求しない。
+提供判断、無効化対象への参照、prompt 注入の整合、および実効設定の管理は、feedback の報告と収集 [SPC-000032] に従う。意図的に無効にした call に、報告義務や代替の報告経路を要求しない。
 
 ### [SPC-000209] 報告基準
 
@@ -28,7 +28,7 @@
 
 reporter の提供が有効な call の agent-facing interface は、Codex call ごとに起動する local stdio MCP reporter/client とする。MCP namespace は `cmoc_feedback` とし、`submit_observation` だけを公開する。MCP resource、prompt、任意の file access、command execution、または collector 管理機能を公開してはならない。
 
-新しい submission の input は、feedback の報告入力の schema [DEC-000023]に適合する JSON object とする。同 schema を tool discovery と受け入れ検査の両方に使用する。repository、call ID、保存先、または capability を agent input に追加してはならない。
+新しい submission の input は、feedback の報告入力の schema [DEC-000023] に適合する JSON object とする。同 schema を tool discovery と受け入れ検査の両方に使用する。repository、call ID、保存先、または capability を agent input に追加してはならない。
 
 同 schema の version は 2 とする。version 2 の `workload_limitation` は、現在の workload の規定範囲内で問題を解消できない理由を表し、`human_required` の判定を表さない。
 
@@ -98,13 +98,13 @@ collector は、call-scoped capability から次の context を確定する。ag
 - reporter、protocol、observation schema、および detector rule の version
 - evidence path の基準と正規化結果、fingerprint、および fingerprint を取得できなかった理由
 
-subcommand の識別情報には、サブコマンド名と、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」で定める `{{execution-id}}` を使用する。他の識別情報と log は、その観測を受理した実行 ID に対応付ける。
+subcommand の識別情報には、サブコマンド名と、実行 ID の開始表示 [SPC-000089] で定める `{{execution-id}}` を使用する。他の識別情報と log は、その観測を受理した実行 ID に対応付ける。
 
 cmoc が指定した作業と権限を、agent が申告した制約 `workload_limitation` [DEC-000023] と分けて記録する。例えば `decision plan` の形式修正と調査・提案、同じ `realization_edit` 設定を使う apply の追従と refactor を区別する。権限の上限だけから対話中の依頼範囲を推測したり、依頼やプロンプトの全文を context に複製したりしない。
 
 reporter の提供が有効な call では、同一 agent call の初回 call と Structured Output の correction call は、同じ agent call ID を使用する。Codex call ID と capability は、初回 call、correction call、および TUI process ごとに分ける。
 
-TUI 起動用の初回 exec と自動移行先 TUI の ID は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「TUI 起動と再開の call ID」に従う。collector の context と capability は各 process の call に登録し、最外側のサブコマンド名と実行 ID の共用を、agent call・Codex call の共用と混同しない。
+TUI 起動用の初回 exec と自動移行先 TUI の ID は、TUI 起動・再開時の呼び出し ID [SPC-000075] に従う。collector の context と capability は各 process の call に登録し、最外側のサブコマンド名と実行 ID の共用を、agent call・Codex call の共用と混同しない。
 
 `cmoc resume` では、新しい実行 ID・agent call ID・Codex call ID に context と capability を登録し、サブコマンド名を `resume` とする。`agent_call_kind` は解決した TUI workload の種別を表し、呼び出し元のサブコマンド名とは区別する。Codex session ID や再開元の ID を、新しい観測の帰属に代用しない。再開前に受理済みの observation は、元の context に対応したまま保持する。
 
@@ -134,11 +134,11 @@ Codex call の終了時は、その call の作成済み reporter context につ
 2. 受付済み request を処理し、accepted observation の保存を完了する。
 3. capability と MCP context を無効化する。
 
-feedback remediation の intake wave を閉じる際の終了処理と high-watermark 確定の順序は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「intake wave loop」に従う。
+feedback remediation の intake wave を閉じる際の終了処理と high-watermark 確定の順序は、報告の取り込みの反復 [SPC-000391] に従う。
 
 parallel call の lifecycle は互いに分離する。TUI では、1 process の全 turn で同じ Codex call context を使用し、process 終了時に無効化する。
 
-内部の自動移行を含む対話 resume は、新しい process として本書の「保存経路」を準備し、終了済み process の capability や collector 接続を再使用・再有効化しない。初回 exec の失敗・取消と TUI 起動失敗でも、作成済みの context に本節の終了処理を適用する。初回に受理した observation の帰属を後続 TUI へ移さない。
+内部の自動移行を含む対話 resume は、新しい process として報告の保存経路 [SPC-000216] を準備し、終了済み process の capability や collector 接続を再使用・再有効化しない。初回 exec の失敗・取消と TUI 起動失敗でも、作成済みの context に本節の終了処理を適用する。初回に受理した observation の帰属を後続 TUI へ移さない。
 
 reporter の提供が有効な call における reporter または collector の起動失敗、transport failure、および `rejected` result は、feedback の degradation として warning または構造化 event に記録する。本命 Codex workload を失敗または中断させない。意図的な非提供は、この degradation に含めない。
 
@@ -202,7 +202,7 @@ raw observation は、1 observation 1 file で次へ保存する。
 {{repo-root}}/.cmoc/gu/feedback/observation/v1/YYYY/MM/DD/{{observation-id}}.json
 ```
 
-cmoc は、新しい agent submission の observation ID を、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」に従って発行する。同じ observation の再送では発行済み ID を保持する。machine observation の ID は `rule_id` と event ID から決定論的に生成し、同じ event の再検出で同じ ID にする。
+cmoc は、新しい agent submission の observation ID を、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251] に従って発行する。同じ observation の再送では発行済み ID を保持する。machine observation の ID は `rule_id` と event ID から決定論的に生成し、同じ event の再検出で同じ ID にする。
 
 同じ ID と同じ canonical hash の再送は idempotent とする。同じ ID で内容が異なる場合は corruption として拒否する。
 
@@ -225,9 +225,9 @@ accepted を返す前に、次の保存処理を完了する。
 
 accepted は local filesystem 上の保存だけを保証する。別 clone、別 machine、または hardware failure に対する backup は保証しない。
 
-raw observation は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「入力の消費と cleanup」「最新状態の atomic publication」に従って消費が確定するまで pending として保持する。`incomplete` の publication も対象とする。intake wave、report cut、checkpoint、run commit、merge、staged report、または close の作業記録を作成しただけでは削除しない。
+raw observation は、入力の消費と後始末 [SPC-000244]、最新状態の一括公開 [SPC-000246] に従って消費が確定するまで pending として保持する。`incomplete` の publication も対象とする。intake wave、report cut、checkpoint、run commit、merge、staged report、または close の作業記録を作成しただけでは削除しない。
 
-publication 後の raw cleanup と、未取り込み・後着・不適合入力の保持範囲も、同文書の「入力の消費と cleanup」に従う。消費の確定と raw file の削除は区別し、cleanup 待ちの消費済み file を pending 件数や新しい intake に含めない。未解決案件の再確認に必要な内容は active record から引き継ぐ。
+publication 後の raw cleanup と、未取り込み・後着・不適合入力の保持範囲も、入力の消費と後始末 [SPC-000244] に従う。消費の確定と raw file の削除は区別し、cleanup 待ちの消費済み file を pending 件数や新しい intake に含めない。未解決案件の再確認に必要な内容は active record から引き継ぐ。
 
 通常の非対話サブコマンドの terminal result には、pending observation 数だけを表示する。次のいずれかを満たす場合は、`cmoc feedback report` の実行を促す warning を加える。
 

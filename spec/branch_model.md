@@ -37,7 +37,7 @@ cmoc は、人間が作業する session と、そこから隔離して成果物
 
 - `cmoc session fork` が `{{local-branch}}` から作成する `{{cmoc-managed-branch}}` である。
 - 命名規則は `cmoc/session/{{session-id}}` とする。
-- `{{session-id}}` の発行と保持は、`{{cmoc-root}}/spec/app_spec/sub_command/session_fork.md` の「実行手順」と「`{{cmoc-session-branch}}` の命名規則」に従う。
+- `{{session-id}}` の発行と保持は、session の分岐手順 [SPC-000478] と `{{cmoc-session-branch}}` の命名規則 [SPC-000479] に従う。
 - ユーザーはこの branch 上で decision・reference を編集し、spec・realization への反映結果を確認する [DEC-000030]。
 
 ### [SPC-000545] `{{cmoc-session-home-branch}}`
@@ -49,7 +49,7 @@ cmoc は、人間が作業する session と、そこから隔離して成果物
 
 - `{{cmoc-session-branch}}` から作成し、run の作業を隔離するための `{{cmoc-managed-branch}}` である。
 - 命名規則は workload にかかわらず `cmoc/run/{{session-id}}/{{run-id}}` とする。
-- `{{session-id}}` は所属する session の ID、`{{run-id}}` はこの編集 run の ID とする。run ID の書式と採番は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」、発行と保持は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「共通開始処理」に従う。
+- `{{session-id}}` は所属する session の ID、`{{run-id}}` はこの編集 run の ID とする。run ID の書式と採番は、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251]、発行と保持は、編集 run の共通開始処理 [SPC-000342] に従う。
 - run の差分を git commit として積み上げ、ユーザーが直接作業する branch にはしない。
 - 1 つの branch は 1 つの run instance だけに対応する。
 
@@ -64,7 +64,7 @@ cmoc は、人間が作業する session と、そこから隔離して成果物
 
 - 準備完了の `{{cmoc-session-branch}}` を `{{cmoc-session-home-branch}}` へ `--no-ff` で取り込んだ commit である。準備中に home を session へ統合した commit や、session 上の同期 commit とは区別する。
 
-no-op join ではこの commit は存在せず、state または report では `null` とする。成立条件は、`{{cmoc-root}}/spec/app_spec/merge_conflict_resolution.md` の「共通の準備・取り込み・復旧」に従う。
+no-op join ではこの commit は存在せず、state または report では `null` とする。成立条件は、join の準備・取り込み・復旧 [SPC-000255] に従う。
 
 ### [SPC-000550] `{{cmoc-run-fork-commit}}`
 
@@ -77,7 +77,7 @@ no-op join ではこの commit は存在せず、state または report では `
 
 - 準備完了の `{{cmoc-run-branch}}` を `{{cmoc-session-branch}}` へ `--no-ff` で取り込んだ commit である。準備中に session を run へ統合した commit や、run 上の同期 commit とは区別する。
 
-no-op join では取り込み commit を作らないため、`{{cmoc-run-join-commit}}` は存在せず、state または report では `null` とする。準備と no-op の成立条件、取り込み済みの復旧、およびその記録は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「merge と post-join」「join の失敗と復旧」「join の共通記録」に従う。
+no-op join では取り込み commit を作らないため、`{{cmoc-run-join-commit}}` は存在せず、state または report では `null` とする。準備と no-op の成立条件、取り込み済みの復旧、およびその記録は、run の取り込みと後処理 [SPC-000350]、run の join 失敗と復旧 [SPC-000355]、join の共通記録 [SPC-000364] に従う。
 
 ## [SPC-000552] git worktree
 

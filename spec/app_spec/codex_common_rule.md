@@ -6,8 +6,8 @@ cmoc からの Codex CLI 呼び出しは、原則として `codex exec` で行�
 
 | 実行形式 | 正本と責務 |
 |---|---|
-| TUI | `{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「Codex TUI 呼び出し規約」。新規起動の二段階実行、対話 resume、および TUI process の管理。 |
-| exec | `{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「`codex exec` 呼び出し規約」。非対話の入出力、Structured Output、成功・失敗判定、および回復。 |
+| TUI | Codex TUI 呼び出し規約 [SPC-000073]。新規起動の二段階実行、対話 resume、および TUI process の管理。 |
+| exec | `codex exec` 呼び出し規約 [SPC-000036]。非対話の入出力、Structured Output、成功・失敗判定、および回復。 |
 
 ## [SPC-000003] 呼び出し単位と ID
 
@@ -20,11 +20,11 @@ cmoc からの Codex CLI 呼び出しは、原則として `codex exec` で行�
 
 `AgentCallParameter` を構築する builder の関数名は、用途を中心とした `build_<用途>_request` とする。設定取得には、関数名との一致にかかわらず、作業ごとの builder [DEC-000022] が返す `agent_call_kind` を使う [DEC-000094]。
 
-ログ・feedback の分類にも同じ `agent_call_kind` を使う。複数の builder が同じ種別を使う場合も、各実行は agent call ID で区別する。共有対象と設定取得の規則は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」に従う。
+ログ・feedback の分類にも同じ `agent_call_kind` を使う。複数の builder が同じ種別を使う場合も、各実行は agent call ID で区別する。共有対象と設定取得の規則は、呼び出しごとの直接設定 [SPC-000067] に従う。
 
-agent call ID と Codex call ID の書式と採番は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」に従う。cmoc は、論理 agent call の開始前に agent call ID を発行し、上表の同じ論理 call を通して保持する。Codex call ID は、個々の CLI 呼び出しまたは TUI process の開始前に発行する。
+agent call ID と Codex call ID の書式と採番は、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251] に従う。cmoc は、論理 agent call の開始前に agent call ID を発行し、上表の同じ論理 call を通して保持する。Codex call ID は、個々の CLI 呼び出しまたは TUI process の開始前に発行する。
 
-`{{execution-id}}` は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」を正本とする。`{{codex-call-id}}` は上表の Codex call ID を表す。
+`{{execution-id}}` は、実行 ID の開始表示 [SPC-000089] を正本とする。`{{codex-call-id}}` は上表の Codex call ID を表す。
 
 個別 agent call の責務と判断基準は、decision の要求と現行の spec に従う。AgentCallParameter builder は、作業ごとの委任 [DEC-000022] に従って、正確な prompt 文面と workload 固有の起動パラメータを構築する。ただし、model provider、Model、および Reasoning Effort は構築対象から除く。
 
@@ -85,7 +85,7 @@ cmoc 呼び出し時点で `$CODEX_HOME` が設定済みなら、その値をそ
 
 cmoc は Codex CLI 呼び出し前に、Codex CLI が実際に参照する `$CODEX_HOME` がディレクトリとして存在することを検証する。この preflight validation に失敗した場合は、cmoc の実行を即時失敗させる。model provider 固有の認証要件を cmoc が一律に検証してはならない。
 
-ただし、primary report の重要事項確認用 call の開始不能には、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認の停止・失敗と保存」「確認結果と終了結果の分離」を適用する。上記の即時失敗を最外側の終了結果へ適用する際は、この例外に従う。
+ただし、primary report の重要事項確認用 call の開始不能には、重要事項確認の停止・失敗と保存 [SPC-000109]、確認結果と終了結果の分離 [SPC-000110] を適用する。上記の即時失敗を最外側の終了結果へ適用する際は、この例外に従う。
 
 ## [SPC-000011] Codex CLI 引数による設定上書き
 
@@ -102,7 +102,7 @@ cmoc は、`AgentCallParameter`、`CmocConfig` などから決まる呼び出し
 - すべての Codex CLI 呼び出しで、次の承認設定を呼び出し単位の argv により明示的に上書きする
     - `approval_policy`: `"on-request"`
     - `approvals_reviewer`: `"auto_review"`
-- Codex CLI 呼び出しにおける Windows toast 通知の effective configuration、`codex exec` と TUI の境界、および callback の検証条件は、`{{cmoc-root}}/spec/app_spec/windows_toast_notification.md` の「Windows toast 通知」を正本とする
+- Codex CLI 呼び出しにおける Windows toast 通知の effective configuration、`codex exec` と TUI の境界、および callback の検証条件は、Windows toast 通知 [SPC-000519] を正本とする
 
 ## [SPC-000012] ファイルアクセス制限
 
@@ -112,7 +112,7 @@ cmoc は、`AgentCallParameter`、`CmocConfig` などから決まる呼び出し
 
 `AgentCallParameter.file_access_mode` は、プロンプトで指示するファイルアクセス制限 [SPC-000017] を選ぶ。`READONLY` と `DECISION_PLAN` でも一時作業領域への書き込みを許容する。OS sandbox でリポジトリ全体への書き込みを禁止することは目的としない。
 
-sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_mode` を上書きしてはならない。`workspace-write` を使う呼び出しでは、`/tmp` を書き込み対象に含める補助設定として、`sandbox_workspace_write.exclude_slash_tmp=false` を呼び出し単位で明示的に上書きする。この補助設定には、本書の「Codex CLI 引数による設定上書き」に従って `--config` を使う。
+sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_mode` を上書きしてはならない。`workspace-write` を使う呼び出しでは、`/tmp` を書き込み対象に含める補助設定として、`sandbox_workspace_write.exclude_slash_tmp=false` を呼び出し単位で明示的に上書きする。この補助設定には、Codex CLI 引数による設定の上書き [SPC-000011] に従って `--config` を使う。
 
 ### [SPC-000014] command 単位の sandbox 外実行
 
@@ -130,7 +130,7 @@ sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_m
 
 ### [SPC-000016] 詳細なファイルアクセス制限
 
-詳細なファイルアクセス制限は、agent が直接行うファイルアクセスに適用する deny-list とする。共通制限または各 mode の追加制限で禁止されていない読み書きは許可する。個別 agent call の file access mode は作業別の読み書きの上限 [DEC-000006] に合わせ、AgentCallParameter builder が選択する。書き込みが許された区分でも、その作業の目的と範囲を越えて編集しない。
+作業ごとに判断材料と権限を限定するため [DEC-000026]、詳細なファイルアクセス制限は、agent が直接行うファイルアクセスに適用する deny-list とする。共通制限または各 mode の追加制限で禁止されていない読み書きは許可する。個別 agent call の file access mode は作業別の読み書きの上限 [DEC-000006] に合わせ、AgentCallParameter builder が選択する。書き込みが許された区分でも、その作業の目的と範囲を越えて編集しない。
 
 #### [SPC-000017] 共通制限と mode 別の追加制限
 
@@ -188,7 +188,7 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 - cmoc は、入力の種類や伝達経路を問わず、permission profile の生成（動的生成を含む）、更新、選択、Codex CLI への注入、および事前作成された permission profile への依存を行ってはならない
 - decision の要求や現行の spec が特定の path に対するアクセス制限を求める場合も、その制限はプロンプトへ反映し、permission profile や path 単位の sandbox 設定へ変換してはならない
 - agent-facing な分類文面で伝える Git ignore 判定は、分類結果 [SPC-000275] が定める境界だけを表す
-- `git check-ignore` の判定結果をファイル分類や対象ファイルの選別に使用してよいが、Codex CLI の sandbox または permission profile を組み立てる入力にしてはならない
+- `git check-ignore` の判定結果はファイル分類や対象ファイルの選別に使える。判定結果を Codex CLI の sandbox や permission profile の構築には使わない [DEC-000111]
 
 ## [SPC-000023] agent call の差分検証
 
@@ -201,8 +201,8 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 
 ## [SPC-000024] Model provider、Model、Reasoning Effort
 
-- agent call ごとの直接設定、値の意味、検証境界、および provider に対する cmoc の責務境界は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「Codex model provider」を正本とする
-- cmoc は各 agent call に使用する設定を、同仕様の「agent call ごとの直接設定」が定める設定取得キーの選択規則と、「回復確認 probe の設定例外」に従って取得する
+- agent call ごとの直接設定、値の意味、検証境界、および provider に対する cmoc の責務境界は、モデル提供元と呼び出し設定 [SPC-000065] を正本とする
+- cmoc は各 agent call に使用する設定を、呼び出しごとの直接設定 [SPC-000067] が定める設定取得キーの選択規則と、回復確認時の設定の例外 [SPC-000069] に従って取得する
 - `cmoc decision plan` の形式検証・修正と調査・提案の設定は独立に取得する。調査・提案の初回 exec と移行先 TUI の設定の共用は、TUI 起動での設定の確定 [SPC-000068] に従う
 - 取得した model provider、Model、Reasoning Effort、および provider-local 設定は、初回、Structured Output の補正、retry、および回復待ち後の再開を含む同一 agent call 内の全 Codex call で変更せず使用する
 - Codex CLI に対する Model と Reasoning Effort は、すべての呼び出しで次の argv により明示的に上書きする
@@ -218,10 +218,12 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
     ```
 - model provider ID、provider-local key、および provider-local setting は、意味を変えず Codex CLI が解釈できる TOML key/value として符号化する
 - 選択していない provider の設定を argv に渡してはならない
-- 実経路統合テストで使用する `CmocConfig` の要件は、`{{cmoc-root}}/spec/dev_rule/test_rule.md` の「実経路統合テスト」を正本とする
+- 実経路統合テストで使用する `CmocConfig` の要件は、実経路統合テスト [SPC-000637] を正本とする
 - cmoc は Model provider、Model、Reasoning Effort の設定情報を Codex CLI プロンプトに注入しない
 
 ## [SPC-000025] prompt の共通原則
+
+cmoc は作業の段階と入力に合わせて初期プロンプトを組み立てる [DEC-000046]。呼び出しごとの指示と権限 [DEC-000049] は同じ作業先・対象・段階に対応させる。
 
 指示文の要件 [DEC-000011] は、動的入力や各 policy を組み込んだ最終 prompt で確認する [DEC-000140]。spec の見直しを許す指示 [SPC-000270] は、spec を編集対象とする作業にだけ含める。realization を編集する作業では、エージェントが補った条件も含め現行の spec に従うことを伝える [SPC-000269]。
 
@@ -267,7 +269,7 @@ prompt literal には cmoc 自身の仕様を定義する文を含めない。�
 
 初期 prompt の文字数を差分本文の大きさや変更 path 数に比例させないため、cmoc が Git 差分を agent の判断材料として自動付加する場合は、取得に必要な参照情報だけを渡す。差分本文や変更 path 一覧は渡さない。agent が取得した差分も会話の入力となるため、総トークン数の削減は保証しない。
 
-- 比較する repository、比較範囲、および対象条件は個別 workload が所有する。agent はその指定に従って必要な差分を Git から取得する
+- 比較する repository、比較範囲、対象条件は各作業で定め、agent はその指定に従って Git から必要な差分を取得する。apply の比較 [SPC-000314] や join の競合解消 [SPC-000262] では比較対象の commit を指定する。一般の調査先として特定の branch を一律に案内しない [DEC-000109]
 - 取得失敗を正常に取得できた空差分として扱ってはならない。取得できない場合は個別 workload の既存の失敗処理に従い、独立した状態や追加の agent call を設けない
 - cmoc 自身が行う差分検査、変更 path の検証、空差分判定、および commit・rollback の責務は廃止・緩和しない
 - ユーザー自身が入力する文章に差分を含めることは禁止しない
@@ -282,7 +284,7 @@ prompt literal には cmoc 自身の仕様を定義する文を含めない。�
 
 prompt の確定前後に行う処理は、次のように区別する。
 
-- editor input handoff の本文生成と送信元情報の注入は、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「本文の生成」に従い、受信側の editor input 確定前に完結させる。
+- editor input handoff の本文生成と送信元情報の注入は、引き渡す本文の生成 [SPC-000181] に従い、受信側の editor input 確定前に完結させる。
 - Codex CLI の実行形式に必要な保存、stdin 入力、末尾改行などの機械的処理は、プロンプトの意味内容を変更しない範囲に限って許可する。
 
 プロンプト本文を argv に載せてはならない。argv に載せてよいのは、フラグ、モデル名、設定上書き値、Codex session ID、短い固定文字列、短いファイルパスのみとする。
@@ -292,10 +294,10 @@ prompt の確定前後に行う処理は、次のように区別する。
 - reporting の意味は agent による報告 [SPC-000207] に従う。agent 向け文面は feedback の判定基準と提出手順 [DEC-000021]、完全 prompt への配置はプロンプトの組み立て [DEC-000020] に従う
 - `AgentCallParameter` [DEC-000020] は、reporter の提供を有効にするかを agent call 単位で保持する
 - 完全 prompt の構築 [DEC-000020] には、作業ごとの builder [DEC-000022] が選んだ reporter の有効状態を渡す。有効な call にだけ報告規定を組み込む
-- 提供を無効にする call は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「issue 処理 call の observation 報告」と、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「重要事項確認用 call > agent の責務と境界」に従う。対象外の builder は、reporter と報告規定をともに有効にする既定の契約を維持する
+- 提供を無効にする call は、案件処理中の追加報告の制限 [SPC-000380] と、重要事項を確認するエージェントの責務 [SPC-000106] に従う。対象外の builder は、reporter と報告規定をともに有効にする既定の契約を維持する
 - 初回、Structured Output の補正、retry、および回復待ち後の再開を含む同一 agent call の全 Codex call で、この提供判断を維持する
-- 提供が有効な場合、cmoc は Codex call の開始前に、`{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「collector と transport」が定める call context と capability を登録し、call-scoped な local stdio MCP reporter/client を利用可能にする。無効な場合は、その call 用の reporter/client を起動せず、reporter context と capability を登録しない
-- cmoc は call-scoped な Codex CLI の argv override により提供判断を反映する。有効な場合の MCP server namespace `cmoc_feedback`、公開 tool `submit_observation`、同 tool の approval behavior、および MCP process に必要な起動情報の設定には、本書の「Codex CLI 引数による設定上書き」を適用する
+- 提供が有効な場合、cmoc は Codex call の開始前に、報告の収集と転送 [SPC-000214] が定める call context と capability を登録し、call-scoped な local stdio MCP reporter/client を利用可能にする。無効な場合は、その call 用の reporter/client を起動せず、reporter context と capability を登録しない
+- cmoc は call-scoped な Codex CLI の argv override により提供判断を反映する。有効な場合の MCP server namespace `cmoc_feedback`、公開 tool `submit_observation`、同 tool の approval behavior、および MCP process に必要な起動情報の設定には、Codex CLI 引数による設定の上書き [SPC-000011] を適用する
 - cmoc は、提供の有効・無効のどちらでも `cmoc_feedback` の effective configuration 全体を呼び出し単位で管理する。user config、`$CODEX_HOME/config.toml`、または project config にある次の情報には依存してはならない。また、これらの設定によって、別 tool の公開または reporter の置換を許してはならない
     - server 定義
     - tool 設定
@@ -303,19 +305,19 @@ prompt の確定前後に行う処理は、次のように区別する。
     - 起動情報
 - 無効な call では、同名の外部 server 設定を含めて `cmoc_feedback` を無効にし、その namespace の tool を提供しない。cmoc による有効化の省略だけで済ませてはならない。永続的な user/project 設定を書き換えず、呼び出し単位の実効設定でこの非提供を成立させる
 - 通常の `cmoc_feedback.submit_observation` は、human approval、auto-review、または command sandbox escalation を要求せずに実行できるよう設定する
-- reporter と collector の残りの lifecycle、および意図的な非提供と利用不能な障害の扱いは、`{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「agent による報告」「collector と transport」「rule registry」を正本とする
+- reporter と collector の残りの lifecycle、および意図的な非提供と利用不能な障害の扱いは、エージェントによる問題の報告 [SPC-000207]、報告の収集と転送 [SPC-000214]、ログの機械検出規則 [SPC-000220] を正本とする
 
 ## [SPC-000033] editor input handoff MCP
 
-editor input handoff の提供対象、利用条件、および agent の責務は、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「概要」「agent の責務と権限」を正本とする。
+editor input handoff の提供対象、利用条件、および agent の責務は、依頼の引き渡しの概要 [SPC-000168]、引き渡し時のエージェントの責務と権限 [SPC-000182] を正本とする。
 
 - `AgentCallParameter.enable_editor_input_handoff_mcp` [DEC-000020] は、`cmoc_editor_input` MCP server の有効化を呼び出し単位で指定する
 - 提供対象外の builder は `enable_editor_input_handoff_mcp` の既定値を使用する
-- 有効な各 call には `cmoc_editor_input` MCP server を提供する。handoff ガイド取得と上書きの公開 tool は、`{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「MCP interface」に従う。MCP の提供によって、sandbox、network access、file access mode、または agent call の成功条件を変更してはならない
+- 有効な各 call には `cmoc_editor_input` MCP server を提供する。handoff ガイド取得と上書きの公開 tool は、引き渡し用 MCP の操作 [SPC-000177] に従う。MCP の提供によって、sandbox、network access、file access mode、または agent call の成功条件を変更してはならない
 - handoff instruction は MCP の有効化とは別に、`build_complete_prompt` [DEC-000020] の `editor_input_handoff_policy` で選択する
 - handoff instruction の文面は依頼の引き渡し [DEC-000021] に従う
 - 有効な各 Codex process について、cmoc の起動・呼び出し管理経路が、実際の送信元情報を MCP の呼び出し元コンテキストへ供給する。情報の意味と process 間の分離 [SPC-000186]、送信元情報の構造 [DEC-000023] に従う
-- 各 process の起動前に、その process の Codex call ID の確保、MCP への送信元情報の供給、および `{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「handoff 送信元情報の記録」に従う記録と flush を完了する。ログの対応付けと MCP への供給には同じ実際の値を使い、別の call の ID を代用せず、当該 process の起動時に別の ID を再発行しない
+- 各 process の起動前に、その process の Codex call ID の確保、MCP への送信元情報の供給、および引き渡しの送信元情報の記録 [SPC-000120] に従う記録と flush を完了する。ログの対応付けと MCP への供給には同じ実際の値を使い、別の call の ID を代用せず、当該 process の起動時に別の ID を再発行しない
 
 ## [SPC-000411] decision の形式検証 MCP
 
@@ -328,14 +330,14 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 
 ## [SPC-000034] 文書検索 MCP
 
-検索の対象、信頼境界、同期、結果、失敗、および資源管理は、`{{cmoc-root}}/spec/app_spec/document_search.md` の「cmoc 専用文書検索」を正本とする。本節は call と MCP 接続の責務を所有する。
+検索の対象、信頼境界、同期、結果、失敗、および資源管理は、cmoc 専用文書検索 [SPC-000147] を正本とする。本節は call と MCP 接続の責務を所有する。
 
 - 検索 MCP の有効化を `AgentCallParameter` [DEC-000020] で呼び出し単位に指定する。builder が完全 prompt を構築する場合は、検索の有効状態を起動パラメータと一致させる。
 - decision plan の調査・提案、汎用 TUI、decision apply の spec 同期と realization 追従、refactor の所見調査・修正、feedback の normalization・remediation、および run/session join の競合解消では、関連原文への到達のため検索を提供する。decision の形式検証・修正、短い応答だけで可用性を確認する回復 probe、固定した report 本文だけを読む重要事項確認用 call では検索を無効にする。
-- 各 call では検索要求時の自動同期を使う。起動時の検索設定・検索用コンポーネントの検査と索引同期は、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「実行手順」「検索索引の同期」に従う。Structured Output の補正・retry・再開でも検索の有効状態と work-root を維持する。
-- 有効な各 Codex process に local stdio MCP 接続を設ける。検索 server の cwd、実行ファイル、引数、許可 tool、approval behavior、起動・tool 期限、および信頼された context の供給を、呼び出し単位の argv override で管理する。設定の符号化には本書の「Codex CLI 引数による設定上書き」を使う。
-- 起動管理側は、内側の検索要求の全体上限に停止・回収・返送の余裕を加えて、外側の MCP tool 期限を設定する。有効な設定変更時も、実行途中の動的延長に依存せずこの関係を保つ。内側の期限と停止は、`{{cmoc-root}}/spec/app_spec/document_search.md` の「排他、期限、終了」に従う。余裕の具体値は実装に委ね、同文書の「製品受入条件」で連携を検証する。
-- 起動管理側は、検索の診断記録を呼出し元のサブコマンドログへ届け、実行 ID・Codex call・対象 work-root と対応付ける信頼された context を供給する。context は MCP 引数や agent の申告から決めない。記録と相関の要件は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「索引同期の診断記録」に従う。
+- 各 call では検索要求時の自動同期を使う。起動時の検索設定・検索用コンポーネントの検査と索引同期は、doctor 前処理の実行手順 [SPC-000128]、検索索引の同期 [SPC-000141] に従う。Structured Output の補正・retry・再開でも検索の有効状態と work-root を維持する。
+- 有効な各 Codex process に local stdio MCP 接続を設ける。検索 server の cwd、実行ファイル、引数、許可 tool、approval behavior、起動・tool 期限、および信頼された context の供給を、呼び出し単位の argv override で管理する。設定の符号化には Codex CLI 引数による設定の上書き [SPC-000011] を使う。
+- 起動管理側は、内側の検索要求の全体上限に停止・回収・返送の余裕を加えて、外側の MCP tool 期限を設定する。有効な設定変更時も、実行途中の動的延長に依存せずこの関係を保つ。内側の期限と停止は、文書検索の排他・期限・終了 [SPC-000155] に従う。余裕の具体値は実装に委ね、文書検索の受入条件 [SPC-000158] で連携を検証する。
+- 起動管理側は、検索の診断記録を呼出し元のサブコマンドログへ届け、実行 ID・Codex call・対象 work-root と対応付ける信頼された context を供給する。context は MCP 引数や agent の申告から決めない。記録と相関の要件は、索引同期の診断記録 [SPC-000119] に従う。
 - server namespace と公開 tool の正確な名前は、検索 tool の公開定義 [DEC-000023] の `SEARCH_MCP_SERVER` と `SEARCH_TOOL_NAME` を使う。この namespace の user/project 設定に依存せず、別 server・tool・work-root への差替えを許さない。無効な call では同名の外部設定を残して検索を提供してはならない。
 - 通常の検索 tool は human approval、auto-review、command escalation を要求せず利用できるよう設定する。これは sandbox、permission profile、network access、file access mode の拡張を意味しない。
 - `$CODEX_HOME/config.toml` を書き換えない。既存 feedback/handoff MCP の設定と接続を保持して共存させ、検索設定の注入で上書き・無効化しない。

@@ -4,13 +4,13 @@
 
 本書は、realization test が満たすべき意味上の要件を定める。検査の実行手順と環境構築は、次の正本に従う。
 
-- 構築済み環境での test と品質検査の選択・実行・完了判定・報告は、`{{cmoc-root}}/spec/dev_rule/test_execution.md` の「cmoc の test・品質検査実行手順」を正本とする
-- 開発環境の新規構築、依存関係の追加、および pip 操作は、`{{cmoc-root}}/spec/dev_rule/development_environment.md` の「cmoc 開発環境」を正本とする
+- 構築済み環境での test と品質検査の選択・実行・完了判定・報告は、cmoc のテストと品質検査の手順 [SPC-000610] を正本とする
+- 開発環境の新規構築、依存関係の追加、および pip 操作は、cmoc 開発環境 [SPC-000599] を正本とする
 
 ## [SPC-000633] goal
 
 - cmoc の決定論的な制御ロジックが仕様どおりに動作することを検証する。例えば、git 状態の検査、作業ディレクトリの決定、対象ファイルの列挙、設定生成、ログ保存、状態更新、エラー処理などを対象とする。
-- Codex CLI 呼び出しを伴う経路では、cmoc が責任を持つ結合動作を検証する。例えば、prompt 渡し、argv による設定、出力保存、schema 指定、response 後の処理などを対象とする。決定論的な検証の範囲は本書の「Fake Codex CLI」、実 CLI との結合を検証する成立条件は本書の「実経路統合テスト」で定める。
+- Codex CLI 呼び出しを伴う経路では、cmoc が責任を持つ結合動作を検証する。例えば、prompt 渡し、argv による設定、出力保存、schema 指定、response 後の処理などを対象とする。決定論的な検証の範囲は Fake Codex CLI による検証 [SPC-000641]、実 CLI との結合を検証する成立条件は実経路統合テスト [SPC-000637] で定める。
 
 ## [SPC-000634] non-goal
 
@@ -23,7 +23,7 @@
 - pytest を使用する
 - realization test は開発対象の `{{work-root}}/test` に実装する
 - pytest の `tmp_path` を `{{test-root}}` とし、被テスト cmoc の HOME、repository、worktree、設定、および実行成果物をそのツリー内に構築する
-- `{{cmoc-root}}/spec/app_spec/download_asset_cache.md` の「保存先と共有範囲」が定める固定キャッシュパスも、テスト時は `{{test-root}}` 内へ置き換え、実ユーザーのキャッシュを読み書きしない。共有を検証する複数の cmoc 配置・process は、同じテスト内の置換先を使用する
+- アセットの保存先と共有範囲 [SPC-000162] が定める固定キャッシュパスも、テスト時は `{{test-root}}` 内へ置き換え、実ユーザーのキャッシュを読み書きしない。共有を検証する複数の cmoc 配置・process は、同じテスト内の置換先を使用する
 
 起動時の検証には、管理領域が未準備のリポジトリを含める。実行 ID の表示、非追跡の確認、ログの新規作成と初期イベントの保存順 [SPC-000116] を確かめる。既存の同名ログ、未追跡の `.agents/.gitkeep`、ステージ済みの削除 [SPC-000137] をそれぞれ用意し、上書きや巻き込みがないことを確認する。
 
@@ -31,14 +31,14 @@
 
 ### [SPC-000413] session と run の開始・停止
 
-- 一時リポジトリで同じ分岐元の fork、同じ session の run 開始をそれぞれ競合させ、成立が一つに限られることを確かめる [SPC-000478] [SPC-000340]。事前条件の検査と状態保存の間に競合する操作を入れ、実際の分岐点と記録が一致すること、ID 衝突・状態保存失敗時も他の branch・状態・未コミット差分を保つことを確認する。
+- 一時リポジトリで同じ分岐元の fork [SPC-000478]、同じ session の run 開始 [SPC-000340] をそれぞれ競合させ、成立が一つに限られることを確かめる。事前条件の検査と状態保存の間に競合する操作を入れ、実際の分岐点と記録が一致すること、ID 衝突・状態保存失敗時も他の branch・状態・未コミット差分を保つことを確認する。
 - PID の再利用、親だけの終了、停止確認の失敗を模擬し、別の作業に停止要求を送らず、書き込みの可能性が残る限り rollback・join・破棄を行わないことを確認する [SPC-000506]。
 
 ## [SPC-000636] テストの削除・統合
 
-検出能力を維持する判断基準は、realization refactor の改善判断 [SPC-000273] に従う。cmoc で維持すべき検証範囲は、本書の goal と個別仕様の検証要件から特定する。境界条件、失敗時挙動、外部から観測可能な結果に加え、実経路統合テストについては本書の「検証要件」が定める公開末端サブコマンドとの対応を維持する。
+検出能力を維持する判断基準は、realization refactor の改善判断 [SPC-000273] に従う。cmoc で維持すべき検証範囲は、テストの目的 [SPC-000633] と個別仕様の検証要件から特定する。境界条件、失敗時挙動、外部から観測可能な結果に加え、実経路統合テストについては実経路統合テストの検証要件 [SPC-000639] が定める公開末端サブコマンドとの対応を維持する。
 
-通常検証で実経路統合テストを実行しないことは、そのケースを不要とする根拠にはならない。実行の選択は `{{cmoc-root}}/spec/dev_rule/test_execution.md` の「通常検証と追加検証を選択する」に従い、Fake Codex CLI と Real Codex CLI の役割の違いを維持する。
+通常検証で実経路統合テストを実行しないことは、そのケースを不要とする根拠にはならない。実行の選択は通常検証と追加検証の選択 [SPC-000612] に従い、Fake Codex CLI と Real Codex CLI の役割の違いを維持する。
 
 ## [SPC-000637] 実経路統合テスト
 
@@ -65,20 +65,20 @@ Codex CLI 呼び出しには、実在の Codex CLI executable（Real Codex CLI�
 - 決定論的な入力
 - 対話操作の自動化
 - 本書が定めるテスト用 `CmocConfig` の直接設定
-- `{{cmoc-root}}/spec/dev_rule/test_execution.md` の「Real Codex CLI を使う追加検証を起動する」が定めるテスト runner の command の起動場所
+- Real Codex CLI を使う追加検証の起動 [SPC-000626] が定めるテスト runner の command の起動場所
 
 `--help`、shell completion、不正入力、事前条件違反、handler の直接呼び出し、または process を分離しない確認は、実経路統合テストとはみなさない。
 
 ### [SPC-000640] Model provider、Model、Reasoning Effort、および quota
 
-- テスト用 `CmocConfig` でも、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」「回復確認 probe の設定例外」に従って model provider、Model、および Reasoning Effort の直接文字列を取得する
+- テスト用 `CmocConfig` でも、呼び出しごとの直接設定 [SPC-000067]、回復確認時の設定の例外 [SPC-000069] に従って model provider、Model、および Reasoning Effort の直接文字列を取得する
 - テスト用 `CmocConfig` は、保存設定の定義 [DEC-000020] が定める共有設定、個別設定、および provider 定義を備えた構造とする
 - テスト用 `CmocConfig` の直接設定は、必要な実推論を維持しながら実経路統合テストの quota 消費を抑えるために、通常の既定設定と異なる値を使用してよい
 - 実経路統合テスト専用の cmoc 固有なモデル分類または推論強度分類を導入してはならない
 - 自動テストによる quota 消費を一律には禁止せず、テスト用 `CmocConfig` で選択される model provider の quota 消費を許容する
 - 実経路統合テストの仕様または pytest command へ、具体的な model provider または Model 名を固定してはならない
-- model provider に対する cmoc の責務境界は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「cmoc の責務境界」を正本とし、実経路統合テストのために広げてはならない
-- 通常の Codex CLI の共通契約は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Codex CLI 共通呼び出し規約」、非対話 call の quota 枯渇時の待機と再開は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「`codex exec` が失敗した場合」を正本とする
+- model provider に対する cmoc の責務境界は、モデル提供元に対する責務の範囲 [SPC-000071] を正本とし、実経路統合テストのために広げてはならない
+- 通常の Codex CLI の共通契約は、Codex CLI 共通呼び出し規約 [SPC-000001]、非対話 call の quota 枯渇時の待機と再開は、`codex exec` 失敗時の処理 [SPC-000048] を正本とする
 
 ## [SPC-000641] Fake Codex CLI
 
@@ -92,7 +92,7 @@ Fake Codex CLI は、Real Codex CLI の代わりに決定論的な応答を返�
 
 ### [SPC-000642] agent call の設定選択と固定
 
-設定の生成・検証は単体テスト、起動設定への反映は Fake Codex CLI を中心に、次を確認する。意味仕様は、`{{cmoc-root}}/spec/app_spec/codex_model_provider.md` の「agent call ごとの直接設定」「回復確認 probe の設定例外」と、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼び出し単位と ID」「Model provider、Model、Reasoning Effort」を正本とする。設定の正確なキーと既定値は、`CmocConfigCodex.agent_calls` [DEC-000020] を参照する。
+設定の生成・検証は単体テスト、起動設定への反映は Fake Codex CLI を中心に、次を確認する。意味仕様は、呼び出しごとの直接設定 [SPC-000067]、回復確認時の設定の例外 [SPC-000069] と、呼び出し単位と ID [SPC-000003]、provider・モデル・推論設定の指定 [SPC-000024] を正本とする。設定の正確なキーと既定値は、`CmocConfigCodex.agent_calls` [DEC-000020] を参照する。
 
 | 検証対象 | 確認する結果 |
 |---|---|
@@ -117,7 +117,7 @@ Fake を使い、CLI が正常終了した場合を含めて次を確認する�
 - plan・apply 共通の形式検証 [DEC-000003] では、未実行、違反あり、検査失敗、合格後のファイルの追加・削除・変更、別の呼び出しの合格では先へ進まない。最終状態の全件合格で進む。途中の修正を残す plan と、失敗した単位を取り消す apply を区別する。
 - 形式検証 MCP [SPC-000411] では、見出しの ID に続く別の決定への参照と、同じ表記のコード例を区別する。表題内の参照切れと、見出し先頭の ID をインラインコードにした場合を検出する。
 - 文書 ID [DEC-000001] の検査では、見出し・参照・引き渡しの `DocRef` に全角数字や別の文字種の数字を混ぜた例を含める。正しい ID と同じ数値を表しても、自動で一致させない。
-- apply の各段階 [DEC-000004] に渡す始点・終点を、形式修正と spec 同期でそれぞれ commit が生じる場合と生じない場合で確認する。空差分での完了、未完了の受理、出力の不受理を区別し、未完了の申告には出力補正を行わない。
+- apply の各段階 [DEC-000004] に渡す始点・終点を、形式修正と spec 同期でそれぞれ commit が生じる場合と生じない場合で確認する。同じ session で spec だけを変更した場合 [DEC-000043] も、realization 追従の比較にその変更が含まれることを確かめる [SPC-000314]。空差分での完了、未完了の受理、出力の不受理を区別し、未完了の申告には出力補正を行わない。
 - apply の最終 prompt では、委任先のファイルに差分がない場合の委任解除、現在は無視されるパスでの削除、区分をまたぐ移動についても、各時点の読み取り制限を守って比較する指示を確認する [SPC-000314]。
 - 委任先のコードだけが変わり、spec と realization の編集がない場合も追従段階を実行する。必要な検証を終えられず `incomplete` が返った場合は、自動 join せず適用基点を保つ [DEC-000058]。
 - 途中停止後の手動 join と次の apply で確定分と比較範囲 [DEC-000132] を確認する。要求を元に戻して両端の差分が消えた例 [SPC-000314] でも、同じ基点を使い、両段階の確認を省かない。完全な成功時は no-op join を含め、実行中に session に加わった変更を次回も比較できることを確かめる [DEC-000005]。
@@ -153,6 +153,6 @@ Fake を使い、問題ごとの処理 [DEC-000064] と作業失敗 [DEC-000119]
 | 応答完了通知 | Codex から直接呼ばれる通知専用処理で、固定した ID だけを対象にし、別 ID・subagent・同じ turn の重複を除く。通知の準備・設定・送信失敗や欠落で TUI の起動・利用・主処理の結果を変更せず、再実行しない |
 | 排他 | 同じ `$CODEX_HOME`・同じ固定した session ID の競合を、初回からの移行中と公開 resume の検査から起動までを含めて防ぐ。process の終了確認前に使用を解放しない。セッション切り替えの追跡・禁止や切り替え先の排他を要求しない |
 
-意味仕様は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「TUI の新規起動と対話 resume」、`{{cmoc-root}}/spec/app_spec/sub_command/resume.md` の「対象の適格性と会話選択」、および各節から参照するログ・設定・MCP・中断・通知仕様を正本とする。
+意味仕様は、TUI の新規起動と対話 resume [SPC-000074]、再開対象の適格性と会話選択 [SPC-000459]、および各節から参照するログ・設定・MCP・中断・通知仕様を正本とする。
 
-Fake の状態は cmoc の分岐を検証するための入力であり、実 CLI に同じ API・event・callback が存在する証拠ではない。実 CLI の未検証事項は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「実装前に検証する TUI の外部契約」と、`{{cmoc-root}}/spec/app_spec/windows_toast_notification.md` の「実装前に検証する Codex CLI の外部契約」に従う。Real Codex CLI を使うテストの実行条件は、`{{cmoc-root}}/spec/dev_rule/test_execution.md` の「通常検証と追加検証を選択する」を変更しない。
+Fake の状態は cmoc の分岐を検証するための入力であり、実 CLI に同じ API・event・callback が存在する証拠ではない。実 CLI の未検証事項は、TUI 実装前の外部契約の確認 [SPC-000085] と、通知の実装前に確認する外部契約 [SPC-000531] に従う。Real Codex CLI を使うテストの実行条件は、通常検証と追加検証の選択 [SPC-000612] を変更しない。

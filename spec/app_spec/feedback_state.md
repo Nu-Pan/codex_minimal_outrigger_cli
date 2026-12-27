@@ -1,6 +1,6 @@
 # [SPC-000224] feedback の repository-local state
 
-本書は、feedback の最新状態と履歴、案件の遷移、immutable な intake wave、high-watermark、checkpoint、report cut、atomic publication、および入力の消費・cleanup を定める。用語と結果分類は、`{{cmoc-root}}/spec/app_spec/feedback.md` の「用語と結果分類」「最新状態の要約」、raw observation と detector rule は、`{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「feedback observation の収集」を正本とする。
+本書は、feedback の最新状態と履歴、案件の遷移、immutable な intake wave、high-watermark、checkpoint、report cut、atomic publication、および入力の消費・cleanup を定める。用語と結果分類は、feedback の用語と結果分類 [SPC-000199]、feedback の最新状態の要約 [SPC-000200]、raw observation と detector rule は、feedback の報告の収集 [SPC-000206] を正本とする。
 
 ## [SPC-000225] state の目的
 
@@ -50,13 +50,13 @@ feedback state は `{{repo-root}}` が所有する。branch、`{{work-root}}`、
 └── invocation/{{execution-id}}.md
 ```
 
-実行 ID は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」に従う。正常 report と `incomplete` 診断 report の保存先に使う実行は、本書の「report cut」で固定する。close report は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「primary report と終了結果」に従う。invocation report は、それを作成する実行の ID を使う。
+開始時に確定した実行 ID [SPC-000089] を使う。正常 report と `incomplete` 診断 report の保存先に使う実行は、判定入力と結果の固定（report cut） [SPC-000241] で固定する。close report は、`feedback close` の報告と終了結果 [SPC-000375] に従う。invocation report は、それを作成する実行の ID を使う。
 
 `observation/v1` の `v1` は、raw observation の保存 layout の version を表す。保存する reporter input schema の version とは独立している。
 
 `{{repo-root}}/.cmoc/gu` 全体を Git 追跡対象外とする。session と run の join または abandon は、feedback state を暗黙に取り込み、巻き戻し、複製、または削除してはならない。
 
-`invocation/{{execution-id}}.md` は最外側の実行結果を示す primary report であり、feedback state または publication artifact ではない。current pointer の参照先にしない。内容と生成条件は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「invocation report」と、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「primary report と終了結果」を正本とする。
+`invocation/{{execution-id}}.md` は最外側の実行結果を示す primary report であり、feedback state または publication artifact ではない。current pointer の参照先にしない。内容と生成条件は、起動ごとの invocation report [SPC-000409] と、`feedback close` の報告と終了結果 [SPC-000375] を正本とする。
 
 まだ publication がない repository では、state root または current pointer が存在しない状態を有効な初期状態とする。既存の確定済み state の欠落を初期状態として扱ってはならない。空 directory や `.gitkeep` は作らない。
 
@@ -94,19 +94,19 @@ run manifest と close の作業記録の進行 state・artifact reference は�
 
 `cmoc feedback report` と `cmoc feedback close` およびその recovery は、`{{repo-root}}` ごとの同じ feedback writer 排他を使用する。排他は、base current pointer と対象を検証する前から、公開または再確認待ちの終了処理と cleanup の完了、再開 state の確定、または失敗終了まで保持する。report では最初の high-watermark の固定より前に取得する。
 
-未完了の report または close の固定入力を、別の writer が上書きしてはならない。process 終了で lock が解放されても、未完了操作の recovery 要件は消えない。新規開始・再開の分岐は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「事前条件と run の開始または再開」と、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「事前条件」「保存失敗と recovery」に従う。
+未完了の report または close の固定入力を、別の writer が上書きしてはならない。process 終了で lock が解放されても、未完了操作の recovery 要件は消えない。新規開始・再開の分岐は、`feedback report` の開始・再開条件 [SPC-000378] と、`feedback close` の事前条件 [SPC-000371]、案件終了の保存失敗と復旧 [SPC-000374] に従う。
 
 lock の方式は実装裁量とする。所有者を安全に判定できない lock を暗黙に破棄してはならない。排他保持中も collector は新しい observation を durable 保存できなければならない。
 
 ## [SPC-000229] feedback run
 
-`{{feedback-run-id}}` は、1 回の feedback remediation run を識別する。書式と採番は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」に従う。新しい feedback run の開始時に発行し、別のサブコマンド実行からの recovery を含む同じ処理を通して保持する。
+`{{feedback-run-id}}` は、1 回の feedback remediation run を識別する。書式と採番は、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251] に従う。新しい feedback run の開始時に発行し、別のサブコマンド実行からの recovery を含む同じ処理を通して保持する。
 
-feedback run manifest は、feedback run ID と、隔離作業を担う編集 run の識別情報を対応付ける。編集 run ID の発行と保持は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「共通開始処理」に従う。新規開始と recovery の条件は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「事前条件と run の開始または再開」を正本とする。
+feedback run manifest は、feedback run ID と、隔離作業を担う編集 run の識別情報を対応付ける。編集 run ID の発行と保持は、編集 run の共通開始処理 [SPC-000342] に従う。新規開始と recovery の条件は、`feedback report` の開始・再開条件 [SPC-000378] を正本とする。
 
 ## [SPC-000230] active generation
 
-`{{generation-id}}` は、1 つの active generation を識別する。書式と採番は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」に従う。新しい generation ごとに発行し、同じ generation の保存、検証、および publication の再開では保持する。
+`{{generation-id}}` は、1 つの active generation を識別する。書式と採番は、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251] に従う。新しい generation ごとに発行し、同じ generation の保存、検証、および publication の再開では保持する。
 
 active generation には、次の record だけを含める。
 
@@ -129,7 +129,7 @@ active state に残っていない過去の agent issue と、後日の observat
 
 ### [SPC-000232] 案件 ID と状態遷移
 
-案件 ID は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」に従う。1 件の案件を 1 つの issue identity に対応付け、同じ identity の未終了案件は repository 内で高々 1 件とする。
+案件 ID は、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251] に従う。1 件の案件を 1 つの issue identity に対応付け、同じ identity の未終了案件は repository 内で高々 1 件とする [DEC-000089]。
 
 report cut の採用結果を publication するときの遷移を次に示す。
 
@@ -142,7 +142,7 @@ report cut の採用結果を publication するときの遷移を次に示す�
 
 新しい案件 ID と issue identity の対応は report cut の封印時に固定する。active への登録は publication point で成立し、同じ cut の保存・再開では同じ案件 ID を使う。publication 前の candidate や予約済み案件 ID を現在の案件として提示してはならない。
 
-手動 close の対象は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「対象と理由」に従う。close の publication では、その案件を active から除き、人間の宣言と直前の agent 判定を区別して history に残す。他の案件と threshold 未満 aggregate はそのまま引き継ぐ。
+手動 close の対象は、手動終了の対象と理由 [SPC-000370] に従う。close の publication では、その案件を active から除き、人間の宣言と直前の agent 判定を区別して history に残す。他の案件と threshold 未満 aggregate はそのまま引き継ぐ。
 
 終了した案件 ID は再使用しない。同じ machine issue identity の再発も新しい案件として登録する。history の終了記録を新しい observation に適用せず、通常の検出・normalization・threshold 判定に従う。close が対象とするのは指定された案件だけであり、同じ issue identity の後続案件へ置き換えてはならない。
 
@@ -195,15 +195,15 @@ wave input は durable 保存後に変更しない。追加 evidence は後続 w
 
 最初の wave では、前回 `incomplete` だった案件も active record から再確認する。消費済み raw observation が cleanup 待ちで残っていても新規入力にはしない。history や古い Markdown report の走査によって候補を復元しない。
 
-処理対象と再試行の条件は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「call 回数と順序」と「intake wave loop」を正本とする。
+処理対象と再試行の条件は、案件ごとの呼び出し回数と順序 [SPC-000386] と報告の取り込みの反復 [SPC-000391] を正本とする。
 
 ### [SPC-000238] high-watermark
 
-high-watermark の意味は、`{{cmoc-root}}/spec/app_spec/feedback.md` の「用語と結果分類」に従う。collector の durable な受理順序に対する単調増加境界として管理し、directory の列挙順、timestamp、quiet period、observation 件数、または observation ID の通番から推測してはならない。
+high-watermark の意味は、feedback の用語と結果分類 [SPC-000199] に従う。collector の durable な受理順序に対する単調増加境界として管理し、directory の列挙順、timestamp、quiet period、observation 件数、または observation ID の通番から推測してはならない。
 
-wave 終了時の確定順序と境界間の observation の処理は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「intake wave loop」に従う。新規受理がなければ前回と同じ high-watermark を使用してよい。
+wave 終了時の確定順序と境界間の observation の処理は、報告の取り込みの反復 [SPC-000391] に従う。新規受理がなければ前回と同じ high-watermark を使用してよい。
 
-`{{cmoc-root}}/spec/app_spec/feedback.md` の「処理モデル」が定める条件で wave loop を自然完了したとき、最後の境界を最終 high-watermark とする。最終 high-watermark より後に受理された observation は、次回 invocation の pending input として残す。
+feedback の処理モデル [SPC-000201] が定める条件で wave loop を自然完了したとき、最後の境界を最終 high-watermark とする。最終 high-watermark より後に受理された observation は、次回 invocation の pending input として残す。
 
 ## [SPC-000239] checkpoint と report cut
 
@@ -226,7 +226,7 @@ issue remediation checkpoint は、少なくとも次の情報を hash で結び
 
 ### [SPC-000241] report cut
 
-report cut は、wave loop が自然完了した後に一度だけ封印する。intake に単一の可変 report cut を使用してはならない。
+report cut は、wave loop が自然完了した後に一度だけ封印する [DEC-000090]。intake に単一の可変 report cut を使用してはならない。
 
 report cut は、少なくとも次の入力を固定する。
 
@@ -239,13 +239,13 @@ report cut は、少なくとも次の入力を固定する。
 
 正常 report または `incomplete` 診断 report の保存先には、固定した時点の実行 ID を `{{execution-id}}` として使用し、最終 path とともに封印する。同じ publication を別のサブコマンド実行から再開する場合も、この target を引き継ぐ。保存先や帰属を再開した実行の ID に合わせて変更してはならない。
 
-封印後の統合・機械検査・再確認待ちの条件は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「自動 join と join 後の確定」に従う。調整によって、封印済み report cut、wave input、issue result、最終 high-watermark、または cleanup target を変更してはならない。
+封印後の統合・機械検査・再確認待ちの条件は、feedback の自動 join と確定 [SPC-000392] に従う。調整によって、封印済み report cut、wave input、issue result、最終 high-watermark、または cleanup target を変更してはならない。
 
-封印時 run HEAD は採用結果を確定した成果であり、共通 join の準備で進む run branch の現在 HEAD や準備完了 run HEAD へ付け替えない。準備と取り込みの進行は既存の run manifest などの管理記録で対応付ける。共通の記録境界と必要な復旧情報は、`{{cmoc-root}}/spec/app_spec/session_state.md` の「join の復旧情報」に従い、report cut の再封印で代替しない。
+封印時 run HEAD は採用結果を確定した成果であり、共通 join の準備で進む run branch の現在 HEAD や準備完了 run HEAD へ付け替えない。準備と取り込みの進行は既存の run manifest などの管理記録で対応付ける。共通の記録境界と必要な復旧情報は、join の復旧情報 [SPC-000295] に従い、report cut の再封印で代替しない。
 
 ### [SPC-000242] publication completion record
 
-publication completion record は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「join 後の検証と記録」が定める commit・差分・artifact の検査を完了してから保存する。run manifest は、この record と report cut の path および hash を参照する。少なくとも次の対応を確認できる記録とする。
+publication completion record は、feedback の join 後の検証と記録 [SPC-000394] が定める commit・差分・artifact の検査を完了してから保存する。run manifest は、この record と report cut の path および hash を参照する。少なくとも次の対応を確認できる記録とする。
 
 - 封印済み report cut と採用結果・checkpoint の参照。
 - 封印時 run HEAD、基準 session HEAD、準備完了 run HEAD、成立した `{{cmoc-run-join-commit}}` または no-op、および最終取り込みの session commit と tree。同じ commit は参照を共有して役割を区別する。
@@ -278,26 +278,26 @@ cleanup は確定済みの対象と hash を検証して idempotent に行う。
 
 ## [SPC-000245] `incomplete` 診断 report
 
-診断 report の生成条件と表示は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「`incomplete`」「`incomplete` 診断 report」を正本とする。
+診断 report の生成条件と表示は、判定不能な案件が残る場合の `incomplete` 公開 [SPC-000398]、`incomplete` 診断 report の作成 [SPC-000408] を正本とする。
 
-`incomplete` 診断 report は、本書の「report cut」で固定した target へ durable に保存する。保存先は次のとおりとする。
+`incomplete` 診断 report は、判定入力と結果の固定（report cut） [SPC-000241] で固定した target へ durable に保存する。保存先は次のとおりとする。
 
 ```text
 {{repo-root}}/.cmoc/gu/report/feedback/incomplete/{{execution-id}}.md
 ```
 
-診断 report は、intake wave、report cut、および checkpoint を cleanup しても単独で読める内容にする。`human_required` と `inconclusive` を保持した generation とともに、本書の「最新状態の atomic publication」で current にする。report の保存だけでは publication は成立しない。
+診断 report は、intake wave、report cut、および checkpoint を cleanup しても単独で読める内容にする。`human_required` と `inconclusive` を保持した generation とともに、最新状態の一括公開 [SPC-000246] で current にする。report の保存だけでは publication は成立しない。
 
 ## [SPC-000246] 最新状態の atomic publication
 
-report の開始条件は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「publication」、close の開始条件は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「事前条件」を正本とする。正常 report、`incomplete` 診断 report、および close による更新は、次の共通手順で確定する。
+report の開始条件は、案件一覧の公開 [SPC-000396]、close の開始条件は、`feedback close` の事前条件 [SPC-000371] を正本とする。正常 report、`incomplete` 診断 report、および close による更新は、次の共通手順で確定する。
 
 1. base current pointer、操作の固定入力、次の generation・history・report の target、および消費・cleanup 対象を durable な作業記録へ結び付ける。
 2. 新しい generation の record と manifest、追加する history、および入力消費の記録を durable 保存する。これらはまだ公開しない。
-3. その generation の最新一覧を載せた Markdown report を、固定済み target の最終 path へ durable 保存する。primary report を兼ねる close report の初回保存前の重要事項確認は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「primary report と終了結果」に従う。
+3. その generation の最新一覧を載せた Markdown report を、固定済み target の最終 path へ durable 保存する。primary report を兼ねる close report の初回保存前の重要事項確認は、`feedback close` の報告と終了結果 [SPC-000375] に従う。
 4. 各 artifact の path と hash、および current pointer が base から変わっていないことを検証する。
 5. generation、report、および引き継ぐ履歴と追加履歴・消費記録を一体として選ぶ current pointer を atomic に切り替え、durable にする。
-6. 切替後にだけ、本書の「入力の消費と cleanup」に従って raw observation、切替前の generation、および完了済み work artifact を cleanup する。
+6. 切替後にだけ、入力の消費と後始末 [SPC-000244] に従って raw observation、切替前の generation、および完了済み work artifact を cleanup する。
 
 current pointer の切替だけを publication point とする。active の除去・更新だけ、history の追加だけ、または入力消費だけを公開してはならない。履歴の確定範囲も pointer と検証可能に結び付け、history directory に存在するだけの staged record を確定済みとして扱わない。更新前 generation を削除しても、それ以前の確定済み history と消費記録への参照は維持する。
 
@@ -305,12 +305,12 @@ publication point 前の失敗では、直前の current pointer、raw observati
 
 publication point 後の失敗では、確定済み state を巻き戻さない。最新状態の更新が成立したことと、invocation の未完了処理・エラーを別々に記録・表示する。切替の成否が不明な場合も、pointer と固定済み artifact を検証して判断し、推測で新旧いずれかを採用したり操作を再適用したりしない。invocation error を `incomplete` や解決済みの判定へ変換しない。
 
-recovery は同じ target と固定入力を再利用し、案件の登録・終了、履歴追加、入力消費を重複適用しない。report では、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「join 後の publication failure」「再開時の report と実行記録」、close では、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「保存失敗と recovery」に従う。異なる base、hash 不一致、または確定状況の不明を上書きで解消しない。
+recovery は同じ target と固定入力を再利用し、案件の登録・終了、履歴追加、入力消費を重複適用しない。report では、join 後の公開失敗 [SPC-000399]、再開時の報告と実行記録 [SPC-000406]、close では、案件終了の保存失敗と復旧 [SPC-000374] に従う。異なる base、hash 不一致、または確定状況の不明を上書きで解消しない。
 
-publication を行う経路では、処理済み入力と完了済み work artifact の cleanup を確定してから feedback run の state と隔離資源を正常終了状態へ戻す。再確認待ちでは本書の「再確認待ちの終了記録」に従って入力保持と終了を確定する。report の公開・終了処理または cleanup の失敗中は `run.state=error` と隔離資源を維持する。close は編集 run を作らず、その未完了処理を close の作業記録で管理する。
+publication を行う経路では、処理済み入力と完了済み work artifact の cleanup を確定してから feedback run の state と隔離資源を正常終了状態へ戻す。再確認待ちでは、その終了記録 [SPC-000243] に従って入力保持と終了を確定する。report の公開・終了処理または cleanup の失敗中は `run.state=error` と隔離資源を維持する。close は編集 run を作らず、その未完了処理を close の作業記録で管理する。
 
 ## [SPC-000247] run lifecycle との整合
 
-自然完了時の自動 join、publication、または再確認待ちへの移行は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「自動 join と join 後の確定」「publication」に従う。正常中断時の自動 join と停止 run の明示 join は、同文書の「publication を行わない feedback join」に従い、raw observation、直前の current pointer、および必要な checkpoint を保持する。
+自然完了時の自動 join、publication、または再確認待ちへの移行は、feedback の自動 join と確定 [SPC-000392]、案件一覧の公開 [SPC-000396] に従う。正常中断時の自動 join と停止 run の明示 join は、公開を伴わない feedback の取り込み [SPC-000401] に従い、raw observation、直前の current pointer、および必要な checkpoint を保持する。
 
-abandon が feedback state に与える影響は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「破棄と cleanup」に従う。破棄した run commit に依存する `fixed` checkpoint を publication 可能な結果として残してはならない。
+abandon が feedback state に与える影響は、run の破棄と後始末 [SPC-000361] に従う。破棄した run commit に依存する `fixed` checkpoint を publication 可能な結果として残してはならない。

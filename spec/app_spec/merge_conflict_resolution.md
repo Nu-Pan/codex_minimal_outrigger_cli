@@ -19,13 +19,13 @@
 | run join（自動・明示） | run branch と run worktree | session branch と session worktree |
 | session join | session branch と現在の session worktree | session home branch。同じ worktree を取り込み時に切り替える |
 
-取り込み元の準備前の HEAD を「元の成果」、その回に統合する取り込み先の HEAD を「基準 HEAD」、統合・機械検査・管理物の同期を終えた取り込み元の HEAD を「準備完了 HEAD」とする。join が加える管理更新より先に元の成果を記録し、再試行でも準備変更と混同しない。復旧情報は `{{cmoc-root}}/spec/app_spec/session_state.md` の「join の復旧情報」に従って保持する。
+取り込み元の準備前の HEAD を「元の成果」、その回に統合する取り込み先の HEAD を「基準 HEAD」、統合・機械検査・管理物の同期を終えた取り込み元の HEAD を「準備完了 HEAD」とする。join が加える管理更新より先に元の成果を記録し、再試行でも準備変更と混同しない。復旧情報は join の復旧情報 [SPC-000295] に従って保持する。
 
 ### [SPC-000257] 準備と取り込み
 
-1. 対象と復旧情報を確認する。取り込み済みなら準備を繰り返さず、未完了の後処理へ進む。未取り込みなら残る準備を復旧し、コマンド固有の事前条件と差分検査を満たすことを確認する。
+1. 対象と復旧情報を確認する。取り込み済みなら準備を繰り返さず、未完了の後処理へ進む [DEC-000027]。未取り込みなら残る準備を復旧し、コマンド固有の事前条件と差分検査を満たすことを確認する。
 2. 取り込み元で基準 HEAD を merge する。競合があれば解消し、競合の有無を問わず統合結果を機械検査する [SPC-000260]。元の成果の commit は書き換えず、準備変更を後続の履歴として扱う。
-3. 統合後の tree で refactor state の値を統合し、entry 集合を同期する。tracked 差分があれば取り込み元で commit する。同期内容は `{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「join での統合」「entry 集合の同期」に従う。
+3. 統合後の tree で refactor state の値を統合し、entry 集合を同期する。tracked 差分があれば取り込み元で commit する。同期内容は join 時の巡回記録の統合 [SPC-000433]、巡回記録の対象ファイルとの同期 [SPC-000432] に従う。
 4. cmoc が担当する機械検査を完了し、取り込み元の worktree と staging area を clean にする。準備完了 HEAD と検査・同期結果を、取り込みを始める前に保存する。先行する検査記録を使う場合も、その tree に適用できることを確認する。
 5. 取り込み元が準備完了 HEAD を指し、取り込み先が基準 HEAD を指し、両 worktree と staging area が clean であることを確認する。確認から取り込み成立までこの条件を保つ。取り込み先が途中で更新されていれば、その回は停止する。最新の取り込み先を統合し直すのは次の試行とする。
 6. 未取り込み commit があれば取り込み先で `--no-ff` による merge commit を作成し、準備完了時と同じ tree であることを確認する。同期差分も未取り込み commit もなければ no-op とし、基準 HEAD と準備完了 HEAD の対応を記録する。この記録だけを目的とする空 commit や agent call は作らない。
@@ -58,7 +58,7 @@ spec の見直し [SPC-000270] は、両側の変更の統合に必要な範囲�
 
 agent は、調査、内容の統合、および可能な範囲での検証を担当し、作業結果を未コミット差分として残す。Git 操作は状態の参照に限る。未解消が残る場合は最終回答でそのことを報告し、その場合も可能な範囲で作業を尽くして部分成果を残す。
 
-部分成果を残すのは agent が cmoc へ処理を返す時点の責務とする。その後に join が失敗した場合の準備差分は、本書の「失敗と再試行」に従って cmoc が取り消す。
+部分成果を残すのは agent が cmoc へ処理を返す時点の責務とする。その後に join が失敗した場合の準備差分は、join 失敗時の復旧と再試行 [SPC-000258] に従って cmoc が取り消す。
 
 cmoc は次の管理処理を担当する。
 
@@ -66,7 +66,7 @@ cmoc は次の管理処理を担当する。
 - agent call や競合の staging に先立ち、共通祖先・両 branch・作業ツリーの対応を調べる。移動・削除前のパスと Git が生成した一時パスの元も含め、競合を構成する各ファイルを元の区分と編集先の両方で判定する [DEC-000060]。
 - 自動統合されたパスも調べる。片側で spec・realization から decision・reference へ移動した場合は、移動先の内容・種別・モードを移動した側の確定済みのものと照合する。他方の移動元への編集が混入した場合や、移動先の変更の帰属を確認できない場合は、解消を委ねず、パスと理由を示して停止する。移動した側のまま取り込める場合は妨げない。
 - cmoc が扱う refactor state を除き、競合に decision・reference などの編集禁止対象が含まれる場合や、元の対応・区分を特定できない場合は、その時点で準備を止める。片側の採用や一括 staging をせず、パスと理由を記録して復旧する [SPC-000258]。競合しない人間の変更は統合する [DEC-000127]。
-- 内容の競合を解消する agent call を直列に実行し、終了状態と回答を保存し、解消状況 [SPC-000261] を確認する。文書検索の提供は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「文書検索 MCP」に従う。
+- 内容の競合を解消する agent call を直列に実行し、終了状態と回答を保存し、解消状況 [SPC-000261] を確認する。文書検索の提供は、文書検索 MCP [SPC-000034] に従う。
 - refactor state の競合を解消する。refactor state は agent の直接編集対象にせず、この管理物だけが競合した場合は内容解消用 agent call を必要としない。
 - agent の編集前後を照合し、初期の競合と付随する追加・変更・rename・削除のすべてで編集範囲を検査する。許可外の変更があれば staging せず停止する。検査に合格した付随編集も含めて staging する。
 - staging 後に unmerged entry と変更されたテキストの conflict marker が残っていないことを確認する [DEC-000084]。開始・共通祖先・終了のマーカーは一つだけ残った場合も検出する。Markdown の見出しにも使う `=======` の一行だけで競合とは判定しない。
@@ -78,7 +78,7 @@ cmoc は次の管理処理を担当する。
 
 staging、commit、merge の開始・中止、branch・worktree 操作、および cmoc の管理 state の更新は cmoc が担当する。agent のファイル編集だけでは Git index の unmerged entry は解消されないため、内容の編集と cmoc による staging 後の確認を区別する。
 
-refactor state の値の統合と同期内容は、`{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「join での統合」「entry 集合の同期」を正本とし、cmoc が管理する最終調査日時の扱いを競合解消 agent に委ねない。join の同期時点は、本書の「共通の準備・取り込み・復旧」、`{{cmoc-root}}/spec/app_spec/doctor_preprocess.md` の「editing run の join での同期時点」と、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「merge と post-join」に従う。
+refactor state の値の統合と同期内容は、join 時の巡回記録の統合 [SPC-000433]、巡回記録の対象ファイルとの同期 [SPC-000432] を正本とし、cmoc が管理する最終調査日時の扱いを競合解消 agent に委ねない。join の同期時点は、join の準備・取り込み・復旧 [SPC-000255]、編集 run の join 時の同期 [SPC-000145] と、run の取り込みと後処理 [SPC-000350] に従う。
 
 ## [SPC-000261] 受理と報告
 
@@ -88,7 +88,7 @@ refactor state の値の統合と同期内容は、`{{cmoc-root}}/spec/app_spec/
 - `unresolved` は正規の未解消報告として受け付け、出力補正を求めない。マーカーの有無を問わず staging 前に停止し、報告を残して取り込み前の復旧 [SPC-000258] を行う。
 - 呼び出しの失敗や、空回答などで共通の補正手順 [SPC-000044] を経ても正式な結果が得られない場合も、取り込み前の失敗とする。自由文の解釈や検証・テストの成否で `status` を補ったり覆したりしない [DEC-000084]。
 
-cmoc の差分検証は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「agent call の差分検証」に従う。マージ結果が片側の内容と一致すること、または編集 path が初期の競合 path 集合と一致することを受理条件にしない。元の workload の差分受理条件は維持し、マージ調整の受理条件と混同しない。機械検査に意味的な正しさの証明を要求せず、agent の判断と検証記録を、cmoc の機械検査結果と区別して扱う。
+cmoc の差分検証は、agent call の差分検証 [SPC-000023] に従う。マージ結果が片側の内容と一致すること、または編集 path が初期の競合 path 集合と一致することを受理条件にしない。元の workload の差分受理条件は維持し、マージ調整の受理条件と混同しない。機械検査に意味的な正しさの証明を要求せず、agent の判断と検証記録を、cmoc の機械検査結果と区別して扱う。
 
 各 join を行った最外側の invocation の primary report から、次を読み取れるようにする。自動 join 用の primary report は別に作らない。
 
@@ -101,9 +101,9 @@ agent の判断、検証結果、および未解消事項は回答に含まれ�
 
 ## [SPC-000262] 競合解消の入力と呼び出し
 
-cmoc は merge を行っている worktree を call の cwd とし、merge 前に確定した source と target の commit ID を渡す。agent はその repository で共通祖先、両側の変更、および進行中の競合状態を必要な範囲で取得する。差分本文や競合 path 一覧を初期 prompt に埋め込まない。参照入力と取得失敗の扱いは、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Git 差分の参照入力」に従う。
+cmoc は merge を行っている worktree を call の cwd とし、merge 前に確定した source と target の commit ID を渡す。agent はその repository で共通祖先、両側の変更、および進行中の競合状態を必要な範囲で取得する。差分本文や競合 path 一覧を初期 prompt に埋め込まない。参照入力と取得失敗の扱いは、Git 差分の参照入力 [SPC-000030] に従う。
 
-run join の source は基準 session HEAD、target は差分検査と必要な取消を終えた session 統合直前の run HEAD とする。cwd と path context は run worktree から決める。共通 lifecycle の基準と call 固有の入力は、`{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「merge と post-join」「競合解消」に従う。session join の source は基準 home HEAD、target は home 統合直前の session HEAD とし、cwd と path context は session worktree から決める。
+run join の source は基準 session HEAD、target は差分検査と必要な取消を終えた session 統合直前の run HEAD とする。cwd と path context は run worktree から決める。共通 lifecycle の基準と call 固有の入力は、run の取り込みと後処理 [SPC-000350]、run の競合解消 [SPC-000354] に従う。session join の source は基準 home HEAD、target は home 統合直前の session HEAD とし、cwd と path context は session worktree から決める。
 
 受信 agent が cmoc の内部仕様を読まなくても作業できるよう、目的、入力、制約、判断基準、および未解消時の報告義務を指示に含める [DEC-000011]。
 
@@ -112,7 +112,7 @@ run join の source は基準 session HEAD、target は差分検査と必要な�
 
 競合解消 call の provider、model、reasoning effort は、設定定義 [DEC-000020] に従い、両 join で共有する種別に対応する保存設定 [SPC-000067] から取得する。
 
-両 join の競合解消 call は、同じ `agent_call_kind`、編集範囲、prompt 構築、および起動設定を共用する。正確な値は共通 request builder を正本とする。コマンドごとの commit と worktree の対応は各 join の仕様に従う。feedback の判定入力の照合と再確認待ちへの移行は cmoc の後処理が担当し、競合解消 call へ専用の入力・指示を追加しない。解消作業を再開するための独立した永続 state や、解消内容を再審査する追加レビュー call は設けない。共通 join の復旧情報と検証記録は、`{{cmoc-root}}/spec/app_spec/session_state.md` の「join の復旧情報」に従う。最外側の primary report の重要事項確認は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「重要事項確認用 call」に従い、競合解消の検証・受理とは分ける。
+両 join の競合解消 call は、同じ `agent_call_kind`、編集範囲、prompt 構築、および起動設定を共用する。正確な値は共通 request builder を正本とする。コマンドごとの commit と worktree の対応は各 join の仕様に従う。feedback の判定入力の照合と再確認待ちへの移行は cmoc の後処理が担当し、競合解消 call へ専用の入力・指示を追加しない。解消作業を再開するための独立した永続 state や、解消内容を再審査する追加レビュー call は設けない。共通 join の復旧情報と検証記録は、join の復旧情報 [SPC-000295] に従う。最外側の primary report の重要事項確認は、重要事項の確認用呼び出し [SPC-000104] に従い、競合解消の検証・受理とは分ける。
 
 ## [SPC-000263] 確認ケース
 

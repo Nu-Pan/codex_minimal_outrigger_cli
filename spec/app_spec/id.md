@@ -1,32 +1,32 @@
 # [SPC-000248] 共通 ID
 
-共通 ID は、種類ごとの発行順を名前の辞書順で追え、文字列から発行日時も読める識別子とする。本書は書式、プレフィックス、採番・順序保証、および適用範囲を所有する。各 ID の識別対象と発行・引継ぎの時点は、「プレフィックス」に示す個別仕様を正本とする。
+共通 ID は、種類ごとの発行順を名前の辞書順で追え、文字列から発行日時も読める識別子とする。本書は書式、プレフィックス、採番・順序保証、および適用範囲を所有する。各 ID の識別対象と発行・引継ぎの時点は、種類別のプレフィックス [SPC-000250] に示す個別仕様を正本とする。
 
 ## [SPC-000249] ID のフォーマット
 
-ID は `<プレフィックス>_<6桁の36進通番>_YYYY-MM-DD_HH-mm` 形式とする。例えば、`exec_000010_2026-09-29_15-04` となる。
+実行や案件などの共通 ID [DEC-000076] は `<プレフィックス>_<6桁の36進通番>_YYYY-MM-DD_HH-mm` 形式とする。例えば、`exec_000010_2026-09-29_15-04` となる。
 
-- プレフィックスは、本書の「プレフィックス」に従う。
-- 通番は、数字 `0123456789abcdefghijklmnopqrstuvwxyz` をこの順に用いる小文字の36進数とし、6 桁固定でゼロ埋めする。採番は本書の「採番と順序保証」に従う。
+- ID の種類に応じたプレフィックス [SPC-000250] を使う。
+- 通番は、数字 `0123456789abcdefghijklmnopqrstuvwxyz` をこの順に用いる小文字の36進数とし、6 桁固定でゼロ埋めする。発行順の保証には採番規則 [SPC-000251] を適用する。
 - 日時部分は、ID の発行確定時の年月日時分を、実行マシンのローカルタイムゾーンで表す。`YYYY` は年を 4 桁、`MM`、`DD`、`HH`、`mm` は月、日、時、分をそれぞれ 2 桁でゼロ埋めする。時は 24 時間表記とし、秒以下は含めない。
 - プレフィックスと通番、通番と日付、および日付と時刻の間は `_`、日付内と時刻内の区切りは `-` とする。
 
-日時単独の表記は、`{{cmoc-root}}/spec/app_spec/timestamp.md` の「タイムスタンプのフォーマット」を正本とする。ID の日時部分は本節で独立に定義し、そのタイムスタンプの継承や切り詰めとしては定義しない。
+日時単独の表記は、単独のタイムスタンプの書式 [SPC-000511] を正本とする。ID の日時部分は本節で独立に定義し、そのタイムスタンプの継承や切り詰めとしては定義しない。
 
 ## [SPC-000250] プレフィックス
 
 | プレフィックス | 対象 | 識別対象・発行・引継ぎの正本 |
 |---|---|---|
-| `exec` | 最外側のサブコマンド実行 | `{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」 |
-| `sess` | cmoc の session | `{{cmoc-root}}/spec/app_spec/sub_command/session_fork.md` の「実行手順」と「`{{cmoc-session-branch}}` の命名規則」 |
-| `run` | 編集 run | `{{cmoc-root}}/spec/app_spec/sub_command/editing_run.md` の「共通開始処理」 |
-| `ac` | agent call | `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼び出し単位と ID」 |
-| `cc` | Codex call | `{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「呼び出し単位と ID」 |
-| `eit` | editor input の handoff target | `{{cmoc-root}}/spec/app_spec/editor_input_handoff.md` の「handoff target」 |
-| `fbr` | feedback run | `{{cmoc-root}}/spec/app_spec/feedback_state.md` の「feedback run」 |
-| `fbg` | feedback の active generation | `{{cmoc-root}}/spec/app_spec/feedback_state.md` の「active generation」 |
-| `fbc` | feedback の案件 | `{{cmoc-root}}/spec/app_spec/feedback_state.md` の「案件 ID と状態遷移」 |
-| `fbo` | agent が提出した observation | `{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「保存単位」 |
+| `exec` | 最外側のサブコマンド実行 | 実行 ID の開始表示 [SPC-000089] |
+| `sess` | cmoc の session | session の分岐手順 [SPC-000478] と `{{cmoc-session-branch}}` の命名規則 [SPC-000479] |
+| `run` | 編集 run | 編集 run の共通開始処理 [SPC-000342] |
+| `ac` | agent call | 呼び出し単位と ID [SPC-000003] |
+| `cc` | Codex call | 呼び出し単位と ID [SPC-000003] |
+| `eit` | editor input の handoff target | 引き渡し先 [SPC-000175] |
+| `fbr` | feedback run | feedback run の記録 [SPC-000229] |
+| `fbg` | feedback の active generation | 公開中の世代 [SPC-000230] |
+| `fbc` | feedback の案件 | 案件 ID と状態遷移 [SPC-000232] |
+| `fbo` | agent が提出した observation | 報告の保存単位 [SPC-000222] |
 
 ## [SPC-000251] 採番と順序保証
 
@@ -45,12 +45,14 @@ ID は `<プレフィックス>_<6桁の36進通番>_YYYY-MM-DD_HH-mm` 形式と
 
 ## [SPC-000252] 適用範囲
 
-本書の共通規則は、「プレフィックス」で適用を明示した ID に使用する。発行は cmoc の管理処理が担い、呼び出される agent の指示文へ発行責務を移さない。
+本書の共通規則は、種類別のプレフィックス [SPC-000250] で適用を明示した ID に使用する。発行は cmoc の管理処理が担い、呼び出される agent の指示文へ発行責務を移さない。
 
-decision・spec の項目 ID は文書内の識別と参照 [DEC-000001] に用いる。共通 ID の通番・日時や発行手順を適用しない。
+decision・spec の項目 ID には文書の識別と参照の規則 [DEC-000001] を使い、共通 ID の通番・日時や発行手順を適用しない。GitHub Flavored Markdown の見出し先頭の ID を区分全体で照合し、改題やファイル間の移動でも同じ項目の正しい一意な ID を保つ。コード例を定義や参照に数えない。
+
+形式検証 MCP [SPC-000411] は decision 内の定義と参照を調べる。join の統合結果の検査 [SPC-000260] では decision と spec の両方を照合する。
 
 Codex が返す session ID、Git commit ID、hash から決定する issue ID、および event から決定する machine observation ID は、それぞれの生成契約に従う。共通 ID に置き換えない。
 
-feedback の案件 ID には共通 ID を使い、issue identity を表す既存の issue ID とは別に採番する。案件と issue identity の対応・発行時点・再開時の引継ぎは、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「案件 ID と状態遷移」に従う。
+feedback の案件 ID には共通 ID を使い、issue identity を表す既存の issue ID とは別に採番する。案件と issue identity の対応・発行時点・再開時の引継ぎは、案件 ID と状態遷移 [SPC-000232] に従う。
 
-プレフィックスや通番から、親子関係、target の有効性、処理成功、または現在有効な publication を推定してはならない。対応記録、登録状態、current pointer など、各機能の判断契約を使用する。collector の受理順序は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「high-watermark」に従う。
+プレフィックスや通番から、親子関係、target の有効性、処理成功、または現在有効な publication を推定してはならない。対応記録、登録状態、current pointer など、各機能の判断契約を使用する。collector の受理順序は、報告の受理順と区切り（high-watermark） [SPC-000238] に従う。

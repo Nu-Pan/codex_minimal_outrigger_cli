@@ -7,7 +7,7 @@
 
 ## [SPC-000067] agent call ごとの直接設定
 
-通常の agent call は、builder が指定した `AgentCallParameter.agent_call_kind` をそのまま設定取得キーとし、`CmocConfigCodex.agent_calls` の対応する一つの entry から設定を直接取得する。設定キーを builder 関数名から推測しない [DEC-000094]。設定取得の例外は、本書の「回復確認 probe の設定例外」に限定する。取得した設定を二つの agent call で共用する TUI の経路は、本節の「TUI 起動での設定の確定」に従う。
+通常の agent call は、builder が指定した `AgentCallParameter.agent_call_kind` をそのまま設定取得キーとし、`CmocConfigCodex.agent_calls` の対応する一つの entry から設定を直接取得する。設定キーを builder 関数名から推測しない [DEC-000094]。設定取得の例外は、回復確認時の設定の例外 [SPC-000069] に限定する。取得した設定を二つの agent call で共用する TUI の経路は、TUI 起動時の設定の確定 [SPC-000068] に従う。
 
 - `decision apply` の realization 追従、`realization refactor` の所見調査・修正、feedback の issue remediation は `realization_edit` の設定を共有する。`decision apply` の spec 同期には独立した `spec_edit` を使う [DEC-000022]
 - run join と session join の競合解消 call は、共通 request builder が指定する一つの `agent_call_kind` で設定を共有する。run join は workload の自動 join と明示的な `cmoc run join` の両方を含む。共通 builder と各 join の入力は競合解消の呼び出し [DEC-000022] に従う
@@ -15,14 +15,14 @@
 - `agent_calls` のキー集合は作業ごとの builder [DEC-000022] が返す `agent_call_kind` の集合と一致させる。共有設定を使う作業ごとに別の entry や上書きを設けない
 - 共有設定と各個別設定は、model provider ID、Model 名、および Reasoning Effort 名を必須の直接文字列として持つ
 - 共有設定、必要な個別設定、または provider 定義が欠落しているか、定められた構造・型・値の制約・参照整合性を満たさない場合は、値を推測せず Codex CLI の起動前にエラーとする。対応する entry が欠落しても、`agent_call_kind` と異なるキーを使う設定取得へ fallback してはならない
-- primary report の重要事項確認には、確認対象に含まれる本命 call の設定を流用しない。call の責務と builder は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「重要事項確認用 call」に従う
+- primary report の重要事項確認には、確認対象に含まれる本命 call の設定を流用しない。call の責務と builder は、重要事項の確認用呼び出し [SPC-000104] に従う
 - cmoc は、三つの直接文字列について、別名への解決、近い値への丸め、または fallback を行ってはならない
 - cmoc は、Model、Reasoning Effort、および model provider の組み合わせに対する互換性検査や allowlist を持たない
-- Codex CLI が設定を拒否した場合、非対話 call は `{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「`codex exec` が失敗した場合」に従う。TUI process は `{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「対話 resume の process」に従う
+- Codex CLI が設定を拒否した場合、非対話 call は `codex exec` 失敗時の処理 [SPC-000048] に従う。TUI process は対話再開時のプロセス [SPC-000078] に従う
 - Structured Output の補正、retry、および回復待ち後の再開を個別の設定単位にしてはならない
 - 読み書きの指示に基づく自動復旧の試行回数 [DEC-000110] は設定に含めない。`codex` 直下に `CmocConfigCodex` が定義しない項目があれば、通常の構造検証で起動前に拒否する。該当キーを示して手動での除去を案内し、保存された設定は書き換えない。
 - 設定構造、field 名、型と既定値は保存設定の定義 [DEC-000020] に従う。受理する設定キーと各 entry の既定値は `CmocConfigCodex.agent_calls` を使う
-- 取得した設定を Codex CLI の argv へ反映し、同じ agent call で維持する規則は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Model provider、Model、Reasoning Effort」を正本とする
+- 取得した設定を Codex CLI の argv へ反映し、同じ agent call で維持する規則は、provider・モデル・推論設定の指定 [SPC-000024] を正本とする
 
 ### [SPC-000068] TUI 起動での設定の確定
 
@@ -30,7 +30,7 @@
 
 plan で先に行う形式検証・修正の設定は、調査・提案に引き継がない。後日の公開 `cmoc resume` は、再開時点の同じ workload の設定を取得する。`resume` 専用の agent call 種別や設定 entry は設けない。
 
-共用するのは設定値であり、process の接続や実行 context ではない。各 process への設定適用と MCP・通知の準備は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「process ごとの資源準備」に従う。
+共用するのは設定値であり、process の接続や実行 context ではない。各 process への設定適用と MCP・通知の準備は、プロセスごとの資源準備 [SPC-000079] に従う。
 
 ### [SPC-000069] 回復確認 probe の設定例外
 
@@ -56,7 +56,7 @@ plan で先に行う形式検証・修正の設定は、調査・提案に引き
 ## [SPC-000071] cmoc の責務境界
 
 - cmoc は、設定された直接文字列と provider-local 設定を Codex CLI へ渡すところまでを責務とする
-- cmoc は model provider の取得、配置、起動、停止、診断、修復、直接の疎通確認、model pull、cache 管理、または GPU 推論確認を行わない。Codex CLI を介した回復確認は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「回復確認 probe」の範囲に限定する
+- cmoc は model provider の取得、配置、起動、停止、診断、修復、直接の疎通確認、model pull、cache 管理、または GPU 推論確認を行わない。Codex CLI を介した回復確認は、回復確認 probe [SPC-000057] の範囲に限定する
 - model provider の稼働、応答品質、provider-local 設定の意味、および認証要件は cmoc の保証対象外とし、Codex CLI と選択した model provider に委ねる
 
 ## [SPC-000072] non-goal

@@ -12,7 +12,7 @@
 
 ## [SPC-000468] 事前条件
 
-`{{cmoc-root}}/spec/app_spec/session_state.md` の「active session context と編集 run 開始・session 終了の共通事前条件」を満たす。
+session と編集 run の共通事前条件 [SPC-000296] を満たす。
 
 `{{cmoc-session-home-branch}}` が存在しない場合は、エラー終了する。
 
@@ -35,7 +35,7 @@
 
 ## [SPC-000470] 実行手順
 
-1. doctor preprocess を呼び出す。
+1. doctor の共通前処理 [SPC-000124] を呼び出す。
 2. 事前条件を満たしていることを確認する。
 3. クリーンアップとして、次の操作を順に行う。
     1. `git switch {{cmoc-session-home-branch}}` を実行する。
@@ -54,7 +54,7 @@
 
 ## [SPC-000473] primary report
 
-実行 ID と primary report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。
+実行 ID と primary report の共通表示契約は、実行 ID の開始表示 [SPC-000089]、primary report の共通規則 [SPC-000095] に従う。
 
 - `natural_completion` と `error` のすべての終了経路で、session abandon 実行要約を primary report として保存する。doctor preprocess または事前条件で終了した場合も対象とする。
 - report は `{{repo-root}}/.cmoc/gu/report/session/abandon/{{execution-id}}.md` に保存する。

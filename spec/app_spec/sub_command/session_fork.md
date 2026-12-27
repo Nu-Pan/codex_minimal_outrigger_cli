@@ -3,7 +3,7 @@
 ## [SPC-000475] 概要
 
 - `cmoc session fork` は、現在 checkout している `{{local-branch}}` を `{{cmoc-session-home-branch}}` とする。その HEAD から `{{cmoc-session-branch}}` を作成する。
-- branch の役割、分岐関係、および `{{repository-default-branch}}` の扱いは、`{{cmoc-root}}/spec/branch_model.md` の「git branch」と「git commit」を正本とする。
+- branch の役割、分岐関係、および `{{repository-default-branch}}` の扱いは、Git branch の役割 [SPC-000538] と Git commit の役割 [SPC-000547] を正本とする。
 
 ## [SPC-000476] 引数
 
@@ -24,7 +24,7 @@
 
 ## [SPC-000478] 実行手順
 
-1. 同じ worktree で未完了の session join があれば復旧を案内して止める [DEC-000135]。それ以外は doctor preprocess を呼び出す。
+1. 同じ worktree で未完了の session join があれば復旧を案内して止める [DEC-000135]。それ以外は doctor の共通前処理 [SPC-000124] を呼び出す。
 2. 事前条件 [SPC-000477] をすべて検査し、分岐元の branch 名とその時点の HEAD commit を確定する。
 3. 命名規則 [SPC-000479] に従って session ID を発行する。確定した commit を明示して session branch を新規作成し、checkout する。分岐元の先端がその後進んでも、実際の分岐点と記録する `{{cmoc-session-fork-commit}}` を一致させる。
 4. 新しい session の状態ファイル [SPC-000299] を作成し、初期状態の保存をもって開始成立とする。
@@ -36,8 +36,8 @@
 
 ## [SPC-000479] `{{cmoc-session-branch}}` の命名規則
 
-- branch 名は、`{{cmoc-root}}/spec/branch_model.md` の `{{cmoc-session-branch}}` を正本とする。
-- `{{session-id}}` の書式と採番は、`{{cmoc-root}}/spec/app_spec/id.md` の「ID のフォーマット」「プレフィックス」「採番と順序保証」に従う。
+- branch 名は、`{{cmoc-session-branch}}` の定義 [SPC-000544] を正本とする。
+- `{{session-id}}` の書式と採番は、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251] に従う。
 - session fork で発行した ID を、同じ session の存続期間を通して保持する。その session 上で別のサブコマンドや編集 run を開始しても、session ID を新規発行しない。
 
 ## [SPC-000480] 任意 start point の扱い
@@ -47,7 +47,7 @@
 
 ## [SPC-000481] primary report
 
-実行 ID と primary report の共通表示契約は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「実行 ID の開始表示」「primary report」に従う。
+実行 ID と primary report の共通表示契約は、実行 ID の開始表示 [SPC-000089]、primary report の共通規則 [SPC-000095] に従う。
 
 - `natural_completion` と `error` のすべての終了経路で、session fork 実行要約を primary report として保存する。doctor preprocess または事前条件で終了した場合も対象とする。
 - report は `{{repo-root}}/.cmoc/gu/report/session/fork/{{execution-id}}.md` に保存する。

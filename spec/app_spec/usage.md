@@ -2,7 +2,7 @@
 
 ## [SPC-000513] 呼び出し方法
 
-- `{{cmoc-root}}/bin` を環境変数 `PATH` に追加し、`cmoc` コマンドで呼び出す。
+- `{{cmoc-root}}/bin` を環境変数 `PATH` に追加し、`cmoc` コマンドで呼び出す [DEC-000079]。目的に応じてサブコマンドを選び [DEC-000033]、依頼を入力する操作と、保存済みの変更や記録を使う操作を区別する [DEC-000048]。
 
 ## [SPC-000514] 準備・修復と索引更新
 
@@ -10,16 +10,18 @@
 
 ## [SPC-000515] 想定 workflow
 
+以下では main worktree で session を開始し、同じ場所で提案と成果を確認する [DEC-000043]。`cmoc decision plan` と `cmoc tui` の新規起動先は、別の worktree から呼び出しても main worktree となる [DEC-000124]。
+
 1. 人間が作業対象の `{{local-branch}}` へ移動する。
-2. 人間が `cmoc session fork` を呼び出す。
+2. 人間が `cmoc session fork` で作業を始める [DEC-000035]。
     - cmoc は現在の branch を `{{cmoc-session-home-branch}}` として記録する。
     - cmoc は `{{cmoc-session-branch}}` を作成して checkout する。
-3. 人間が決定と成果を照らし合わせ、必要に応じて次の作業を繰り返す [DEC-000043]。
+3. 人間が決定と成果を照らし合わせ、必要に応じて次の作業を繰り返す [DEC-000025]。
     - 相談が必要なら `cmoc decision plan` で、人間が固定した要求と、エージェントが spec で補った仕様を区別して編集案を検討する。提案を採用しないときも、main worktree に残った形式修正を確認し [DEC-000121]、次の編集 run や session 終了の前に未コミットの変更を整理する [DEC-000008]。
-    - 今後も守りたい条件は人間が decision に書き、必要なら reference に詳細を委ねる [DEC-000031]。変更を採用する場合は `{{cmoc-session-branch}}` 上で commit し、`cmoc decision apply` を実行する。差分の影響が及ぶ範囲で spec を見直し、同期後の spec に realization を追従させる。人間は報告と session branch へ自動で取り込まれた成果を確認する。変更を破棄した場合は必要に応じて相談に戻る。
+    - 変更内容が決まっていれば、相談を省ける [DEC-000117]。今後も守りたい条件は人間が decision に書き、必要なら reference に詳細を委ねる [DEC-000031]。変更を採用する場合は `{{cmoc-session-branch}}` 上で commit し、`cmoc decision apply` を実行する。差分の影響が及ぶ範囲で spec を見直し、同期後の spec に realization を追従させる。人間は報告と session branch へ自動で取り込まれた成果を確認する。変更を破棄した場合は必要に応じて相談に戻る。
     - 要求を変えずにエージェントが補った仕様を見直す場合は、`cmoc tui` で個別に依頼できる [DEC-000038]。人間が変更を確かめ、採用する成果を session branch で commit する [DEC-000043]。その都度 decision を追加する必要はない [DEC-000082]。spec だけを変更した場合も、同じ session で `cmoc decision apply` を実行すれば、実装追従の比較にその変更が含まれる [SPC-000314]。
     - 現行の仕様と実際の動作に違いがあれば、`cmoc tui` に調査や修正を依頼できる。採用する修正は人間が session branch で commit する。plan では実装を調べず [SPC-000329]、apply では今回の差分と無関係な修正を扱わない [SPC-000272]。
-4. 必要に応じて、仕様への適合と必要な回帰検出能力を保ち、テストと実装のムダを網羅的に削減する。
+4. 成果を確認した後、必要に応じて改善を進める [DEC-000044]。仕様への適合と必要な回帰検出能力を保ち、テストと実装のムダを網羅的に削減する。
     1. 人間が `cmoc realization refactor` を呼び出す。
     2. 巡回の進捗、確定済み変更、測定済みのテスト時間を見て、人間が適当な時点で `Ctrl+C` を押す。変更なしの巡も反復し、全件処理や数値目標の達成では自動終了しない。
     3. cmoc は子 process の停止と未確定作業の rollback を終え、確定済み成果物と refactor state を自動 join して正常中断を完了する。
@@ -45,11 +47,13 @@
 
 ## [SPC-000517] workload の使い分け
 
+人間が決めた変更の反映と継続的な改善を分ける [DEC-000028]。
+
 - 決定の編集案の調査・相談には `cmoc decision plan` [SPC-000322]、決定を spec と実装に反映するには `cmoc decision apply` [SPC-000312] を使う。
 - 依頼の範囲で spec や実装を編集するには `cmoc tui` [SPC-000501]、現行の仕様を保って実装やテストを改善するには `cmoc realization refactor` [SPC-000428] を使う。
 - 報告された問題の修正・確認には `cmoc feedback report` [SPC-000376]、人間が解決を確認した判定不能の案件を閉じるには `cmoc feedback close` [SPC-000368] を使う。
 
-編集 run の共通手順 [SPC-000337] は run を作る作業に適用する。
+改善の起点は作業中の報告またはファイルの巡回 [DEC-000051] とする。編集 run を作る作業には共通手順 [SPC-000337] を適用する。
 
 ## [SPC-000518] TUI の会話を続ける
 

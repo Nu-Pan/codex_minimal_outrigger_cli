@@ -4,22 +4,22 @@
 
 この文書は、構築済みの cmoc 開発環境における test と品質検査の選択・起動場所・実行・完了判定・報告を定める。VS Code のテストタブ用の pytest 連携設定と操作手順も本書で扱う。関連する要件は、次の正本に従う。
 
-- realization test が満たすべき意味上の要件は、`{{cmoc-root}}/spec/dev_rule/test_rule.md` の「cmoc テスト実装規約」を正本とする。
-- Codex CLI の sandbox・承認設定と command 単位 sandbox escalation の共通契約は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Codex CLI 引数による設定上書き」「Codex CLI sandbox」「command 単位の sandbox 外実行」を正本とする。
-- 型注釈と docstring の意味上の品質要件は、`{{cmoc-root}}/spec/dev_rule/coding_rule.md` の「型ヒント」と「docstring」が所有する。
-- Python 環境の新規構築、依存関係の追加、および pip 操作は、`{{cmoc-root}}/spec/dev_rule/development_environment.md` の「cmoc 開発環境」を正本とする。
+- realization test が満たすべき意味上の要件は、cmoc テスト実装規約 [SPC-000631] を正本とする。
+- Codex CLI の sandbox・承認設定と command 単位 sandbox escalation の共通契約は、Codex CLI 引数による設定の上書き [SPC-000011]、Codex CLI sandbox [SPC-000013]、コマンド単位の sandbox 外実行 [SPC-000014] を正本とする。
+- 型注釈と docstring の意味上の品質要件は、型ヒント [SPC-000590] と docstring [SPC-000592] が所有する。
+- Python 環境の新規構築、依存関係の追加、および pip 操作は、cmoc 開発環境 [SPC-000599] を正本とする。
 
-この手順の実行中に環境を新規構築したり、依存関係を追加したり、pip を実行したりしてはいけない。また、この手順を根拠に、agent call の file access mode、作業範囲、または既定 sandbox の書き込み先を広げてはいけない。追加検証の command の起動場所に限り、本書の「Real Codex CLI を使う追加検証を起動する」で定める例外を適用する。
+この手順の実行中に環境を新規構築したり、依存関係を追加したり、pip を実行したりしてはいけない。また、この手順を根拠に、agent call の file access mode、作業範囲、または既定 sandbox の書き込み先を広げてはいけない。追加検証の command の起動場所に限り、Real Codex CLI を使う追加検証の起動 [SPC-000626] で定める例外を適用する。
 
 ## [SPC-000612] 通常検証と追加検証を選択する
 
-この選択方針は、agent による開発時の focused test、全件検証、および fresh な完了ゲートに適用する。製品の通常機能としての Codex CLI 呼び出しは対象としない。
+通常検証と追加検証の使い分け [DEC-000018] は、agent による開発時の focused test、全件検証、および fresh な完了ゲートに適用する。製品の通常機能としての Codex CLI 呼び出しは対象としない。
 
 通常検証は、Real Codex CLI を使わない test と所定の品質検査から成る。Codex CLI 呼び出しを伴う制御の検証には Fake Codex CLI を使用する。通常検証に属する test の全件検証を、本書では full test と呼ぶ。
 
 実経路統合テストを含む Real Codex CLI を使う test は、その実行をユーザーが明示的に指示した場合に限り、通常検証へ追加する。一般的なテスト・検証の依頼や agent 独自の判断は、この明示指示に含めない。通常検証の失敗や Codex CLI の更新を理由に、自動で Real Codex CLI を使う test を実行してはいけない。
 
-選択した追加検証は通常検証と別 command に分け、本書の「Real Codex CLI を使う追加検証を起動する」に従う。
+選択した追加検証は通常検証と別 command に分け、Real Codex CLI を使う追加検証の起動 [SPC-000626] に従う。
 
 ## [SPC-000613] repository root と Python interpreter を決定する
 
@@ -67,7 +67,7 @@ fi
 
 ## [SPC-000615] focused test と検査対象を選択する
 
-変更中の検査対象は、本書の「通常検証と追加検証を選択する」で定める実行対象の中から、変更した外部挙動または制御ロジックを直接検証する最小範囲を選ぶ。
+変更中の検査対象は、通常検証と追加検証の選択 [SPC-000612] で定める実行対象の中から、変更した外部挙動または制御ロジックを直接検証する最小範囲を選ぶ。
 
 - 明示された test failure を再現する場合は、その node ID を focused test とする。
 - repository local skill の metadata を変更した場合は、`test/test_skill_metadata.py` を focused test とする。
@@ -106,18 +106,18 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 
 ## [SPC-000618] VS Code のテストタブから実行する
 
-WSL 上の既存ワークスペースで Microsoft の Python 拡張を使い、テストタブから pytest の探索、個別・ファイル単位・全件の実行、および失敗箇所の確認ができる構成にする。既定の実行対象は、本書の「通常検証と追加検証を選択する」が定める通常検証に属する test（以下、この節では通常テスト）とする。
+WSL 上の既存ワークスペースで Microsoft の Python 拡張を使い、テストタブから pytest の探索、個別・ファイル単位・全件の実行、および失敗箇所の確認ができる構成にする。既定の実行対象は、通常検証と追加検証の選択 [SPC-000612] が定める通常検証に属する test（以下、この節では通常テスト）とする。
 
-pytest とテスト配置の根拠は、`{{cmoc-root}}/spec/dev_rule/test_rule.md` の「基本」、実経路統合テストの意味と marker の根拠は、同文書の「実経路統合テスト」「用語と選択」を参照する。
+pytest とテスト配置の根拠は、テストの基本規則 [SPC-000635]、実経路統合テストの意味と marker の根拠は、実経路統合テスト [SPC-000637]、実経路統合テストの用語と選択 [SPC-000638] を参照する。
 
 ### [SPC-000619] ワークスペースと Python interpreter を確認する
 
-1. `{{cmoc-root}}/spec/dev_rule/development_environment.md` の「基本環境」に定める既存の `codex_minimal_outrigger_cli.code-workspace` を WSL 接続で開く。拡張機能ビューの WSL 側で Python 拡張が有効であることを確認する。
+1. 開発の基本環境 [SPC-000601] に定める既存の `codex_minimal_outrigger_cli.code-workspace` を WSL 接続で開く。拡張機能ビューの WSL 側で Python 拡張が有効であることを確認する。
 2. 対象の workspace folder が現在の worktree root を指し、`${workspaceFolder}` がその path に解決されることを確認する。
-3. 本書の「repository root と Python interpreter を決定する」に従って interpreter を決め、コマンドパレットの `Python: Select Interpreter` でその path を選択して確認する。現在の worktree と main worktree の選択条件、cwd、および検査対象は同節に従う。`python.defaultInterpreterPath` の設定変更だけで、既に選択済みの interpreter が切り替わるとは扱わない。
-4. 選択した Python で pytest が動作することを、本書の「構築済み環境を preflight する」に従って確認する。
+3. リポジトリと Python 環境の選択 [SPC-000613] に従って interpreter を決め、コマンドパレットの `Python: Select Interpreter` でその path を選択して確認する。現在の worktree と main worktree の選択条件、cwd、および検査対象は同節に従う。`python.defaultInterpreterPath` の設定変更だけで、既に選択済みの interpreter が切り替わるとは扱わない。
+4. 選択した Python で pytest が動作することを、構築済み環境の事前検査 [SPC-000614] に従って確認する。
 
-環境の新規構築や依存関係の準備が必要な場合は、この実行手順を始める前に、`{{cmoc-root}}/spec/dev_rule/development_environment.md` の「Python 実行環境」「仮想環境の管理」に従って準備する。
+環境の新規構築や依存関係の準備が必要な場合は、この実行手順を始める前に、Python 実行環境 [SPC-000604]、仮想環境の管理 [SPC-000605] に従って準備する。
 
 ### [SPC-000620] pytest 連携と環境変数を設定する
 
@@ -134,7 +134,7 @@ pytest とテスト配置の根拠は、`{{cmoc-root}}/spec/dev_rule/test_rule.m
 
 既存の `.code-workspace` と `pyproject.toml` などの設定を確認して統合する。設定ファイルの配置や分割は固定しない。marker だけでは対象を分離できない場合の調整は、検査対象の選択 [SPC-000615] に従う。
 
-環境変数の意味上の要件と適用範囲は、本書の「Python development mode と ResourceWarning 検査を適用する」を正本とする。同節の実行設定を、`python.envFile` で指定する環境変数ファイルから Python 拡張へ渡す。環境変数ファイルへの記述例は次のとおりとする。
+環境変数の意味上の要件と適用範囲は、Python 開発モードと ResourceWarning の検査 [SPC-000617] を正本とする。同節の実行設定を、`python.envFile` で指定する環境変数ファイルから Python 拡張へ渡す。環境変数ファイルへの記述例は次のとおりとする。
 
 ```dotenv
 PYTHONDEVMODE=1
@@ -152,13 +152,13 @@ PYTHONWARNINGS=error::ResourceWarning
 
 ### [SPC-000622] 人間が実経路統合テストへ切り替える
 
-以下は、人間が実経路統合テストを UI から実行する場合の手順である。テスト自体の実行条件は、本書の「実経路統合テストを実行する」を参照する。
+以下は、人間が実経路統合テストを UI から実行する場合の手順である。テスト自体の実行条件は、実経路統合テストの実行 [SPC-000628] を参照する。
 
 1. `python.testing.pytestArgs` を `["test", "-ra", "-m", "real_path_integration"]` に切り替える。
 2. `Test: Refresh Tests` で再探索し、実経路統合テストが対象になっていることを確認してから、個別・ファイル単位・全件のいずれかで実行する。
 3. 実行後は、変更前の通常テスト用の引数へ戻して再探索し、通常テストが既定対象に戻ったことを確認する。
 
-agent による Real Codex CLI 使用テストの選択は、本書の「通常検証と追加検証を選択する」に従う。設定追加や UI 手順整備の依頼を、追加検証の実行に対する明示指示とみなしてはいけない。agent の sandbox と command の起動場所には、引き続き本書の「変更中の検査を実行する」「fresh な完了ゲートを実行する」「Real Codex CLI を使う追加検証を起動する」を適用する。
+agent による Real Codex CLI 使用テストの選択は、通常検証と追加検証の選択 [SPC-000612] に従う。設定追加や UI 手順整備の依頼を、追加検証の実行に対する明示指示とみなしてはいけない。agent の sandbox と command の起動場所には、引き続き変更中の検査 [SPC-000624]、最終変更後の検査 [SPC-000625]、Real Codex CLI を使う追加検証の起動 [SPC-000626] を適用する。
 
 ### [SPC-000623] VS Code のテスト連携の受入条件
 
@@ -166,11 +166,11 @@ agent による Real Codex CLI 使用テストの選択は、本書の「通常�
 
 - テストの探索、個別実行、ファイル単位実行、通常テスト全件実行、および失敗箇所とエラー内容の表示が、上記の操作でできる。
 - Python 拡張が選択した Python で pytest を起動し、cwd と検査対象が現在の worktree になっている。main worktree の interpreter を使う場合も同じ条件を満たす。
-- pytest を実行する Python process に、本書の「Python development mode と ResourceWarning 検査を適用する」の設定が適用されている。
-- UI と本書の CLI 手順で実行対象が一致し、既定の「すべて実行」が通常テストを欠落なく含み、Real Codex CLI を使う test を含まない。`real_path_integration` marker だけで分離できないケースがある場合も、この条件を満たす。分離のためのテスト変更は、`{{cmoc-root}}/spec/dev_rule/test_rule.md` の「テストの削除・統合」に従う。
-- 人間による実経路統合テストへの切り替えと通常テストへの復帰が、再探索後の対象に反映される。agent による Real Codex CLI 使用テストの実行を伴う確認には、本書の「通常検証と追加検証を選択する」の条件を適用する。
+- pytest を実行する Python process に、Python 開発モードと ResourceWarning の検査 [SPC-000617] の設定が適用されている。
+- UI と本書の CLI 手順で実行対象が一致し、既定の「すべて実行」が通常テストを欠落なく含み、Real Codex CLI を使う test を含まない。`real_path_integration` marker だけで分離できないケースがある場合も、この条件を満たす。分離のためのテスト変更は、テストの削除・統合 [SPC-000636] に従う。
+- 人間による実経路統合テストへの切り替えと通常テストへの復帰が、再探索後の対象に反映される。agent による Real Codex CLI 使用テストの実行を伴う確認には、通常検証と追加検証の選択 [SPC-000612] の条件を適用する。
 
-pytest 設定などの変更後の品質検査は、本書の「fresh な完了ゲートを実行する」「完了を判定する」に従う。UI の受入確認で完了ゲートを代替しない。
+pytest 設定などの変更後の品質検査は、最終変更後の検査 [SPC-000625]、検証完了の判定 [SPC-000629] に従う。UI の受入確認で完了ゲートを代替しない。
 
 設定例の記載だけで、設定の反映、VS Code 上の動作確認、またはテスト実行を完了扱いにしない。
 
@@ -186,7 +186,7 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
     <test paths or node IDs> -ra -m "not real_path_integration"
 ```
 
-- 追加検証の対象に選ばれた実経路統合テストは、本書の「実経路統合テストを実行する」に従って別 command で実行する。
+- 追加検証の対象に選ばれた実経路統合テストは、実経路統合テストの実行 [SPC-000628] に従って別 command で実行する。
 - 変更した first-party path に Ruff check と Ruff format check を実行する。
 - `src` または `reference/src` の変更には、変更 module と主要な利用側に mypy を実行する。
 - failure は、実行環境、外部 executable、model provider、quota、timeout、helper、または test assertion のどこで発生したかを分類する。
@@ -207,22 +207,22 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 ```
 
 - 過去の実行結果、focused test、または一部 command の成功だけで完了扱いにしてはいけない。
-- 追加検証を指示されている場合は、その検証も最後の変更後に、本書の「Real Codex CLI を使う追加検証を起動する」に従って fresh に実行する。
+- 追加検証を指示されている場合は、その検証も最後の変更後に、Real Codex CLI を使う追加検証の起動 [SPC-000626] に従って fresh に実行する。
 - Ruff check、Ruff format check、mypy、および通常検証の全 pytest command は repository 所定の sandbox 内で実行する。
 
-realization refactor で変更を確定する時点は、`{{cmoc-root}}/spec/app_spec/sub_command/realization_refactor.md` の「確定前の検証」に従う。反復する workload であることを理由に、本節の完了ゲートを複数の変更単位や一巡の終了まで先送りしない。停止要求で検査を打ち切った場合は、その結果を未完了とし、停止・rollback のためにゲートを追加実行しない。
+realization refactor で変更を確定する時点は、refactor の確定前の検証 [SPC-000442] に従う。反復する workload であることを理由に、本節の完了ゲートを複数の変更単位や一巡の終了まで先送りしない。停止要求で検査を打ち切った場合は、その結果を未完了とし、停止・rollback のためにゲートを追加実行しない。
 
 ## [SPC-000626] Real Codex CLI を使う追加検証を起動する
 
 本書で親 sandbox は開発作業を行う agent の shell command を囲む境界、子 sandbox は被テスト cmoc が起動する Codex の shell command を囲む境界を指す。
 
-本書の「通常検証と追加検証を選択する」に従って選択された追加検証では、テスト runner を起動する command を親 sandbox 外で実行することを必要条件とする。これは、固定 socket path の保護と内側の Codex による directory 検査が衝突する、入れ子の sandbox 構成を避けるための条件である。
+通常検証と追加検証の選択 [SPC-000612] に従って選択された追加検証では、テスト runner を起動する command を親 sandbox 外で実行することを必要条件とする。これは、固定 socket path の保護と内側の Codex による directory 検査が衝突する、入れ子の sandbox 構成を避けるための条件である。
 
-1. 選択した追加検証だけを起動する command を用意する。cwd と Python interpreter は本書の「repository root と Python interpreter を決定する」に従う。Python の実行設定には、本書の「Python development mode と ResourceWarning 検査を適用する」を適用する。
-2. 対象 command と入れ子を避ける理由を限定して、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「command 単位の sandbox 外実行」に従う escalation を要求する。承認された command を親 sandbox 外で実行する。
-3. 承認が得られない場合は追加検証を未実行とし、本書の「完了を判定する」「実行結果を報告する」に従う。
+1. 選択した追加検証だけを起動する command を用意する。cwd と Python interpreter はリポジトリと Python 環境の選択 [SPC-000613] に従う。Python の実行設定には、Python 開発モードと ResourceWarning の検査 [SPC-000617] を適用する。
+2. 対象 command と入れ子を避ける理由を限定して、コマンド単位の sandbox 外実行 [SPC-000014] に従う escalation を要求する。承認された command を親 sandbox 外で実行する。
+3. 承認が得られない場合は追加検証を未実行とし、検証完了の判定 [SPC-000629]、検証結果の報告 [SPC-000630] に従う。
 
-被テスト cmoc の隔離は、`{{cmoc-root}}/spec/dev_rule/test_rule.md` の「基本」に従う。子 Codex には、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Codex CLI 引数による設定上書き」「Codex CLI sandbox」が定める通常の呼び出し規約を適用する。
+被テスト cmoc の隔離は、テストの基本規則 [SPC-000635] に従う。子 Codex には、Codex CLI 引数による設定の上書き [SPC-000011]、Codex CLI sandbox [SPC-000013] が定める通常の呼び出し規約を適用する。
 
 承認が得られない場合も含め、この回避手順を `TMPDIR` の変更、予約 socket directory などの保護ディレクトリの権限変更、子 sandbox の無効化、または CLI の旧 sandbox への切り替えで代替してはいけない。
 
@@ -232,7 +232,7 @@ realization refactor で変更を確定する時点は、`{{cmoc-root}}/spec/app
 
 ## [SPC-000628] 実経路統合テストを実行する
 
-本書の「通常検証と追加検証を選択する」に従って追加検証の対象となった実経路統合テストには、次の command を用意し、「Real Codex CLI を使う追加検証を起動する」の手順を適用する。変更中の focused test では `test` を対応する test paths または node ID に置き換え、fresh な完了ゲートでは実経路統合テストの全件を対象とする。
+通常検証と追加検証の選択 [SPC-000612] に従って追加検証の対象となった実経路統合テストには、次の command を用意し、Real Codex CLI を使う追加検証の起動 [SPC-000626] の手順を適用する。変更中の focused test では `test` を対応する test paths または node ID に置き換え、fresh な完了ゲートでは実経路統合テストの全件を対象とする。
 
 ```bash
 PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
@@ -240,12 +240,12 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
     test -ra -m real_path_integration
 ```
 
-- 実経路統合テストの成立条件、専用のモデル設定、quota、および model provider の扱いは、`{{cmoc-root}}/spec/dev_rule/test_rule.md` の「実経路統合テスト」を正本とする。
+- 実経路統合テストの成立条件、専用のモデル設定、quota、および model provider の扱いは、実経路統合テスト [SPC-000637] を正本とする。
 - pytest command から具体的な model provider またはモデル名を上書きしてはならない。
 
 ## [SPC-000629] 完了を判定する
 
-fresh な完了ゲートの対象となる変更は、通常検証の全 command が成功し、明示指示による追加検証がある場合はその検証も成功した場合に限り完了とする。実経路統合テストを追加した場合は、`{{cmoc-root}}/spec/dev_rule/test_rule.md` の「実経路統合テスト」が定める検証要件も満たす必要がある。
+fresh な完了ゲートの対象となる変更は、通常検証の全 command が成功し、明示指示による追加検証がある場合はその検証も成功した場合に限り完了とする。実経路統合テストを追加した場合は、実経路統合テスト [SPC-000637] が定める検証要件も満たす必要がある。
 
 - 明示指示がなく Real Codex CLI を使う test が実行対象外の場合、その未実行は通常検証や作業の未完了理由にしない。
 - 指示された追加検証に未実行、失敗、または環境不足による skip がある場合は、追加検証と作業を未完了とする。通常検証の成功で代替してはいけない。

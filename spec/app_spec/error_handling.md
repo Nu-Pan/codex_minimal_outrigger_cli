@@ -1,10 +1,10 @@
 # [SPC-000188] エラーハンドリング規則
 
-本書は、エラー終了時の handled failure と internal failure の分類、およびスタックトレースの共通契約の正本とする。console と terminal result の出力先、表示順序、および共通 field は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「コンソール・ファイル、ログ出力規則」を正本とする。
+本書は、エラー終了時の handled failure と internal failure の分類、およびスタックトレースの共通契約の正本とする。console と terminal result の出力先、表示順序、および共通 field は、端末表示とファイル出力・ログの規則 [SPC-000086] を正本とする。
 
 ## [SPC-000189] エラー分類
 
-handled failure／internal failure は、エラー終了の性質による分類であり、回復待ちの対象かどうかとは別に判断する。Codex CLI の回復待ちの可否と終了条件は、`{{cmoc-root}}/spec/app_spec/codex_exec_rule.md` の「`codex exec` が失敗した場合」を正本とし、エラー終了へ移る場合に本節の基準で分類する。
+handled failure／internal failure は、エラー終了の性質による分類であり、回復待ちの対象かどうかとは別に判断する。Codex CLI の回復待ちの可否と終了条件は、`codex exec` 失敗時の処理 [SPC-000048] を正本とし、エラー終了へ移る場合に本節の基準で分類する。
 
 ### [SPC-000190] handled failure
 
@@ -31,7 +31,7 @@ cmoc は、handled failure と internal failure のどちらの場合も、個�
 
 最外側の非対話末端サブコマンドでは、エラーまでに確定した作業内容とエラー終端結果を、個別仕様が定める primary report に保存する。その後、`error` の terminal result とサブコマンド終了イベントを確定する。
 
-エラー report の生成にも、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「重要事項確認用 call」を適用する。確認未完了と、必要な保存・終了処理の失敗との区別は、同文書の「確認結果と終了結果の分離」に従う。
+エラー report の生成にも、重要事項の確認用呼び出し [SPC-000104] を適用する。確認未完了と、必要な保存・終了処理の失敗との区別は、確認結果と終了結果の分離 [SPC-000110] に従う。
 
 primary report 自体を保存できない場合は、元の失敗結果に代えて report 保存基盤の internal failure を確定する。この場合、保存を確認できない report の役割または path は表示しない。
 
@@ -54,11 +54,11 @@ primary report 自体を保存できない場合は、元の失敗結果に代�
 出力の受理 [SPC-000043] と、依頼した作業の成否を別々に判定する [DEC-000017]。受理した結果が未完了を示すことだけを理由に、出力補正や internal failure の扱いに移らない。
 
 - `decision apply` の `incomplete` は作業の失敗として処理を止め、失敗した単位の取り消し規則に従う [SPC-000318]。
-- `feedback report` の `attention`・`incomplete` は個別の条件を満たして公開した結果である [SPC-000397] [SPC-000398]。再確認待ちによる公開保留 [SPC-000395] とも区別する。
+- `feedback report` の 人間の対応待ちを示す `attention` [SPC-000397] と判定不能な案件の残る `incomplete` [SPC-000398] は、それぞれの条件を満たして公開した結果である。再確認待ちによる公開保留 [SPC-000395] とも区別する。
 - `realization refactor` で変更が残り、必要な検証が未完了であれば、出力を受理しても変更を確定しない [SPC-000442]。
 - primary report の重要事項確認の未完了だけでは、本命処理の終了結果を変えない [SPC-000110]。
 
-中断可能サブコマンドのユーザー中断要求は、`{{cmoc-root}}/spec/app_spec/subcommand_interruption.md` の「サブコマンドのユーザー中断」に従って正常系として扱う。ユーザー中断要求では、stdout と stderr のどちらにもスタックトレースまたはコールスタックを表示しない。
+中断可能サブコマンドのユーザー中断要求は、ユーザー中断の共通規則 [SPC-000503] に従って正常系として扱う。ユーザー中断要求では、stdout と stderr のどちらにもスタックトレースまたはコールスタックを表示しない。
 
 ## [SPC-000196] 個別仕様との関係
 

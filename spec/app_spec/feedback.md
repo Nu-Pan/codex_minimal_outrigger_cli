@@ -2,7 +2,7 @@
 
 ## [SPC-000198] 目的
 
-feedback subsystem は、cmoc の作業中に見つかった問題を収集し、`cmoc feedback report` で安全な automatic remediation を先に完了する。
+cmoc の作業中に見つかった問題を収集する [DEC-000063]。`cmoc feedback report` では、spec と realization の一方または両方の編集で安全に解決できる問題の自動修正と検証を先に終える [DEC-000014]。
 
 利用者が通常の確認・操作対象とするのは、最新状態に残る未終了の案件である。人間対応が必要だと確認できた案件と、許可された情報では判定できない案件を区別して提示する。自動修正済みの問題や終了した案件の経緯は history に分離する。
 
@@ -52,9 +52,9 @@ agent の判定は、その時点の判定根拠に対する結果である。`c
 
 ### [SPC-000200] 最新状態の要約
 
-最新状態の要約は、active に `inconclusive` があれば `incomplete`、それがなく `human_required` があれば `attention`、どちらもなければ `ok` とする。`incomplete` の確定は、判定不能という結果を保存できたことを表し、問題の解決や判定の成功へ読み替えない。
+最新状態の要約は、active に `inconclusive` があれば `incomplete`、それがなく `human_required` があれば `attention`、どちらもなければ `ok` とする [DEC-000091]。`incomplete` の確定は、判定不能という結果を保存できたことを表し、問題の解決や判定の成功へ読み替えない。
 
-この要約と、状態を更新・確認しようとした invocation の成否は区別する。invocation error によって新たな issue result を作らない。確定点前後の失敗で保持する状態は、`{{cmoc-root}}/spec/app_spec/feedback_state.md` の「最新状態の atomic publication」に従う。
+この要約と、状態を更新・確認しようとした invocation の成否は区別する。invocation error によって新たな issue result を作らない。確定点前後の失敗で保持する状態は、最新状態の一括公開 [SPC-000246] に従う。
 
 `recheck_pending` は issue の結果分類や最新状態の要約ではない。今回の公開を保留したことを示し、直前の最新状態を維持する。問題が現在も存在することや、人間対応・判定不能が確認されたことを意味しない。
 
@@ -64,9 +64,9 @@ agent の判定は、その時点の判定根拠に対する結果である。`c
 
 issue の結果分類を確定するための再確認と必要な再修正・判定更新は、同じ invocation 内で report cut の封印前に完了する。wave loop の自然完了の条件は、最終 high-watermark までに新しい未処理 issue identity がなく、run branch の最終状態に対して再確認が必要な判定も残っていないことである。
 
-封印後の自動 join は、通常の内容統合と検証を行う。cmoc は join 後に判定入力を照合し、全結果が有効な場合だけ publication する。入力が変わった場合は取り込み済みの成果を保持し、公開を保留して次回 report で再確認する。判定入力の照合、入力保持、終了処理、および recovery は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「自動 join と join 後の確定」「再確認待ち」「join 後の publication failure」を正本とする。
+封印後の自動 join は、通常の内容統合と検証を行う。cmoc は join 後に判定入力を照合し、全結果が有効な場合だけ publication する。入力が変わった場合は取り込み済みの成果を保持し、公開を保留して次回 report で再確認する。判定入力の照合、入力保持、終了処理、および recovery は、feedback の自動 join と確定 [SPC-000392]、判定の再確認待ち [SPC-000395]、join 後の公開失敗 [SPC-000399] を正本とする。
 
-自然完了し、自動 join と必要な検証が成功し、採用する全結果の判定入力が有効な report は、`inconclusive` を含む場合も最新状態を publication する。正常なユーザー中断では、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の「publication を行わない feedback join」に従う。未終了の案件は次回の report で active の記録から再確認する。手動 close の CLI と対象判定は、`{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の「CLI 契約」「対象と理由」を正本とする。
+自然完了し、自動 join と必要な検証が成功し、採用する全結果の判定入力が有効な report は、`inconclusive` を含む場合も最新状態を publication する。正常なユーザー中断では、公開を伴わない feedback の取り込み [SPC-000401] に従う。未終了の案件は次回の report で active の記録から再確認する。手動 close の CLI と対象判定は、`feedback close` の CLI 契約 [SPC-000369]、手動終了の対象と理由 [SPC-000370] を正本とする。
 
 ## [SPC-000202] 正本仕様の分担
 
@@ -74,12 +74,12 @@ feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema�
 
 | 正本仕様 | 決めること |
 |---|---|
-| 本書の「用語と結果分類」「最新状態の要約」 | feedback 共通の用語、agent の結果分類、および最新状態の要約 |
-| `{{cmoc-root}}/spec/app_spec/feedback_observation.md` の「feedback observation の収集」 | observation の報告基準、収集経路、受け入れ検査、機械 detector、および raw 保存 |
-| `{{cmoc-root}}/spec/app_spec/feedback_state.md` の「feedback の repository-local state」 | 最新状態と履歴の保存、identity と案件の対応・遷移、intake wave、high-watermark、checkpoint、publication、および入力の消費・cleanup |
-| `{{cmoc-root}}/spec/app_spec/sub_command/feedback_report.md` の `cmoc feedback report` | CLI の事前条件、run、normalization、issue 処理単位、agent call、commit、merge、publication、表示、および終了結果 |
-| `{{cmoc-root}}/spec/app_spec/sub_command/feedback_close.md` の `cmoc feedback close` | 手動クローズの CLI、対象・理由、事前条件、再実行・recovery、表示、および終了結果 |
-| `{{cmoc-root}}/spec/app_spec/id.md` の「共通 ID」 | 案件 ID を含む共通 ID の書式と採番 |
+| feedback の用語と結果分類 [SPC-000199]、feedback の最新状態の要約 [SPC-000200] | feedback 共通の用語、agent の結果分類、および最新状態の要約 |
+| feedback の報告の収集 [SPC-000206] | observation の報告基準、収集経路、受け入れ検査、機械 detector、および raw 保存 |
+| リポジトリごとの feedback の状態 [SPC-000224] | 最新状態と履歴の保存、identity と案件の対応・遷移、intake wave、high-watermark、checkpoint、publication、および入力の消費・cleanup |
+| `cmoc feedback report` [SPC-000376] | CLI の事前条件、run、normalization、issue 処理単位、agent call、commit、merge、publication、表示、および終了結果 |
+| `cmoc feedback close` [SPC-000368] | 手動クローズの CLI、対象・理由、事前条件、再実行・recovery、表示、および終了結果 |
+| 共通 ID [SPC-000248] | 案件 ID を含む共通 ID の書式と採番 |
 
 報告基準と手順は共通の指示文 [DEC-000021]、各作業の prompt、Structured Output schema と設定の選択は呼び出しの定義 [DEC-000022] に従う。
 
@@ -94,7 +94,7 @@ feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema�
 - run、session、および TUI の完了結果
 - feedback remediation run 自身の agent、tool、validation、差分検査、commit、merge、publication、または orchestration の失敗
 
-primary report の重要事項確認は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「重要事項確認用 call」に従い、掲載済み本文から注意点を抽出する。新しい問題の探索・報告とは区別し、その抽出結果や確認未完了を observation・issue・remediation result へ変換しない。既存の allowlist rule による call の機械的診断は、この抽出結果とは区別する。
+primary report の重要事項確認は、重要事項の確認用呼び出し [SPC-000104] に従い、掲載済み本文から注意点を抽出する。新しい問題の探索・報告とは区別し、その抽出結果や確認未完了を observation・issue・remediation result へ変換しない。既存の allowlist rule による call の機械的診断は、この抽出結果とは区別する。
 
 realization の作業で見つけた仕様自体の問題にも、観測時点の報告基準 [SPC-000209] を適用する。例えば、実装が spec どおりでも spec が decision と矛盾し、観測元に spec の編集権限がないなら、その矛盾を報告できる。
 

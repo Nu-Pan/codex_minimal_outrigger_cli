@@ -2,9 +2,9 @@
 
 ## [SPC-000520] 目的と適用範囲
 
-- cmoc は、ユーザーが端末を見ていない場合に、処理の結果や応答の完了を Windows toast で知らせる。
-- 対象環境は、`{{cmoc-root}}/spec/dev_rule/development_environment.md` の「基本環境」が定める Windows 11 上の WSL2 とする。
-- 通知対象は、ユーザーが直接起動した最外側の末端サブコマンドの terminal result と、Codex CLI の TUI に関する初回処理完了・応答完了とする。TUI の発火条件と終了時の扱いは、本書の「TUI の通知境界」に従う。
+- cmoc は、ユーザーが端末を見ていない場合に、処理の結果や応答の完了を Windows toast で知らせる [DEC-000078]。
+- 対象環境は、開発の基本環境 [SPC-000601] が定める Windows 11 上の WSL2 とする。
+- 通知対象は、ユーザーが直接起動した最外側の末端サブコマンドの terminal result と、Codex CLI の TUI に関する初回処理完了・応答完了とする。TUI の発火条件と終了時の扱いは、TUI の通知条件 [SPC-000523] に従う。
 - 最外側の末端サブコマンドとは、1 回の `cmoc` invocation でユーザーの argv が選択した、実処理を持つ最も深いサブコマンドを指す。
 - cmoc の内部処理として呼び出す関数、agent call、または Codex call は、最外側の末端サブコマンドではない。
 
@@ -17,16 +17,16 @@
 ## [SPC-000521] 非対話サブコマンドの通知境界
 
 - TUI の通知境界を適用するサブコマンド以外の最外側の末端サブコマンドは、非対話サブコマンドとして扱う。
-- 非対話サブコマンドの primary report と terminal result の確定条件は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「primary report」と「確定と表示の順序」を正本とする。確定した terminal result を 1 回だけ通知する。
+- 非対話サブコマンドの primary report と terminal result の確定条件は、primary report の共通規則 [SPC-000095] と終了結果の確定と表示の順序 [SPC-000113] を正本とする。確定した terminal result を 1 回だけ通知する。
 - 通知の成否を、terminal result の確定条件に含めてはならない。
 
 ### [SPC-000522] terminal result の分類
 
-terminal result の共通分類は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「定義と分類」を正本とする。Windows toast は、同仕様が定める全共通分類を区別可能にする。
+terminal result の共通分類は、終了結果の定義と分類 [SPC-000112] を正本とする。Windows toast は、同仕様が定める全共通分類を区別可能にする。
 
 `user_interruption` は、エラーとして通知してはならない。
 
-ユーザー中断要求の成立条件と完了処理は、`{{cmoc-root}}/spec/app_spec/subcommand_interruption.md` の「サブコマンドのユーザー中断」を正本とする。
+ユーザー中断要求の成立条件と完了処理は、ユーザー中断の共通規則 [SPC-000503] を正本とする。
 
 非対話サブコマンドの内部にある次の処理では、Windows toast を通知しない。
 
@@ -44,7 +44,7 @@ terminal result の共通分類は、`{{cmoc-root}}/spec/app_spec/console_and_fi
 
 `cmoc decision plan` の初回 exec は調査・提案を指す。先行する形式検証・修正の完了は通知しない [DEC-000098]。初回 exec が最終的に成功し、続く TUI process の生成に成功した時点で、「初回処理完了」を 1 回だけ通知する。起動管理側がこの境界を判定する。
 
-初回 exec の成功だけでは通知しない。TUI process の生成前に失敗した場合は、本書の「終了と取消」に従う起動前エラーとする。生成後には TUI の内部準備が続いている可能性があり、この通知は入力可能状態や TUI 全体の成功を保証しない。
+初回 exec の成功だけでは通知しない。TUI process の生成前に失敗した場合は、TUI 終了時と取消時の通知 [SPC-000526] に従う起動前エラーとする。生成後には TUI の内部準備が続いている可能性があり、この通知は入力可能状態や TUI 全体の成功を保証しない。
 
 この通知は、新規起動の exec から TUI への自動移行に限る。初回 exec を行わない公開 `cmoc resume` では発火しない。
 
@@ -52,13 +52,13 @@ terminal result の共通分類は、`{{cmoc-root}}/spec/app_spec/console_and_fi
 
 Codex が通知専用処理を直接呼び出し、TUI の agent turn の完了を「応答完了」として通知する。TUI の入力可能状態を保証する「入力待ち」の通知にはしない。起動管理側の終了待ちから独立して通知し、その通知処理を会話の追跡、移行確認、または起動成功の認定に使わない。
 
-通知専用処理は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「TUI の固定 session ID」で定める ID に対応する通知だけを対象とし、subagent の通知を除く。turn の識別と重複排除の範囲は、その TUI process invocation 内に限り、同じ turn の callback を複数回受け取っても通知は 1 回だけとする。
+通知専用処理は、TUI の固定 session ID [SPC-000083] で定める ID に対応する通知だけを対象とし、subagent の通知を除く。turn の識別と重複排除の範囲は、その TUI process invocation 内に限り、同じ turn の callback を複数回受け取っても通知は 1 回だけとする。
 
 ### [SPC-000526] 終了と取消
 
 - TUI の正常終了時は、ユーザー自身が終了操作を行っているため、サブコマンドの terminal result を追加で通知しない。
 - 初回 exec の失敗を含む TUI の起動前エラー、または TUI の異常終了は、失敗結果を確定した後に 1 回だけ通知する。生成後の異常終了は、通知済みの初回処理完了とは別の事実として扱う。
-- TUI 起動途中の取消の意味は、`{{cmoc-root}}/spec/app_spec/subcommand_interruption.md` の「TUI 起動途中の取消」に従う。取消を、部分結果による正常完了、初回処理完了、または応答完了として通知しない。
+- TUI 起動途中の取消 [SPC-000509] を、部分結果による正常完了、初回処理完了、または応答完了として通知しない。
 
 ## [SPC-000527] 通知内容
 
@@ -74,7 +74,7 @@ Codex が通知専用処理を直接呼び出し、TUI の agent turn の完了�
 
 - terminal result の通知には、経過時間を含めてよい。
 - prompt、assistant の回答本文、秘密情報、フルパス、および Windows の通知履歴へ残す必要がない情報を含めてはならない。
-- `{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「パス表示のフォーマット」は、Windows toast の通知内容には適用しない。
+- パスの表示形式 [SPC-000091] は、Windows toast の通知内容には適用しない。
 
 ## [SPC-000530] 決定論的な発火と Codex CLI の設定境界
 
@@ -89,7 +89,7 @@ Codex が通知専用処理を直接呼び出し、TUI の agent turn の完了�
 
 Codex CLI の通知 callback の具体的な interface は、この仕様では固定しない。
 
-realization の実装前に、利用する Codex CLI 版のソースと、実行を明示的に指示された場合の実測で、次の外部契約を検証する。新規起動の自動移行と後日の公開 resume の両方を対象とする。
+実装前に利用する版の Codex CLI のソースで次の外部契約を確認し、実行を明示的に指示された場合の実測と区別する [DEC-000103]。新規起動の自動移行と後日の公開 resume の両方を対象とする。
 
 - callback を呼び出し単位で設定または無効化する設定 key
 - 応答完了を表す callback event の種類、payload、および通知専用処理を直接起動する経路

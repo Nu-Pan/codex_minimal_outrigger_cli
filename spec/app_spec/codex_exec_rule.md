@@ -1,29 +1,29 @@
 # [SPC-000036] `codex exec` 呼び出し規約
 
-本書は、`codex exec` と `codex exec resume` の非対話 call に適用する。呼び出し単位、環境、設定、prompt の共通原則、MCP 接続、および記録の共通契約は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Codex CLI 共通呼び出し規約」に従う。
+本書は、`codex exec` と `codex exec resume` の非対話 call に適用する。呼び出し単位、環境、設定、prompt の共通原則、MCP 接続、および記録の共通契約は、Codex CLI 共通呼び出し規約 [SPC-000001] に従う。
 
-TUI 起動用の初回 exec も本書の対象とする。二段階全体の手順と対話 process の管理は、`{{cmoc-root}}/spec/app_spec/codex_tui_rule.md` の「TUI の新規起動と対話 resume」を正本とし、初回 exec の回復には本書の「TUI 起動用の初回 exec の回復例外」を適用する。
+TUI 起動用の初回 exec も本書の対象とする。二段階全体の手順と対話 process の管理は、TUI の新規起動と対話 resume [SPC-000074] を正本とし、初回 exec の回復には TUI 初回処理の回復例外 [SPC-000050] を適用する。
 
 ## [SPC-000037] prompt の保存と stdin 入力
 
-完全 prompt の確定と意味内容を変更しない受け渡しは、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「prompt の構築と受け渡し」に従う。
+完全 prompt の確定と意味内容を変更しない受け渡しは、プロンプトの構築と受け渡し [SPC-000031] に従う。
 
 初期入力のある `AgentCallParameter.prompt` は、初回 Codex call の ID を用いた `{{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_prompt.md` に保存する。TUI 起動用を含む非対話の初回 Codex call では、保存を完了してから、コマンド末尾に `-` を付け、このファイルの同じ本文を stdin へリダイレクト入力する。機械的な処理を行う場合も、保存本文と stdin に渡した本文を一致させる。保存に失敗した場合は call を開始しない。
 
-入力原文の `_orig.md` は、`{{cmoc-root}}/spec/app_spec/prompt_editor_input.md` の「ファイルの役割」に従う入力記録であり、完全 prompt の代わりに stdin へ渡さない。完全 prompt は確定済み入力から構築し、そのために editor input file を再読しない。
+入力原文の `_orig.md` は、エディタ入力ファイルの役割 [SPC-000282] に従う入力記録であり、完全 prompt の代わりに stdin へ渡さない。完全 prompt は確定済み入力から構築し、そのために editor input file を再読しない。
 
-Structured Output の補正 prompt は、本書の「同じ session での出力補正」に従い、次の turn の入力として構築する。初回 prompt は加工しない。
+Structured Output の補正 prompt は、同じ session での出力補正 [SPC-000044] に従い、次の turn の入力として構築する。初回 prompt は加工しない。
 
-feedback reporter の提供が無効な call の補正・再開 prompt に報告規定を追加してはならない。提供判断の維持は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「feedback reporter と collector context」に従う。
+feedback reporter の提供が無効な call の補正・再開 prompt に報告規定を追加してはならない。提供判断の維持は、feedback の報告と収集 [SPC-000032] に従う。
 
 ## [SPC-000038] 非対話 call の記録
 
-呼び出し記録の保存先と親の実行・call との対応は、`{{cmoc-root}}/spec/app_spec/codex_common_rule.md` の「Codex CLI 呼び出し情報の保存」に従う。非対話の入出力については、次の規則を加える。
+呼び出し記録の保存先と親の実行・call との対応は、Codex CLI の呼び出し記録 [SPC-000035] に従う。非対話の入出力については、次の規則を加える。
 
 - `{{codex-call-id}}_stdout.jsonl`, `{{codex-call-id}}_stderr.log`, `{{codex-call-id}}_output.json` に残らない情報だけを、同じディレクトリの `{{codex-call-id}}_call.json` に書くこと
 - 同一の Codex call について保存する prompt、call、stdout、stderr、output の一式は、同じ `{{execution-id}}` ディレクトリ内で同じ `{{codex-call-id}}` にそろえる
 - 初回、補正、retry、回復待ち後の再開、および各 probe の Codex call ごとに、別の Codex call ID と log 一式を作成する
-- 停止した呼び出しと probe・再開の対応、および各確認結果は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「診断記録」に従ってサブコマンドログから追跡可能にする
+- 停止した呼び出しと probe・再開の対応、および各確認結果は、診断ログの記録内容 [SPC-000117] に従ってサブコマンドログから追跡可能にする
 
 ## [SPC-000039] stdout, stderr の扱い
 
@@ -51,7 +51,7 @@ feedback reporter の提供が無効な call の補正・再開 prompt に報告
 
 ## [SPC-000042] Structured Output
 
-primary report の重要事項確認にも、本節の schema の責務、機械的検証、出力補正、および不受理出力の保持を適用する。正式な全文確認不能の応答を受理した場合の扱いは、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「回復待ちと出力補正」に従う。
+primary report の重要事項確認にも、本節の schema の責務、機械的検証、出力補正、および不受理出力の保持を適用する。正式な全文確認不能の応答を受理した場合の扱いは、重要事項確認の回復待ちと出力補正 [SPC-000108] に従う。
 
 - Codex CLI に Structured Output を要求する場合は、必ず `--output-schema` を使うこと
 - `--output-schema` を使わずにプロンプト上だけで JSON 出力を要求するのは禁止
@@ -111,7 +111,7 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 
 ### [SPC-000046] 補正不能時の扱い
 
-以下の「既存のエラー処理」について、primary report の重要事項確認用 call には、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認の停止・失敗と保存」「確認結果と終了結果の分離」の例外を適用する。不受理出力の保持と失敗の記録は省略しない。
+以下の「既存のエラー処理」について、primary report の重要事項確認用 call には、重要事項確認の停止・失敗と保存 [SPC-000109]、確認結果と終了結果の分離 [SPC-000110] の例外を適用する。不受理出力の保持と失敗の記録は省略しない。
 
 - 最大 2 回の補正後も検証に合格しない場合は、検証を緩和せず既存のエラー処理へ移る
 - prompt、schema、および validator が矛盾している場合は、補正によって矛盾を隠そうとせず既存のエラー処理へ移る
@@ -127,34 +127,34 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 
 ### [SPC-000049] 基本的な考え方
 
-一時的な利用不能によって、それまでの作業を失ったり、本来の作業を繰り返して浪費したりすることを避ける。cmoc が管理する `codex exec` と `codex exec resume` が quota 枯渇または対象の一時障害で失敗した場合は、呼び出しを保留し、最小限の回復確認 probe で利用可能になるまで待つ。ただし、次の「TUI 起動用の初回 exec の回復例外」を優先し、確認専用 call には「primary report の重要事項確認の回復境界」を適用する。TUI 内部と、その他の外部処理にも、この回復待ちを適用しない。
+障害からの回復 [DEC-000016] では、一時的な利用不能による作業の消失や、本来の作業の繰り返しを避ける。cmoc が管理する `codex exec` と `codex exec resume` が quota 枯渇または対象の一時障害で失敗した場合は、呼び出しを保留し、最小限の回復確認 probe で利用可能になるまで待つ。ただし、TUI 初回処理の回復例外 [SPC-000050] を優先し、確認専用 call には報告の重要事項確認での回復範囲 [SPC-000051] を適用する。TUI 内部と、その他の外部処理にも、この回復待ちを適用しない。
 
 ### [SPC-000050] TUI 起動用の初回 exec の回復例外
 
 `decision plan` の形式検証・修正には非対話 call の回復規則を適用する [DEC-000121]。汎用 TUI または plan の調査・提案を始める初回 exec [SPC-000073] が最終的に失敗した場合は、記録を保存して停止する。途中まで実行した依頼の再送を避けるため、cmoc による prompt の自動再投入を伴う retry・`codex exec resume`、およびそのための回復待ち・probe を適用しない。UUID を取得できても、自動で TUI へ移行しない。
 
-この例外は、次の「最終的な成功と失敗の判断」を変更せず、他の非対話 workload の回復規約にも広げない。
+この例外は、最終的な成否の判定 [SPC-000052] を変更せず、他の非対話 workload の回復規約にも広げない。
 
 ### [SPC-000051] primary report の重要事項確認の回復境界
 
-確認専用 call にも、本節の失敗分類、最終成功の確認、回復待ち・probe・再開を適用する。確認を終える場合の保存と最外側の終了結果には、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「確認の停止・失敗と保存」「確認結果と終了結果の分離」を適用する。
+確認専用 call にも、本節の失敗分類、最終成功の確認、回復待ち・probe・再開を適用する。確認を終える場合の保存と最外側の終了結果には、重要事項確認の停止・失敗と保存 [SPC-000109]、確認結果と終了結果の分離 [SPC-000110] を適用する。
 
 ### [SPC-000052] 最終的な成功と失敗の判断
 
 - 実行記録 [SPC-000039] を読み取れない場合や会話 ID に不正・矛盾がある場合 [SPC-000040] は、終了コードが 0 で最終回答があってもその call を失敗とする [DEC-000073]。一部の行から回復待ち・再開を決めたり、最終回答の出力補正に進んだりしない。
 - CLI の正常終了と、当該 Codex call の最終的な成功をともに確認できた場合は、途中に有効なエラーイベントがあっても通常の出力取得・検証へ進む。途中のエラー記録だけで回復待ちを開始してはならない
 - 成功を確認できない場合や終端情報が矛盾する場合は、回復済みと推定しない。最終的な失敗を識別できる診断に基づいて以下の分類を行い、原因を判別できなければ回復待ちの対象外とする
-- CLI の実行成功と、Structured Output を正式な結果として受理できることは区別する。出力受理には本書の「機械的検証と正式な結果」を適用する
+- CLI の実行成功と、Structured Output を正式な結果として受理できることは区別する。出力受理には出力の機械的検証と結果の受理 [SPC-000043] を適用する
 
 ### [SPC-000053] Structured Output の出力契約違反
 
-- Structured Output の機械的検証に不合格だった場合は、回復待ちへ入れず、本書の「同じ session での出力補正」に従う
+- Structured Output の機械的検証に不合格だった場合は、回復待ちへ入れず、同じ session での出力補正 [SPC-000044] に従う
 - schema または宣言済みの決定論的事後条件に含まれない意味的な判定を、出力補正の開始条件にしてはいけない
-- 補正用の CLI 呼び出し自体が quota 枯渇または対象の一時障害で停止した場合には回復待ちを適用するが、補正上限、同じ session の再開、および「補正 turn の実行条件」は維持する。これらを満たして再開できない場合は「補正不能時の扱い」に従う
+- 補正用の CLI 呼び出し自体が quota 枯渇または対象の一時障害で停止した場合には回復待ちを適用するが、補正上限、同じ session の再開、および補正 turn の実行条件 [SPC-000045] は維持する。これらを満たして再開できない場合は補正不能時の扱い [SPC-000046] に従う
 
 ### [SPC-000054] quota 枯渇・レートリミットで停止した場合
 
-本書の「最終的な成功と失敗の判断」を経て、Codex call の最終的な失敗が stdout JSONL の次の明示的診断によるものと確認できる場合は、quota 枯渇に分類する。例えば、5h limit または weekly limit が枯渇し、credits もない場合が該当する。
+最終的な成否の判定 [SPC-000052] を経て、Codex call の最終的な失敗が stdout JSONL の次の明示的診断によるものと確認できる場合は、quota 枯渇に分類する。例えば、5h limit または weekly limit が枯渇し、credits もない場合が該当する。
 
 - `{"type":"error","message":"...Quota exceeded..."}`
 - `{"type":"turn.failed","error":{"message":"...Quota exceeded..."}}`
@@ -174,7 +174,7 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 
 capacity 以外を対象に含める場合も、CLI と provider 間の一時的な利用不能と識別できることを必要条件とする。作業中の command、tool、または別の外部処理の失敗を、Codex CLI 自体の一時障害として扱ってはならない。追加候補の扱いは回復待ちの判断範囲 [SPC-000064] に従う。
 
-capacity 不足も本書の「回復待ちと再開」に従う。短時間 retry を先行させる段階は要求しない。
+capacity 不足も回復待ちと再開 [SPC-000058] に従う。短時間 retry を先行させる段階は要求しない。
 
 ### [SPC-000056] 回復待ちの対象外
 
@@ -214,26 +214,26 @@ quota と一時障害の回復待ちは、次の共通規則に従う。
 
 probe が成功したら、保留していた呼び出しの再開を試みる。通常の作業呼び出しは、次の規則に従う。
 
-- 再開対象の session ID は、本書の「非対話 call の会話 ID の取得」に従って、停止した Codex call の stdout JSONL から取得する。同じ agent call で既に特定できた元の session ID は保持し、後続 call で再取得できないことだけを理由に未取得扱いにしない
+- 再開対象の session ID は、非対話呼び出しの会話 ID [SPC-000040] に従って、停止した Codex call の stdout JSONL から取得する。同じ agent call で既に特定できた元の session ID は保持し、後続 call で再取得できないことだけを理由に未取得扱いにしない
 - session ID を取得できた場合は、その session を `codex exec resume` で復元し、停止した呼び出しと同じ prompt、同じ設定で実行する
 - session ID を取得できない場合は、同じ prompt と設定で再実行する
 - session ID があるのに再開できない場合は、新しい session へ自動で切り替えず、失敗として終了処理へ移る。ただし、再開用 CLI 呼び出しの失敗が quota または対象の一時障害なら、再分類して回復待ちへ戻る
 
-Structured Output の補正には、本書の「同じ session での出力補正」と「補正 turn の実行条件」を優先する。補正の session を特定できない場合を、通常の作業呼び出しの再実行で代替してはならない。
+Structured Output の補正には、同じ session での出力補正 [SPC-000044] と補正 turn の実行条件 [SPC-000045] を優先する。補正の session を特定できない場合を、通常の作業呼び出しの再実行で代替してはならない。
 
 再開後も、最終的な成功・失敗の判断と出力検証を省略しない。quota または対象の一時障害が再発した場合は、改めて分類した理由で待機へ戻る。
 
 #### [SPC-000062] 中断と終了処理
 
-ユーザー中断の対象と優先関係は、`{{cmoc-root}}/spec/app_spec/subcommand_interruption.md` の「対象」と「共通動作」に従う。回復待ちを導入したことだけを根拠に、中断対象外のサブコマンドへ正常中断を追加してはならない。
+ユーザー中断の対象と優先関係は、ユーザー中断の対象 [SPC-000505] と中断時の共通動作 [SPC-000507] に従う。回復待ちを導入したことだけを根拠に、中断対象外のサブコマンドへ正常中断を追加してはならない。
 
-primary report の確認中の取消は、同文書の「重要事項確認の取消」に従う。これはサブコマンドの本命処理に正常中断を追加するものではない。
+primary report の確認中の取消は、重要事項確認の取消 [SPC-000508] に従う。これはサブコマンドの本命処理に正常中断を追加するものではない。
 
-待機対象外の失敗または再開不能で続行を断念する場合は、`{{cmoc-root}}/spec/app_spec/error_handling.md` の「エラー分類」と「エラー終了の確定」に従う。ただし、確認専用 call には本書の「primary report の重要事項確認の回復境界」を優先する。終了時の commit、rollback、部分成果、および state の扱いは各 workload の正本を維持し、共通の回復処理で一律に変更しない。`decision plan` では人間の変更と途中までの形式修正を残す [DEC-000121]。`decision apply` では失敗した単位の未確定差分を、安全に取り消せることを確認してから戻す [DEC-000132]。
+待機対象外の失敗または再開不能で続行を断念する場合は、エラー分類 [SPC-000189] とエラー終了の確定 [SPC-000192] に従う。ただし、確認専用 call には報告の重要事項確認での回復範囲 [SPC-000051] を優先する。終了時の commit、rollback、部分成果、および state の扱いは各 workload の正本を維持し、共通の回復処理で一律に変更しない。`decision plan` では人間の変更と途中までの形式修正を残す [DEC-000121]。`decision apply` では失敗した単位の未確定差分を、安全に取り消せることを確認してから戻す [DEC-000132]。
 
 #### [SPC-000063] 表示と記録
 
-待機理由、継続、次回確認、理由変更、復旧後の再開、および待機終了の console 表示は、`{{cmoc-root}}/spec/app_spec/console_and_file_log.md` の「進行通知」に従う。各 probe とその結果、呼び出しとの対応、および待機時間を含む経過は、同仕様の「診断記録」に従う。
+待機理由、継続、次回確認、理由変更、復旧後の再開、および待機終了の console 表示は、進行通知 [SPC-000094] に従う。各 probe とその結果、呼び出しとの対応、および待機時間を含む経過は、診断ログの記録内容 [SPC-000117] に従う。
 
 ### [SPC-000064] 回復待ちの判断範囲
 
