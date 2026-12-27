@@ -1,6 +1,6 @@
 """Codex が起動する call-scoped stdio MCP feedback reporter/client。
 
-対応する oracle file:
+対応する仕様:
 `{{work-root}}/spec/app_spec/feedback_observation.md`。
 """
 

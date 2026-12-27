@@ -14,14 +14,12 @@ from unittest.mock import Mock
 
 import pytest
 import reference.other.path_model as path_model_module
-from _cli_support import runner, terminal_primary_report
+from _cli_support import runner
 from _git_support import make_repo, run_git
-from _report_support import original_report_input, report_metadata
 
 import commons.prompt_editor_input as prompt_editor_input_module
 import commons.runtime_cli as runtime_cli_module
-import sub_commands.oracle.edit as oracle_edit_module
-import sub_commands.oracle.investigation as investigation_module
+import sub_commands.decision.plan as plan_module
 import sub_commands.tui as tui_module
 from basic.acp import AgentCallParameter, FileAccessMode
 from cmoc_runtime import write_config
@@ -73,9 +71,7 @@ def editor_input(
     return supply_input
 
 
-@pytest.mark.parametrize(
-    "command", [["tui"], ["oracle", "investigation"], ["oracle", "edit"]]
-)
+@pytest.mark.parametrize("command", [["tui"], ["decision", "plan"]])
 # 空 file と空白の分類は test_prompt_editor_input.py に残す。
 # 各 CLI は空白から EmptyPromptInput を受ける経路で、中断後の終了処理を検証する。
 @pytest.mark.parametrize(
@@ -116,7 +112,7 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
         assert doctor_roots == [root]
         ignored_roots.append(target_root)
 
-    for module in (tui_module, investigation_module, oracle_edit_module):
+    for module in (tui_module, plan_module):
         monkeypatch.setattr(
             module, "ensure_prompt_editor_roots_ignored", record_editor_roots_ignored
         )
@@ -159,8 +155,7 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
     builders = []
     for module, name in (
         (tui_module, "build_tui_request"),
-        (investigation_module, "build_decision_plan_request"),
-        (oracle_edit_module, "build_oracle_edit_request"),
+        (plan_module, "build_decision_plan_request"),
     ):
         builder = Mock(return_value=SimpleNamespace(prompt=skeleton))
         builders.append(builder)
@@ -169,8 +164,7 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
     agent_call = Mock()
     monkeypatch.setattr(prompt_editor_input_module.os, "replace", save_input)
     monkeypatch.setattr(tui_module, "run_codex_tui", agent_call)
-    monkeypatch.setattr(investigation_module, "run_codex_tui", agent_call)
-    monkeypatch.setattr(oracle_edit_module, "run_codex_exec", agent_call)
+    monkeypatch.setattr(plan_module, "run_codex_tui", agent_call)
     notify = Mock()
     open_report = Mock()
     monkeypatch.setattr(runtime_cli_module, "notify_terminal_result", notify)
@@ -194,7 +188,7 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
     assert files[0].name.endswith("_orig.md")
     assert files[0].read_bytes() == raw_input
 
-    # 入力の中断でも、共通の終端ログ・通知と oracle edit 固有の report を保つ。
+    # 入力の中断でも、共通の終端ログ・通知 を保つ。
     notify.assert_called_once_with(" ".join(command), root, "failed")
     [log_path] = (root / ".cmoc/gu/log/sub_command").glob("*.jsonl")
     finished = json.loads(log_path.read_text(encoding="utf-8").splitlines()[-1])
@@ -205,20 +199,7 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
         assert "プロンプトが空" in result.output
         assert "Traceback" not in result.output
         assert finished["failure"]["classification"] == "handled_failure"
-    if command == ["oracle", "edit"]:
-        report_path = terminal_primary_report(result)
-        open_report.assert_called_once_with(report_path)
-        assert report_path.parent == root / ".cmoc/gu/report/oracle_edit"
-        report = report_path.read_text(encoding="utf-8")
-        metadata = report_metadata(report)
-        assert metadata["terminal_classification"] == "error"
-        assert metadata["exit_code"] == 1
-        assert metadata["first_agent_call_status"] == "not_started"
-        assert metadata["second_agent_call_status"] == "not_started"
-        if not save_fails:
-            assert original_report_input(report) == ""
-    else:
-        open_report.assert_not_called()
+    open_report.assert_not_called()
 
 
 # 途中保存・再開は test_document_search.py に実同期を残す。
@@ -291,7 +272,7 @@ def test_tui_runs_editor_and_launches_codex_directly(
         tui_calls.append((parameter, kwargs))
         assert kwargs["purpose"] == "tui codex"
         assert kwargs["purpose"] == "tui codex"
-        assert parameter.file_access_mode == FileAccessMode.REPO_WRITE
+        assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
         assert parameter.structured_output_schema_path is None
         assert parameter is builder_calls[1][1]
 
@@ -352,12 +333,13 @@ def test_tui_runs_editor_and_launches_codex_directly(
     assert not list((root / ".cmoc" / "gu" / "editor_input").glob("*_orig.md"))
     assert not list((root / ".cmoc" / "gu" / "log" / "editor_input").glob("*_cmpl.md"))
     complete_prompt = tui_calls[0][0].prompt
-    assert "# file access policy (repo_write)" in complete_prompt
+    assert "# file access policy (spec_and_realization_write)" in complete_prompt
     for heading in (
-        "# oracle and realization basic",
-        "# oracle policy",
+        "# cmoc basic instruction",
+        "# reference policy",
+        "# reference integrity policy",
         "# realization policy",
-        "# realization findings policy",
+        "# spec policy",
         "# routing policy",
     ):
         assert heading in complete_prompt
@@ -385,7 +367,9 @@ def test_tui_runs_editor_and_launches_codex_directly(
     assert not (root / ".cmoc" / "logs" / "sub_commands").exists()
 
 
+@pytest.mark.parametrize("is_plan", [False, True], ids=["tui", "decision-plan"])
 def test_tui_saves_input_and_ignores_both_roots_from_linked_worktree(
+    is_plan: bool,
     committed_repository: Path,
     monkeypatch: pytest.MonkeyPatch,
     editor_input: Callable[[str], list[Path]],
@@ -408,7 +392,8 @@ def test_tui_saves_input_and_ignores_both_roots_from_linked_worktree(
     # ここでは linked の設定を main の設定で代用しないことを直接検査する。
     config = CmocConfig(num_parallel=3)
     load_config = Mock(return_value=config)
-    monkeypatch.setattr(tui_module, "load_config", load_config)
+    module = plan_module if is_plan else tui_module
+    monkeypatch.setattr(module, "load_config", load_config)
     monkeypatch.chdir(linked)
     opened_inputs = editor_input("\nlinked worktree task\n")
     tui_calls: list[tuple[AgentCallParameter, dict[str, object]]] = []
@@ -419,18 +404,37 @@ def test_tui_saves_input_and_ignores_both_roots_from_linked_worktree(
         handoff_start.return_value.close.assert_called_once_with()
         tui_calls.append((parameter, kwargs))
 
-    monkeypatch.setattr(tui_module, "run_codex_tui", fake_run_codex_tui)
+    monkeypatch.setattr(module, "run_codex_tui", fake_run_codex_tui)
 
-    result = runner.invoke(app, ["tui"], catch_exceptions=False)
+    if is_plan:
+        from commons.runtime_decision_validation import validate_decisions
+
+        def format_main(parameter, **kwargs):
+            assert parameter.agent_call_cwd == root.resolve()
+            assert parameter.enable_decision_validation_mcp
+            assert "linked worktree task" not in parameter.prompt
+            assert "ステージ済み・未ステージ・未追跡の変更を保つ" in parameter.prompt
+            assert not tui_calls
+            path = root / ".cmoc/gu/validation.json"
+            path.write_text(json.dumps(validate_decisions(root)))
+            return SimpleNamespace(
+                returncode=0, validation_record_path=path, output_text="validated"
+            )
+
+        monkeypatch.setattr(module, "run_codex_exec", format_main)
+    result = runner.invoke(
+        app, ["decision", "plan"] if is_plan else ["tui"], catch_exceptions=False
+    )
 
     assert result.exit_code == 0, result.output
     assert doctor_roots == [linked.resolve()]
-    load_config.assert_called_once_with(linked.resolve())
+    assert load_config.call_count == (2 if is_plan else 1)
+    assert all(call.args == (linked.resolve(),) for call in load_config.call_args_list)
     assert len(tui_calls) == 1
     parameter, tui_kwargs = tui_calls[0]
     assert tui_kwargs["root"] == root.resolve()
     assert tui_kwargs["config"] is config
-    assert tui_kwargs["purpose"] == "tui codex"
+    assert tui_kwargs["purpose"] == ("decision plan" if is_plan else "tui codex")
     assert parameter.agent_call_cwd == root.resolve()
     [saved_input] = (root / ".cmoc" / "gu" / "log" / "editor_input").glob("*_orig.md")
     assert opened_inputs == [saved_input]

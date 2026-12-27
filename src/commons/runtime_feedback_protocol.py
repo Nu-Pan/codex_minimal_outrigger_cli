@@ -20,7 +20,7 @@ REPORTER_PROTOCOL_VERSION = "1"
 
 @lru_cache(maxsize=1)
 def load_reporter_input_schema() -> dict[str, Any]:
-    """oracle package resource の JSON object を読み、discovery と検査で共有する。"""
+    """reference package resource の JSON object を読み、discovery と検査で共有する。"""
     # schema field を realization へ複製しない。
     try:
         schema_text = (

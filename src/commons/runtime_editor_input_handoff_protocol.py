@@ -37,7 +37,7 @@ _SERVER_PROOF_CONTEXT = b"cmoc-editor-input-handoff-v2/server\0"
 
 @lru_cache(maxsize=3)
 def handoff_schema(name: str) -> dict[str, Any]:
-    """oracle package resource から handoff の入出力 schema を読む。"""
+    """reference package resource から handoff の入出力 schema を読む。"""
     # 呼び出し側が指定する正本 resource を共用する。
     schema_text = (
         resources.files("reference.mcp.editor_input_handoff")

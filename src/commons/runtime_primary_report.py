@@ -28,7 +28,6 @@ from .runtime_primary_report_render import (
     execution_notices,
     execution_record_markdown,
     feedback_statuses,
-    oracle_edit_statuses,
     render_primary_report,
 )
 from .runtime_primary_report_review import (
@@ -105,12 +104,7 @@ def start_primary_report_context(
     """既知の非対話サブコマンド用 report context を開始する。"""
     spec = primary_report_spec(command_name)
     fields: dict[str, object] = {}
-    if command_name == "oracle edit":
-        fields = {
-            "first_agent_call_status": "not_started",
-            "second_agent_call_status": "not_started",
-        }
-    elif command_name == "realization apply":
+    if command_name == "decision apply":
         # {{work-root}}/spec/app_spec/sub_command/decision_apply.md
         # fallback は reporter の agent call より前にも発生するため、0 件の
         # invocation では正本が要求する空の observation 集合を確定値にする。
@@ -587,14 +581,11 @@ def _report_fields(
         # {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
         # report fallback 自体が作られる終了経路でも、共通分類と reason を一致させる。
         known["completion_reason"] = classification
-    if command_name == "realization apply" and classification == "error":
+    if command_name == "decision apply" and classification == "error":
         # {{work-root}}/spec/app_spec/sub_command/decision_apply.md
         # apply の共通 fork report は error 終了理由を必須項目として持つ。
         # run 開始前の fallback では個別 report が reason を渡せないため補う。
         known["completion_reason"] = "error"
-    if command_name == "oracle edit":
-        for name, status in oracle_edit_statuses(logger).items():
-            known.setdefault(name, status)
     if command_name == "feedback report":
         known.update(feedback_statuses(logger))
 

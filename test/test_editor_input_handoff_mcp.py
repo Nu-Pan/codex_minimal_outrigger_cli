@@ -524,6 +524,8 @@ def test_invalid_handoff_fields_leave_target_untouched(handoff_transport, change
         {"file_path": "relative.md"},
         {"file_path": None},
         {"id": "DEC-000001"},
+        {"file_path": None, "id": "DEC-０００００１"},
+        {"file_path": None, "id": "SPC-00000١"},
         {"file_path": None, "id": "[SPC-000001]"},
         {"file_path": None, "id": "SPC-000001\n"},
         {"file_path": None, "id": 1},

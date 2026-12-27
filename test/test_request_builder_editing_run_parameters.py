@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 import reference.other.path_model as path_model_module
-from _request_builder_support import oracle_schema_path
+from _request_builder_support import reference_schema_path
 from reference.mcp.decision_validation import (
     VALIDATION_MCP_SERVER,
     VALIDATION_TOOL_NAME,
@@ -178,6 +178,7 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     # 検証 MCP の引数と応答の形式は test_decision_validation_contract.py で検査する。
     objective = _objective_section(prompt)
     assert "decision file すべて" in objective
+    assert "ステージ済み・未ステージ・未追跡の変更を保つ" not in objective
     assert "決定内容と参照先を保ち" in objective.split("# scope", 1)[0]
     assert f"`{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}`" in objective
     assert (
@@ -240,7 +241,9 @@ def test_decision_apply_builder_passes_commit_references(
     assert f"{source} は書き込み禁止" in parameter.prompt
     assert ("realization は読み書き禁止" in parameter.prompt) == (target == "spec")
     assert "# decision policy" not in parameter.prompt
-    assert parameter.structured_output_schema_path is None
+    assert parameter.structured_output_schema_path == reference_schema_path(
+        "decision", "apply", "launch_exec.json"
+    )
     assert parameter.enable_document_search_mcp is True
     assert parameter.agent_call_cwd == run_worktree.resolve()
     assert f"- {{{{repo-root}}}} = {root.resolve()}" in parameter.prompt
@@ -248,8 +251,8 @@ def test_decision_apply_builder_passes_commit_references(
     assert "base-commit" in parameter.prompt
     assert "fork-commit" in parameter.prompt
     assert "diff --git" not in parameter.prompt
-    assert f"始点と終点の commit で、その時点の {source} に属する" in parameter.prompt
-    assert "差分を取得できない場合は失敗として報告" in parameter.prompt
+    assert f"各時点の {source} に属する" in parameter.prompt
+    assert "差分の取得に失敗した場合は作業を止める" in parameter.prompt
     objective = _objective_section(parameter.prompt)
     assert "# task" in objective
     assert f"{source} の変更を {target} に反映" in objective
@@ -258,21 +261,30 @@ def test_decision_apply_builder_passes_commit_references(
     # Git 差分を取る同期元と、影響を確認する参照元の範囲は異なる。
     assert parameter.prompt.count("# reference integrity policy\n") == 1
     for instruction in (
-        "変更の影響を確認する参照元は、decision の変更については spec、",
-        "spec の編集については decision, reference, spec に限る",
+        "変更の影響を確認する参照元は、decision, reference, spec に限る",
         "realization 内の参照は対象外",
     ):
         assert (instruction in scope) == (target == "spec")
+    assert ("変更の影響を確認する参照元は、realization に限る" in scope) == (
+        target == "realization"
+    )
     assert (
-        "変更の影響を確認する参照元は、decision と spec のどちらの変更についても realization に限る"
-        in scope
-    ) == (target == "realization")
-    assert f"終点の {source} と作業結果の {target} との間に齟齬がない" in criteria
+        f"終点の {source} のうち従うべき条件と作業結果の {target} との間に齟齬がない"
+        in criteria
+    )
     assert "追従対象の変更は始点と終点の commit で" in criteria
     assert "今回の編集は作業ツリーの編集前後で原文を照合" in criteria
     assert "差分に現れないファイルも含め、影響を受ける参照の整合性" in criteria
     assert "周辺への影響についても整合性が取れている" in criteria
-    assert "必要な確認・検証が残った場合は、未完了の範囲と理由を示す" in criteria
+    assert "指定区間の履歴" in criteria
+    assert "委任先の本文に差分がなくても、委任の追加・変更・解除" in objective
+    assert "現在の無視設定や検索結果で除外しない" in objective
+    assert "区分をまたぐ移動は比較対象側の削除または追加" in objective
+    assert "読み取り禁止の側の本文は取得しない" in objective
+    assert (
+        "未完了の場合は残った範囲と理由"
+        in parameter.structured_output_schema_path.read_text()
+    )
     assert f"# {target} policy" in parameter.prompt
     assert parameter.prompt.count("# realization policy\n") == (target == "realization")
     assert ("変更後の検証と報告" in parameter.prompt) == (target == "realization")
@@ -293,7 +305,7 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
 
     assert review.file_access_mode == FileAccessMode.REALIZATION_WRITE
     assert review.structured_output_schema_path is not None
-    review_schema_path = oracle_schema_path(
+    review_schema_path = reference_schema_path(
         "realization", "refactor", "file_review_and_fix.json"
     )
     assert (

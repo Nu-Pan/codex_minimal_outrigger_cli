@@ -1,4 +1,4 @@
-"""call 固定 context で oracle 文書検索だけを公開する stdio MCP server。"""
+"""call 固定 context で 文書検索だけを公開する stdio MCP server。"""
 
 import json
 import queue

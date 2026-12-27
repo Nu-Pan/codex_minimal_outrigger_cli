@@ -14,7 +14,6 @@ ReportTemplate = Literal[
     "session_fork",
     "session_join",
     "session_abandon",
-    "oracle_edit",
     "apply_fork",
     "refactor_fork",
     "run_join",
@@ -36,7 +35,7 @@ class PrimaryReportSpec:
 
 
 # 個別仕様が保存先と実行情報を定める現行の非対話末端サブコマンドだけを
-# 登録する。TUI の通知境界を使う tui と oracle investigation は含めない。
+# 登録する。TUI の通知境界を使う tui と decision plan は含めない。
 # {{work-root}}/spec/app_spec/windows_toast_notification.md
 _PRIMARY_REPORT_SPECS: dict[str, PrimaryReportSpec] = {
     "doctor": PrimaryReportSpec(
@@ -91,17 +90,10 @@ _PRIMARY_REPORT_SPECS: dict[str, PrimaryReportSpec] = {
         ),
         "session_abandon",
     ),
-    "oracle edit": PrimaryReportSpec(
-        "oracle_edit",
-        "oracle edit execution report",
-        "cmoc oracle edit report",
-        ("first_agent_call_status", "second_agent_call_status"),
-        "oracle_edit",
-    ),
-    "realization apply": PrimaryReportSpec(
-        "realization/apply",
-        "realization apply report",
-        "cmoc realization apply report",
+    "decision apply": PrimaryReportSpec(
+        "decision/apply",
+        "decision apply report",
+        "cmoc decision apply report",
         (
             "run_kind",
             "session_branch",
@@ -113,6 +105,7 @@ _PRIMARY_REPORT_SPECS: dict[str, PrimaryReportSpec] = {
             "state_after",
             "completion_reason",
             "diff_base_commit",
+            "apply_stages",
             "codex_returncode",
             "changed_paths",
             "feedback_observation_count",

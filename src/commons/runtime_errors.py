@@ -39,6 +39,14 @@ class CmocError(RuntimeError):
         self.terminal_result = terminal_result
 
 
+def error_detail(exc: BaseException) -> str:
+    """元の例外に含まれる問題箇所も上位の report へ引き継ぐ。"""
+    # 具体的な診断は RuntimeError の引数とは別に保持されている。
+    if isinstance(exc, CmocError) and exc.detail:
+        return safe_text(f"{exc!r}\n{exc.detail}")
+    return safe_text(repr(exc))
+
+
 def render_error(exc: BaseException) -> str:
     """ログを初期化できない境界向けの簡潔な handled failure を描画する。"""
     if isinstance(exc, CmocError):

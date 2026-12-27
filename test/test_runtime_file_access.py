@@ -12,8 +12,10 @@ from basic.acp import FileAccessMode
 def test_file_access_mode_values_are_json_ready() -> None:
     """FileAccessMode の永続化値は JSON schema 側と共有できる文字列にする。"""
     assert FileAccessMode.READONLY.value == "readonly"
-    assert FileAccessMode.PURE_ORACLE_READ.value == "pure_oracle_read"
-    assert FileAccessMode.REPO_WRITE.value == "repo_write"
-    assert FileAccessMode.PURE_ORACLE_WRITE.value == "pure_oracle_write"
+    assert FileAccessMode.DECISION_PLAN.value == "decision_plan"
+    assert (
+        FileAccessMode.SPEC_AND_REALIZATION_WRITE.value == "spec_and_realization_write"
+    )
+    assert FileAccessMode.DECISION_WRITE.value == "decision_write"
     assert FileAccessMode.REALIZATION_WRITE.value == "realization_write"
-    assert FileAccessMode.NO_POLICY.value == "no_policy"
+    assert FileAccessMode.SPEC_WRITE.value == "spec_write"

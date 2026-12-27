@@ -5,7 +5,7 @@ fingerprint、content hash、atomic publish、および未処理件数は、同�
 observation の byte 表現と保存先を共有する。分割すると受理時と report 時で raw
 record の同一性判定が重複するため、raw observation store の境界にまとめる。
 
-対応する oracle file:
+対応する仕様:
 
 - `{{work-root}}/spec/app_spec/feedback_observation.md`
 - `{{work-root}}/spec/app_spec/feedback_state.md`
@@ -511,28 +511,26 @@ def _mask_payload(value: Any) -> tuple[Any, int]:
     return value, 0
 
 
-def _normalized_evidence_path(repo: Path, raw_path: str) -> Path:
-    """evidence path を capability の解決済み repo root 内へ正規化する。"""
-    candidate = Path(raw_path)
-    if not candidate.is_absolute():
-        candidate = repo / candidate
+def structured_output_subject(kind: str, command: object) -> tuple[str, str] | None:
+    """出力が異なる共通設定の作業だけ、再発判定の用途を区別する。"""
+    # 設定キーを上書きせず、用途が不明な共有 call は集計しない。
+    if kind != "realization_edit":
+        return "agent_call_kind", kind
+    if command in ("decision apply", "realization refactor"):
+        return "agent_call_kind_and_task", f"{kind}/{str(command).replace(' ', '_')}"
+    return None
+
+
+def _normalized_evidence_path(repo: Path, work_root: Path, raw_path: str) -> Path:
+    """相対パスの基準を観測元に固定し、両 root のいずれかに収まることを確認する。"""
+    # 存在しない末尾でも、既存の symlink と .. を出現順に解決する。
     try:
-        # 存在する path は symlink 解決後、存在しない path は字句的に正規化する。
-        # 非存在の leaf でも、既存の symlink 親が repo 外を指す場合は拒否する。
-        resolved = candidate.resolve(strict=False)
-        if resolved != repo and repo not in resolved.parents:
-            raise FeedbackRejected(
-                "path_outside_repo", f"evidence path is outside repository: {raw_path}"
-            )
-        if candidate.exists() or candidate.is_symlink():
-            normalized = resolved
-        else:
-            normalized = Path(os.path.abspath(candidate))
+        normalized = (work_root / raw_path).resolve(strict=False)
     except (OSError, RuntimeError, ValueError) as exc:
         raise FeedbackRejected(
             "path_outside_repo", "evidence path cannot be normalized"
         ) from exc
-    if normalized != repo and repo not in normalized.parents:
+    if not normalized.is_relative_to(repo) and not normalized.is_relative_to(work_root):
         raise FeedbackRejected(
             "path_outside_repo", f"evidence path is outside repository: {raw_path}"
         )
@@ -571,7 +569,7 @@ def _fingerprint(path: Path) -> dict[str, object]:
 
 
 def validate_agent_payload(
-    payload: object, repo: Path
+    payload: object, repo: Path, *, work_root: Path | None = None
 ) -> tuple[dict[str, Any], list[dict[str, object]], int]:
     """reporter input を schema、安全性、path 境界で検査する。"""
     if not isinstance(payload, dict):
@@ -603,13 +601,16 @@ def validate_agent_payload(
         for item in evidence
     ):
         repo = repo.resolve()
+        if work_root is not None and work_root != repo:
+            work_root = work_root.resolve()
+    base = work_root or repo
     for item in evidence:
         if not isinstance(item, dict) or item.get("kind") not in PATH_EVIDENCE_KINDS:
             continue
         raw_path = item.get("path")
         if not isinstance(raw_path, str):
             raise FeedbackRejected("evidence_empty", "path evidence requires a path")
-        _normalized_evidence_path(repo, raw_path)
+        _normalized_evidence_path(repo, base, raw_path)
 
     # secret は schema 検査後に mask し、mask 後の payload を raw record に保存する。
     masked_value, redaction_count = _mask_payload(payload)
@@ -662,7 +663,7 @@ def validate_agent_payload(
         raw_path = item.get("path")
         if not isinstance(raw_path, str):
             raise FeedbackRejected("evidence_empty", "path evidence requires a path")
-        normalized = _normalized_evidence_path(repo, raw_path)
+        normalized = _normalized_evidence_path(repo, base, raw_path)
         if normalized not in fingerprints_by_path:
             fingerprints_by_path[normalized] = _fingerprint(normalized)
         fingerprints.append(
@@ -680,7 +681,9 @@ def store_agent_observation(
     observation_id: str | None = None,
 ) -> tuple[dict[str, object], Path]:
     """検証済み agent observation を raw immutable record として保存する。"""
-    masked, fingerprints, redaction_count = validate_agent_payload(payload, repo)
+    masked, fingerprints, redaction_count = validate_agent_payload(
+        payload, repo, work_root=Path(context["work_root"])
+    )
     observed_at = observed_at or rfc3339_now()
     observation_id = observation_id or new_id(repo, "fbo")
     envelope: dict[str, Any] = {

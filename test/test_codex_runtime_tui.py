@@ -63,7 +63,7 @@ BUILDERS = [
     pytest.param(build_tui_request, "tui", id="tui"),
     pytest.param(
         build_decision_plan_request,
-        "oracle investigation",
+        "decision plan",
         id="investigation",
     ),
 ]
@@ -682,7 +682,7 @@ def test_public_resume_rejects_ineligible_source(directory, monkeypatch, tmp_pat
 
 
 def test_public_resume_rejects_non_tui_and_invalid_id(directory):
-    with call_log(directory, "oracle edit") as logger:
+    with call_log(directory, "decision apply") as logger:
         logger.event("command_finished")
     for execution_id in (
         logger.execution_id,
@@ -699,7 +699,7 @@ def test_completion_probe_prepares_no_calls(tmp_path, monkeypatch, capsys):
     # この早期終了に不要な通常起動 fixture と完全 prompt の構築は行わない。
     parameter = AgentCallParameter(
         agent_call_kind=build_tui_request.__name__,
-        file_access_mode=FileAccessMode.REPO_WRITE,
+        file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         prompt="request",
         structured_output_schema_path=None,
         agent_call_cwd=tmp_path,
@@ -870,7 +870,7 @@ def test_concurrent_initial_handoffs_keep_process_sources(directory, monkeypatch
                     (build_tui_request, "tui"),
                     (
                         build_decision_plan_request,
-                        "oracle investigation",
+                        "decision plan",
                     ),
                 ],
             )
@@ -1141,9 +1141,7 @@ def test_tui_process_waits_with_inherited_output_and_records_exit(
     )
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin")
     # MCP 自体の検査は別ケースへ残し、この Fake process では端末と終了待ちを観測する。
-    monkeypatch.setattr(
-        profile, "_verify_document_search_server", lambda *_args, **_kwargs: None
-    )
+    monkeypatch.setattr(profile, "_verify_mcp_server", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         tui_module, "run_codex_subprocess", profile.run_codex_subprocess
     )

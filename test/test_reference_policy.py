@@ -83,13 +83,11 @@ def test_reference_policy_is_selected_independently(
     }
     assert "referenece format" not in rendered
     for requirement in (
-        "decision への参照は「◯◯◯については [DEC-XXXXXX] を参照すること」",
-        "spec への参照は「◯◯◯については [SPC-XXXXXX] を参照すること」",
-        "その他の情報源への参照は「◯◯◯については `<major-location>` の `<minor-location>` を参照すること」",
-        "「ファイルパス」「URL」などの、読むべきファイルのパス情報",
-        "「見出し名」「参照先の記述の一部」",
-        "詳細位置を特定出来る短いヒント",
-        "対象を一意に指す正しい形式の ID（XXXXXX は数字 6 桁）",
+        "何を指すかを短く説明し、その項目を一意に指す ID",
+        "decision では `[DEC-XXXXXX]`、spec では `[SPC-XXXXXX]`",
+        "ASCII 数字（0〜9）6 桁",
+        "ファイルパスや URL に加えて、見出し名や関数名",
+        "インラインコードやコードブロックの外",
     ):
         assert (requirement in rendered) == bool(reference_policy)
 

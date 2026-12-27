@@ -26,8 +26,7 @@ _PURPOSES = {
     "session fork": "作業用 session branch と session state を作成する",
     "session join": "session の変更を home branch へ取り込む",
     "session abandon": "session を終了し、対象 branch を破棄する",
-    "oracle edit": "確定したユーザー指示に従い、2 回の agent call で oracle を編集する",
-    "realization apply": "指定 commit 範囲の oracle 変更を realization へ反映する",
+    "decision apply": "決定の変更を spec に同期し、realization に反映する",
     "realization refactor": "realization の調査・改善を巡回し、確定済み成果を保存する",
     "run join": "確定済みの run 成果を session へ取り込む",
     "run abandon": "run の process を停止し、worktree と branch を破棄する",
@@ -68,7 +67,7 @@ def render_report_document(
     )
     purpose = _PURPOSES.get(command, "確定した操作を実行する")
     target = _report_target(command, fields)
-    accepts_input = command in {"oracle edit", "feedback close"}
+    accepts_input = command == "feedback close"
     identity = [
         f"# {title}",
         f"- コマンド: `cmoc {command}`",
@@ -210,10 +209,18 @@ def _report_target(command: str, fields: dict[str, object]) -> str:
 
     if command == "doctor":
         return f"work-root: {value('work_root')}"
-    if command == "oracle edit":
-        return f"repo-root: {value('repo_root')} / session branch: {value('session_branch')}"
-    if command == "realization apply":
-        return f"commit 範囲: {value('diff_base_commit')} → {value('run_fork_commit')}"
+    if command == "decision apply":
+        # run の分岐点は次回の基点であり、今回の各段階の比較終点とは異なる。
+        stages = fields.get("apply_stages")
+        targets = [
+            f"比較始点: {value('diff_base_commit')}",
+            f"run 分岐点: {value('run_fork_commit')}",
+        ]
+        for role in ("spec", "realization"):
+            stage = stages.get(role) if isinstance(stages, dict) else None
+            end = stage.get("diff_end_commit") if isinstance(stage, dict) else None
+            targets.append(f"{role} 終点: {end or '未確定'}")
+        return " / ".join(targets)
     if command == "feedback close":
         return f"案件 ID: {value('case_id')}"
     if command == "feedback report":

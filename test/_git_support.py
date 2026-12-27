@@ -45,8 +45,8 @@ def make_repo(tmp_path: Path, *, initial_branch: str | None = None) -> Path:
     root.mkdir()
     init_repo(root, initial_branch=initial_branch)
     (root / "README.md").write_text("# repo\n")
-    (root / "oracle").mkdir()
-    (root / "oracle" / "spec.md").write_text("# spec\n")
+    (root / "reference").mkdir()
+    (root / "reference" / "spec.md").write_text("# spec\n")
     run_git(root, "add", ".")
     run_git(root, "commit", "-m", "initial")
     return root

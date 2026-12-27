@@ -6,7 +6,7 @@
 commit 対象の対応を複数 file で追う必要が生じるため、現状は doctor preprocess
 の境界として一箇所に保つ。
 
-根拠: {{work-root}}/spec/app_spec/cmoc_basic_instruction.md の
+根拠: {{work-root}}/spec/app_spec/file_roles.md の
 「realization file を扱う判断基準」
 """
 
@@ -56,6 +56,7 @@ from .runtime_git import (
     with_cmoc_ignore_pattern,
 )
 from .runtime_paths import (
+    WORK_DIRECTORIES,
     cmoc_root,
     config_path,
     ensure_work_directories,
@@ -123,7 +124,7 @@ def _check_common_environment() -> None:
 def _synchronize_document_search_index(
     root: Path, installation_root: Path, config: DocumentSearchConfig
 ) -> SyncResult:
-    """doctor の oracle doc を期限なしで同期し、途中実績も記録する。"""
+    """doctor で検索文書を期限なしで同期し、途中実績も記録する。"""
     sync_id = uuid7_prefixed("dsi_")
     update_primary_report_fields(
         doctor_sync_status="started",
@@ -297,14 +298,7 @@ def run_doctor_preprocess(
                 directories = [repair_root / path for path in paths]
                 if repair_root == root:
                     directories.extend(
-                        root / path / ".placeholder"
-                        for path in (
-                            "spec",
-                            "reference/src",
-                            "reference/test",
-                            "src",
-                            "test",
-                        )
+                        root / path / ".placeholder" for path in WORK_DIRECTORIES
                     )
                 for path in directories:
                     for parent in path.parents:

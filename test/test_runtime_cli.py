@@ -919,7 +919,7 @@ def test_cli_parse_error_report_is_written_to_stderr() -> None:
 
 def test_unknown_subcommand_option_is_rejected_by_cli_parser() -> None:
     """未知の option はサブコマンド実行前の CLI 解析で拒否する。"""
-    argv = ["realization", "apply", "--scope", "bad"]
+    argv = ["decision", "apply", "--scope", "bad"]
     result = runner.invoke(app, argv)
 
     assert result.exit_code != 0
@@ -937,8 +937,8 @@ def test_cli_requires_current_directory_to_be_work_root(
 ) -> None:
     """work root 以外からの CLI 実行では副作用を出す前に拒否する。"""
     root = cli_repository
-    (root / "oracle").mkdir()
-    monkeypatch.chdir(root / "oracle")
+    (root / "reference").mkdir()
+    monkeypatch.chdir(root / "reference")
 
     result = runner.invoke(app, ["doctor"])
 
@@ -946,7 +946,7 @@ def test_cli_requires_current_directory_to_be_work_root(
     assert result.stdout == ""
     assert "# 失敗: cmoc doctor" in result.stderr
     assert "cmoc は work root で実行してください。" in result.stderr
-    assert f"cwd: {(root / 'oracle').resolve()}" in result.stderr
+    assert f"cwd: {(root / 'reference').resolve()}" in result.stderr
     assert f"work_root: {root.resolve()}" in result.stderr
     assert not (root / ".gitignore").exists()
 

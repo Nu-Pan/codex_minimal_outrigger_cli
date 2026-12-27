@@ -102,7 +102,10 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     assert "# task" in task
     assert "このセッションの各規定に反しない範囲で" in task
     assert '<cmoc_ref target="original_prompt"/> の要求を満たすこと' in task
-    assert "作業範囲はユーザーの依頼に従い、各規定を根拠に広げてはいけない" in scope
+    assert (
+        "入力と対話で受けた依頼の範囲で作業すること。各規定を根拠に範囲を広げてはいけない"
+        in scope
+    )
     assert (
         "reference integrity policy、spec policy、realization policy は、その作業範囲内で適用する"
         in scope
@@ -262,7 +265,7 @@ def test_decision_plan_requires_investigation_and_evidence() -> None:
     assert '<cmoc_ref target="original_user_instruction"/>' in task
     assert "調査し、その結果に基づいて" in task
     assert "decision, reference の編集プランを提案する" in task
-    assert "decision, reference, spec の原文を調査の根拠とする" in scope
+    assert "decision, reference, spec の現在の原文を調査の根拠とする" in scope
     assert "調査結果と編集の要否を説明" in criteria
     assert "根拠とした記述を回答から特定できる" in criteria
     assert "decision の要求として確定している事項" in criteria

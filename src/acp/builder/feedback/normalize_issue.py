@@ -1,6 +1,6 @@
 """feedback issue 同一性判断 builder の互換 import 経路。
 
-対応する oracle file:
+対応する仕様:
 `{{work-root}}/reference/src/reference/request_builder/feedback/report/normalize_issue.py`。
 """
 

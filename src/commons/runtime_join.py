@@ -19,7 +19,9 @@ from .runtime_git import (
     require_clean_worktree,
     run_git,
 )
-from .runtime_merge_conflict import resolve_merge_conflicts
+from .runtime_merge_conflict import check_staged_merge, resolve_merge_conflicts
+from .runtime_merge_validation import check_merge_roles, check_merged_documents
+from .runtime_paths import refactor_state_path
 from .runtime_primary_report import update_primary_report_fields
 from .runtime_refactor import merge_refactor_states
 from .runtime_results import CodexExecCallable
@@ -262,7 +264,15 @@ def prepare_and_import(
         update_primary_report_fields(
             join_phase="merge preparation", merge_status="started"
         )
-        merge = run_git(["merge", "--ff", "--no-edit", baseline], source, check=False)
+        merge = run_git(
+            ["merge", "--ff", "--no-commit", "--no-edit", baseline], source, check=False
+        )
+        check_merge_roles(
+            source,
+            source_head,
+            baseline,
+            refactor_state_path(source).relative_to(source).as_posix(),
+        )
         record.resolution = {"agent_status": "not_needed", "initial_conflicts": []}
         if merge.returncode != 0:
             write_run_process_id(context.repo, context.session_id, os.getpid())
@@ -285,7 +295,20 @@ def prepare_and_import(
                     before_commit=stop_writers,
                     record_result=save_resolution,
                     sync_managed_entries=False,
+                    verify_documents=lambda: check_merged_documents(
+                        source, source_head, baseline
+                    ),
                 )
+        elif (
+            run_git(
+                ["rev-parse", "--verify", "-q", "MERGE_HEAD"], source, check=False
+            ).returncode
+            == 0
+        ):
+            # fast-forward と no-op では片側の検証済み tree 自体が結果となる。
+            check_staged_merge(source)
+            check_merged_documents(source, source_head, baseline)
+            run_git(["commit", "--no-edit"], source)
         merged_head = require_preparation_ownership(record)
         record.resolution["verified_commit"] = merged_head
         record.owned_source_head = merged_head

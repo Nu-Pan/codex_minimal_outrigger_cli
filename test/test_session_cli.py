@@ -6,7 +6,7 @@ dirty worktree 拒否は同じ session 状態遷移の観測点であり、分�
 fixture を追う文脈が分散する。現状は session CLI 回帰として一箇所に保つ方が凝集性が高い。
 
 根拠:
-- {{work-root}}/spec/app_spec/cmoc_basic_instruction.md の
+- {{work-root}}/spec/app_spec/file_roles.md の
   「realization file を扱う判断基準」
 - {{work-root}}/spec/app_spec/doctor_preprocess.md
 - {{work-root}}/spec/app_spec/feedback_state.md
@@ -1062,7 +1062,7 @@ def test_session_join_rolls_back_unresolved_preparation(
         """正常終了した call の自由文を返す。"""
 
         output_text = agent_report
-        output_json = None
+        output_json = {"status": "resolved", "report": output_text}
 
     def fake_run_codex_exec(parameter: object, **kwargs: object) -> object:
         """両側の仕様を保持し、関連実装を整理する agent の結果を再現する。"""
@@ -1161,7 +1161,7 @@ def test_session_join_merges_conflict_and_incidental_changes(
         """conflict resolution の成功を表す最小 fake result。"""
 
         output_text = "両 branch の変更を統合し、関連ファイルを調整しました。\n"
-        output_json = None
+        output_json = {"status": "resolved", "report": output_text}
 
     def fake_run_codex_exec(parameter: AgentCallParameter, **kwargs: object) -> object:
         """各競合に独立した編集を行い、解消済み結果を返す。"""
@@ -1205,7 +1205,7 @@ def test_session_join_merges_conflict_and_incidental_changes(
         renamed.rename(moved)
         # 本文の解消・削除後も staging 前の実 index は未統合なので拒否する。
         with pytest.raises(CmocError, match="unmerged path が残っています。") as error:
-            merge_conflict_module._check_staged_merge(root)
+            merge_conflict_module.check_staged_merge(root)
         assert error.value.detail == "\n".join(sorted(initial_conflicts))
         return FakeCodexResult()
 
@@ -1311,7 +1311,7 @@ def test_session_join_checks_staged_merge(
         )
 
     monkeypatch.setattr(merge_conflict_module, "run_git", fake_git)
-    merge_conflict_module._check_staged_merge(tmp_path)
+    merge_conflict_module.check_staged_merge(tmp_path)
     assert len(commands) == 1
 
     relative = "src/line\nbreak.txt"
@@ -1321,11 +1321,11 @@ def test_session_join_checks_staged_merge(
     staged.append(relative)
 
     with pytest.raises(CmocError, match="conflict marker が残っています。") as error:
-        merge_conflict_module._check_staged_merge(tmp_path)
+        merge_conflict_module.check_staged_merge(tmp_path)
     assert error.value.detail == relative
 
     staged.clear()
-    merge_conflict_module._check_staged_merge(tmp_path)
+    merge_conflict_module.check_staged_merge(tmp_path)
 
 
 @pytest.mark.usefixtures("doctor_without_index_sync")

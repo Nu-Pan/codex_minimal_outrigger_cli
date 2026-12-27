@@ -355,11 +355,18 @@ def run_codex_exec(
     log_dir = codex_log_dir(root) / execution_id
     log_dir.mkdir(parents=True, exist_ok=True)
     codex_env = codex_subprocess_env(codex_home)
+    agent_call_id = new_id(root, "ac")
+    # 同一 agent call の再開に限り、最後の検証を引き継ぐ。
+    validation_record = None
+    if parameter.enable_decision_validation_mcp:
+        validation_record = log_dir / f"{agent_call_id}_decision_validation.json"
+        validation_record.touch(exist_ok=False)
     override_args = prepare_codex_override_args(
         parameter,
         config,
         path_context=path_context,
         include_document_search=False,
+        validation_record_path=validation_record,
     )
     schema_path: Path | None = None
     schema_validator: Validator | None = None
@@ -403,7 +410,6 @@ def run_codex_exec(
         else None
     )
     # Structured Output correction 全体で共有する論理 agent call ID を先に固定する。
-    agent_call_id = new_id(root, "ac")
     active_agent_call_id = agent_call_id
     active_agent_call_kind = parameter.agent_call_kind
     active_codex_call_id: str | None = None
@@ -860,6 +866,7 @@ def run_codex_exec(
             agent_call_kind=active_agent_call_kind,
             codex_call_id=active_codex_call_id,
             log_paths=[probe_call, probe_prompt, probe_stdout, probe_stderr],
+            file_access_mode=probe_parameter.file_access_mode.value,
             enable_feedback_reporting=probe_parameter.enable_feedback_reporting,
         )
         outcome: CodexOutcome = "failed"
@@ -979,6 +986,7 @@ def run_codex_exec(
                 stdout_path,
                 stderr_path,
             ],
+            file_access_mode=parameter.file_access_mode.value,
             enable_feedback_reporting=parameter.enable_feedback_reporting,
         )
         try:
@@ -1327,4 +1335,5 @@ def run_codex_exec(
             quota_wait_sec=quota_wait_sec,
             transient_wait_sec=transient_wait_sec,
             quota_polls=quota_polls,
+            validation_record_path=validation_record,
         )

@@ -1,7 +1,7 @@
-"""oracle/realization file の full-tree 列挙契約を検証する。
+"""四区分の file の full-tree 列挙契約を検証する。
 
 正本仕様:
-- `{{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md`
+- `{{work-root}}/spec/app_spec/file_enumeration.md`
 - `{{work-root}}/spec/app_spec/sub_command/realization_refactor.md`
 """
 
@@ -20,8 +20,8 @@ import commons.runtime_git as runtime_git
 import commons.runtime_refactor as runtime_refactor
 from cmoc_runtime import CmocError
 from commons.runtime_git import (
+    classified_file_paths,
     enumerate_cmoc_basic_instruction_files,
-    is_oracle_file_path,
     is_realization_file_path,
 )
 from commons.runtime_refactor import (
@@ -35,12 +35,12 @@ _EXCLUDED_NAMES = {"AGENTS.md"}
 
 
 def _relative_sets(
-    root: Path, inventory: tuple[list[Path], list[Path]]
+    root: Path, inventory: runtime_git.FileInventory
 ) -> tuple[set[str], set[str]]:
     """absolute inventory を assertion 用の work-root 相対集合へ変換する。"""
-    oracle_files, realization_files = inventory
+    *documents, realization_files = inventory
     return (
-        {path.relative_to(root).as_posix() for path in oracle_files},
+        {path.relative_to(root).as_posix() for files in documents for path in files},
         {path.relative_to(root).as_posix() for path in realization_files},
     )
 
@@ -52,7 +52,7 @@ def _full_glob_reference(
     # 製品の pruning・分類処理は使わず、Git への問い合わせだけをまとめる。
     metadata_roots = tuple(repository / ".git" for repository in nested_repositories)
     candidates_by_repository: dict[Path, list[tuple[Path, int]]] = {}
-    oracle_files: set[str] = set()
+    reference_files: set[str] = set()
     realization_files: set[str] = set()
     for path in root.rglob("*"):
         relative = path.relative_to(root)
@@ -120,11 +120,14 @@ def _full_glob_reference(
                 continue
 
             relative = path.relative_to(root)
-            if relative.parts[0] == "oracle":
-                oracle_files.add(relative.as_posix())
+            if relative.parts[0] == "reference" or (
+                relative.parts[0] in {"decision", "spec"}
+                and relative.name.endswith(".md")
+            ):
+                reference_files.add(relative.as_posix())
             else:
                 realization_files.add(relative.as_posix())
-    return oracle_files, realization_files
+    return reference_files, realization_files
 
 
 @contextmanager
@@ -147,8 +150,8 @@ def test_inventory_matches_full_glob_and_refactor_state_sync(
     """非 UTF-8 名を含む列挙と state 同期・永続化を full glob 基準で検証する。"""
     root = cli_repository
     (root / "README.md").write_text("# repo\n")
-    (root / "oracle").mkdir()
-    (root / "oracle" / "spec.md").write_text("# spec\n")
+    (root / "reference").mkdir()
+    (root / "reference" / "spec.md").write_text("# spec\n")
     (root / ".gitignore").write_text("ignored/\n.venv/\n*.outer\n")
     ignored = root / "ignored"
     ignored.mkdir()
@@ -161,17 +164,26 @@ def test_inventory_matches_full_glob_and_refactor_state_sync(
     classification_names = (
         "AGENTS.md",
         "notes.md",
-        "oracle/AGENTS.md",
-        "oracle/notes.md",
+        "reference/AGENTS.md",
+        "reference/notes.md",
+        "reference/script",
+        "decision/a.md",
+        "decision/AGENTS.md",
+        "decision/sub/notes.md",
+        "decision/old.txt",
+        "spec/detail.md",
+        "spec/files.MD",
+        "nested-dir/decision/a.md",
     )
     for relative in classification_names:
+        (root / relative).parent.mkdir(parents=True, exist_ok=True)
         (root / relative).write_text("name classification fixture\n")
     run_git(
         root,
         "add",
         "-f",
         "README.md",
-        "oracle/spec.md",
+        "reference/spec.md",
         ".gitignore",
         "ignored/tracked.txt",
         *classification_names,
@@ -214,9 +226,9 @@ def test_inventory_matches_full_glob_and_refactor_state_sync(
     (venv_bin / "python").symlink_to(root / "missing-python")
 
     # state 同期が実際に消費した列挙結果を記録し、比較のためだけの再列挙を省く。
-    inventories: list[tuple[list[Path], list[Path]]] = []
+    inventories: list[runtime_git.FileInventory] = []
 
-    def recording_inventory(work_root: Path) -> tuple[list[Path], list[Path]]:
+    def recording_inventory(work_root: Path) -> runtime_git.FileInventory:
         inventory = enumerate_cmoc_basic_instruction_files(work_root)
         inventories.append(inventory)
         return inventory
@@ -230,6 +242,20 @@ def test_inventory_matches_full_glob_and_refactor_state_sync(
     expected = _full_glob_reference(root, (nested,))
     actual = _relative_sets(root, inventories[-1])
     assert actual == expected
+    inventory = inventories[-1]
+    assert set(inventory.decision) == {
+        root / "decision/a.md",
+        root / "decision/sub/notes.md",
+    }
+    assert set(inventory.reference) == {
+        root / "reference/spec.md",
+        root / "reference/notes.md",
+        root / "reference/script",
+    }
+    assert inventory.spec == [root / "spec/detail.md"]
+    assert {"decision/old.txt", "spec/files.MD", "nested-dir/decision/a.md"} <= actual[
+        1
+    ]
 
     assert "ignored/tracked.txt" in actual[1]
     assert "ignored/untracked.txt" not in actual[1]
@@ -238,9 +264,9 @@ def test_inventory_matches_full_glob_and_refactor_state_sync(
     assert "nested/dropped.nested" not in actual[1]
     assert "nested/tracked.nested" in actual[1]
     assert "nested/.git" not in actual[1]
-    assert {"AGENTS.md", "oracle/AGENTS.md"}.isdisjoint(actual[0] | actual[1])
+    assert {"AGENTS.md", "reference/AGENTS.md"}.isdisjoint(actual[0] | actual[1])
     assert "notes.md" in actual[1]
-    assert "oracle/notes.md" in actual[0]
+    assert "reference/notes.md" in actual[0]
     assert set(state) == actual[0] | actual[1]
 
     (root / "README.md").write_text("changed\n")
@@ -254,7 +280,7 @@ def test_inventory_matches_full_glob_and_refactor_state_sync(
     assert "visible.txt" not in synchronized
     assert synchronized["added.txt"] == {"last_investigated_at": None}
     assert synchronized["README.md"] == state["README.md"]
-    assert synchronized["oracle/spec.md"] == state["oracle/spec.md"]
+    assert synchronized["reference/spec.md"] == state["reference/spec.md"]
 
 
 def test_inventory_does_not_traverse_excluded_roots_or_ignored_symlinks(
@@ -354,7 +380,7 @@ def test_inventory_rejects_nonregular_paths(
     path = root / (".agents" if location == "root-boundary" else "special")
 
     with _special_path(path, kind):
-        with pytest.raises(CmocError, match="oracle/realization file"):
+        with pytest.raises(CmocError, match="四区分の file"):
             enumerate_cmoc_basic_instruction_files(root)
 
 
@@ -367,7 +393,7 @@ def test_inventory_rejects_ignored_fifo_in_unpruned_area(tmp_path: Path) -> None
     path = root / "special"
 
     with _special_path(path, "fifo"):
-        with pytest.raises(CmocError, match="oracle/realization file"):
+        with pytest.raises(CmocError, match="四区分の file"):
             enumerate_cmoc_basic_instruction_files(root)
 
 
@@ -375,19 +401,19 @@ def test_inventory_rejects_ignored_fifo_in_unpruned_area(tmp_path: Path) -> None
 def test_inventory_and_state_sync_reject_unignored_or_tracked_symlink(
     cli_repository: Path, status: str
 ) -> None:
-    """tracked または unignored な oracle symlink を分類・state 同期で拒否する。"""
+    """tracked または unignored な reference symlink を分類・state 同期で拒否する。"""
     root = cli_repository
-    (root / "oracle").mkdir()
-    link = root / "oracle" / "candidate.link"
+    (root / "reference").mkdir()
+    link = root / "reference" / "candidate.link"
     if status == "tracked":
         (root / ".gitignore").write_text("*.link\n")
     link.symlink_to(root / "missing-target")
     if status == "tracked":
-        run_git(root, "add", "-f", ".gitignore", "oracle/candidate.link")
+        run_git(root, "add", "-f", ".gitignore", "reference/candidate.link")
 
     # 列挙の拒否が state 同期まで伝わることも、同じ実 index と link で検査する。
-    assert not is_oracle_file_path(root, link)
-    with pytest.raises(CmocError, match="oracle/realization file"):
+    assert not classified_file_paths(root, [link], {"reference"})
+    with pytest.raises(CmocError, match="四区分の file"):
         sync_refactor_state(root)
 
 
@@ -448,7 +474,7 @@ def test_inventory_rejects_simulated_socket_and_device_modes(
 
     monkeypatch.setattr(runtime_git, "_lstat_directory_entries", simulated_lstat)
 
-    with pytest.raises(CmocError, match="oracle/realization file"):
+    with pytest.raises(CmocError, match="四区分の file"):
         enumerate_cmoc_basic_instruction_files(root)
 
 
@@ -461,15 +487,15 @@ def test_inventory_accepts_linked_worktree_git_file(
     linked = tmp_path / "linked"
     run_git(root, "worktree", "add", "-b", "linked", str(linked), "HEAD")
     (linked / "README.md").write_text("# repo\n")
-    (linked / "oracle").mkdir()
-    (linked / "oracle" / "spec.md").write_text("# spec\n")
+    (linked / "reference").mkdir()
+    (linked / "reference" / "spec.md").write_text("# spec\n")
 
     assert (linked / ".git").is_file()
-    oracle_files, realization_files = _relative_sets(
+    reference_files, realization_files = _relative_sets(
         linked, enumerate_cmoc_basic_instruction_files(linked)
     )
 
-    assert oracle_files == {"oracle/spec.md"}
+    assert reference_files == {"reference/spec.md"}
     assert realization_files == {"README.md"}
 
 

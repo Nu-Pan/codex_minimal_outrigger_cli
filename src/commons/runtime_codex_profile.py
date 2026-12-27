@@ -5,7 +5,7 @@
 CODEX_HOME、child process tracking、schema 配置、JSONL error 判定は同じ
 subprocess 境界の不変条件を共有するため、分割すると呼び出し側が同時に読むべき
 失敗時文脈が増える。現状は Codex subprocess 境界として一箇所に保つ方が凝集性が高い。
-根拠: {{work-root}}/spec/app_spec/cmoc_basic_instruction.md の
+根拠: {{work-root}}/spec/app_spec/file_roles.md の
 「realization file を扱う判断基準」
 """
 
@@ -29,6 +29,10 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+from reference.mcp.decision_validation import (
+    VALIDATION_MCP_SERVER,
+    VALIDATION_TOOL_NAME,
+)
 from reference.mcp.document_search import SEARCH_MCP_SERVER, SEARCH_TOOL_NAME
 
 from basic.acp import AgentCallParameter, FileAccessMode
@@ -556,13 +560,11 @@ def file_access_to_sandbox_mode(mode: FileAccessMode) -> str:
     match mode:
         case (
             FileAccessMode.READONLY
-            | FileAccessMode.REPO_WRITE
             | FileAccessMode.DECISION_PLAN
             | FileAccessMode.DECISION_WRITE
             | FileAccessMode.SPEC_WRITE
             | FileAccessMode.REALIZATION_WRITE
             | FileAccessMode.SPEC_AND_REALIZATION_WRITE
-            | FileAccessMode.NO_POLICY
         ):
             return "workspace-write"
         case _:
@@ -814,14 +816,7 @@ def document_search_mcp_override_args(
                 ),
             ],
             "cwd": str(context.work_root),
-            "env": {
-                "PYTHONPATH": os.pathsep.join(
-                    (
-                        str(Path(__file__).resolve().parents[1]),
-                        str(Path(__file__).resolve().parents[2] / "reference/src"),
-                    )
-                )
-            },
+            "env": {"PYTHONPATH": _mcp_python_path()},
             "enabled": True,
             "required": True,
             "enabled_tools": [SEARCH_TOOL_NAME],
@@ -839,6 +834,51 @@ def document_search_mcp_override_args(
     return _config_override(f"mcp_servers.{SEARCH_MCP_SERVER}", _toml_value(server))
 
 
+def _mcp_python_path() -> str:
+    # 開発中は同じ checkout、配布後は同じ installation のみを優先する。
+    src = Path(__file__).resolve().parents[1]
+    sources = [src]
+    reference = src.parent / "reference/src"
+    if src.name == "src" and reference.is_dir():
+        sources.append(reference)
+    return os.pathsep.join(map(str, sources))
+
+
+def _validation_mcp_override_args(
+    parameter: AgentCallParameter, record: Path | None
+) -> list[str]:
+    # 検証 server の予約名は形式修正以外の call でも確実に閉じる。
+    enabled = parameter.enable_decision_validation_mcp
+    server: dict[str, JsonTomlValue] = {
+        "command": sys.executable,
+        "args": ["-m", "commons.runtime_decision_validation_mcp"],
+        "enabled": enabled,
+        "required": enabled,
+        "enabled_tools": [VALIDATION_TOOL_NAME] if enabled else [],
+        "disabled_tools": [] if enabled else [VALIDATION_TOOL_NAME],
+    }
+    if enabled:
+        if record is None:
+            raise CmocError("decision 検証結果の記録先がありません。", [], "")
+        root = str(parameter.agent_call_cwd)
+        server.update(
+            {
+                "args": [
+                    "-P",
+                    "-m",
+                    "commons.runtime_decision_validation_mcp",
+                    root,
+                    str(record),
+                ],
+                "cwd": root,
+                "env": {"PYTHONPATH": _mcp_python_path()},
+                "default_tools_approval_mode": "approve",
+                "tools": {VALIDATION_TOOL_NAME: {"approval_mode": "approve"}},
+            }
+        )
+    return _config_override(f"mcp_servers.{VALIDATION_MCP_SERVER}", _toml_value(server))
+
+
 def build_codex_override_args(
     parameter: AgentCallParameter,
     config: CmocConfig,
@@ -846,6 +886,7 @@ def build_codex_override_args(
     path_context: AgentCallPathContext | None = None,
     notification_command: Sequence[str] | None = None,
     include_document_search: bool = True,
+    validation_record_path: Path | None = None,
 ) -> list[str]:
     """agent call の直接設定を sandbox と config argv にする。"""
     sandbox_mode = file_access_to_sandbox_mode(parameter.file_access_mode)
@@ -880,6 +921,7 @@ def build_codex_override_args(
         *_config_override("notify", _toml_value(notification_argv)),
         *_config_override("tui.notifications", "false"),
         *_feedback_mcp_override_args(parameter.enable_feedback_reporting),
+        *_validation_mcp_override_args(parameter, validation_record_path),
         *_editor_input_handoff_mcp_override_args(
             parameter.enable_editor_input_handoff_mcp
         ),
@@ -933,6 +975,7 @@ def prepare_codex_override_args(
     path_context: AgentCallPathContext | None = None,
     notification_command: Sequence[str] | None = None,
     include_document_search: bool = True,
+    validation_record_path: Path | None = None,
 ) -> list[str]:
     """CmocConfig と任意の invocation-local callback から Codex argv を返す。"""
     resolved_config = config or CmocConfig()
@@ -942,6 +985,7 @@ def prepare_codex_override_args(
         path_context=path_context,
         notification_command=notification_command,
         include_document_search=include_document_search,
+        validation_record_path=validation_record_path,
     )
 
 
@@ -968,15 +1012,20 @@ def codex_subprocess_env(codex_home: Path) -> dict[str, str]:
     return {**environment, "CODEX_HOME": value}
 
 
-def _verify_document_search_server(
-    argv: list[str], *, cwd: Path | None, env: Mapping[str, str] | None
+def _verify_mcp_server(
+    argv: list[str],
+    *,
+    server_name: str,
+    cwd: Path | None,
+    env: Mapping[str, str] | None,
 ) -> None:
-    """CLI の実効 MCP transport が予約済み検索 context と一致するか調べる。"""
+    """CLI の実効 MCP transport が予約済み server の設定 と一致するか調べる。"""
     if argv[:1] != ["codex"]:
         return
+    label = "文書検索" if server_name == SEARCH_MCP_SERVER else "decision 検証"
     overrides: list[str] = []
     expected: dict[str, Any] | None = None
-    server_key = f"mcp_servers.{SEARCH_MCP_SERVER}"
+    server_key = f"mcp_servers.{server_name}"
     for position, argument in enumerate(argv[:-1]):
         if argument not in {"-c", "--config"}:
             continue
@@ -998,7 +1047,7 @@ def _verify_document_search_server(
                 *overrides,
                 "mcp",
                 "get",
-                SEARCH_MCP_SERVER,
+                server_name,
                 "--json",
             ],
             cwd=cwd,
@@ -1014,13 +1063,13 @@ def _verify_document_search_server(
         raise
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise CmocError(
-            "文書検索 MCP の実効設定を確認できません。",
-            ["Codex CLI と文書検索 MCP の設定を確認してください。"],
-            f"server: {SEARCH_MCP_SERVER}",
+            f"{label} MCP の実効設定を確認できません。",
+            [f"Codex CLI と{label} MCP の設定を確認してください。"],
+            f"server: {server_name}",
         ) from exc
     transport = actual.get("transport")
     if not isinstance(transport, dict) or (
-        actual.get("name") != SEARCH_MCP_SERVER
+        actual.get("name") != server_name
         or actual.get("enabled") is not expected["enabled"]
         or transport.get("type") != "stdio"
         or transport.get("command") != expected["command"]
@@ -1037,9 +1086,9 @@ def _verify_document_search_server(
         )
     ):
         raise CmocError(
-            "文書検索 MCP の実効設定が call 固定値と一致しません。",
+            f"{label} MCP の実効設定が call 固定値と一致しません。",
             ["user/project の同名 MCP 設定を取り除いてから再実行してください。"],
-            f"server: {SEARCH_MCP_SERVER}",
+            f"server: {server_name}",
         )
 
 
@@ -1055,9 +1104,13 @@ def run_codex_subprocess(
     if cancellation is not None and cancellation.is_set():
         raise KeyboardInterrupt
     try:
-        _verify_document_search_server(
-            argv, cwd=kwargs.get("cwd"), env=kwargs.get("env")
-        )
+        for server_name in (SEARCH_MCP_SERVER, VALIDATION_MCP_SERVER):
+            _verify_mcp_server(
+                argv,
+                server_name=server_name,
+                cwd=kwargs.get("cwd"),
+                env=kwargs.get("env"),
+            )
         # {{work-root}}/spec/app_spec/sub_command/editing_run.md
         # tracking は editing run の内部 state なので、継承した env var だけで無関係な Codex
         # call を stale または別 process の pid file へ向けてはならない。

@@ -59,7 +59,7 @@ def add_primary_report_review(
                     status="input_frozen",
                     input_path=str(input_path),
                 )
-                # builder は oracle の定義を直接使用し、MCP の選択も引き継ぐ。
+                # builder は reference の定義を直接使用し、MCP の選択も引き継ぐ。
                 try:
                     parameter = build_primary_report_review_request(
                         mechanical_report_path=input_path,

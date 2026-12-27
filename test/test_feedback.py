@@ -8,7 +8,7 @@ session fork と live collector の結合は後続 wave の test に残す。保
 publication・中断・破損検査は feedback_publication_session から始め、doctor の修復、
 TCP と実 fsync を繰り返さない。
 
-対応する oracle file:
+対応する仕様:
 
 - `{{work-root}}/spec/app_spec/feedback_observation.md`
 - `{{work-root}}/spec/app_spec/console_and_file_log.md`
@@ -39,7 +39,8 @@ import reference.other.path_model as path_model_module
 from _cli_support import runner, seed_search_config, terminal_primary_report
 from _git_support import SESSION_ID, current_branch, make_repo, run_git
 from _report_support import assert_report_layout, report_metadata, report_section
-from _request_builder_support import oracle_schema_path
+from _request_builder_support import reference_schema_path
+from markdown_it import MarkdownIt
 from reference.other.struct_doc import render_sd_node_as_markdown
 from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
 from reference.request_builder.decision.format import build_decision_format_request
@@ -906,11 +907,9 @@ def test_feedback_normalization_preserves_json_and_excludes_search_hint(
         assert not parameter.enable_feedback_reporting
         assert "cmoc_feedback.submit_observation" not in parameter.prompt
         assert "# routing policy" in parameter.prompt
-        assert "# oracle and realization basic" in parameter.prompt
+        assert "# cmoc basic instruction" in parameter.prompt
         captured_prompts.append(parameter.prompt)
-        return SimpleNamespace(
-            output_json={"result": {"decision": "new", "existing_issue_id": None}}
-        )
+        return SimpleNamespace(output_json={"existing_issue_id": None})
 
     monkeypatch.setattr(feedback_report_module, "run_codex_exec", fake_run_codex_exec)
     # 保存・読戻し・破損検査は test_feedback_reconfirmation.py に残す。
@@ -941,21 +940,12 @@ def test_feedback_normalization_preserves_json_and_excludes_search_hint(
     assert "候補検索だけに使う文字列" not in prompt
 
     # JSON 境界と入力保存の検査にも同じ構築結果を使い、prompt の再描画を省く。
-    observation_start = prompt.index("# 構造化済み observation")
-    observation_end = prompt.index("\n\n# 既存 issue candidate", observation_start)
-    candidate_start = observation_end + 2
-    candidate_end = prompt.index("\n\n# place holder definition", candidate_start)
-    observation_section = prompt[observation_start:observation_end]
-    candidate_section = prompt[candidate_start:candidate_end]
-    for section, heading, expected in (
-        (observation_section, "構造化済み observation", expected_observation),
-        (candidate_section, "既存 issue candidate", [candidate]),
-    ):
-        prefix = f"# {heading}\n\n````json\n"
-        suffix = "\n````"
-        assert section.startswith(prefix)
-        assert section.endswith(suffix)
-        assert json.loads(section[len(prefix) : -len(suffix)]) == expected
+    blocks = [
+        json.loads(t.content)
+        for t in MarkdownIt().parse(prompt)
+        if t.type == "fence" and t.info == "json"
+    ]
+    assert blocks == [expected_observation, [candidate]]
 
 
 def test_complete_prompt_includes_feedback_instruction_exactly_once(
@@ -980,11 +970,11 @@ def test_complete_prompt_includes_feedback_instruction_exactly_once(
     assert f"# feedback observation reporting\n\n#{criteria}" in fundamental_policy
     assert "再発を防止する" in criteria
     assert "反復的な浪費を減らす" in criteria
-    assert "外部挙動を左右する人間意図を確定する" in criteria
+    assert "外部挙動について人間の判断が欠かせない要求を明確にする" in criteria
     assert "realization の作業中" in criteria
-    assert "要求同士が矛盾している" in criteria
-    assert "要求を実現できない" in criteria
-    assert "外部挙動を左右する人間意図の選択が必要" in criteria
+    assert "現行の spec の間、またはそれぞれの内部に矛盾がある" in criteria
+    assert "現行の spec の条件を実現できない" in criteria
+    assert "外部挙動について人間の判断が欠かせない具体的な理由がある" in criteria
 
     procedure = fundamental_policy.split("## 報告手順", 1)[1].split("\n# ", 1)[0]
     assert [line for line in procedure.splitlines() if line.startswith("**")] == [
@@ -1062,7 +1052,7 @@ def test_feedback_remediate_builder_disables_reporting(
 
 def test_feedback_remediation_schema_separates_failure_from_verdict() -> None:
     """作業失敗には理由と検証記録を要求し、issue の判定や差分の申告を混在させない。"""
-    schema = oracle_schema_path("feedback", "report", "remediate_issue.json")
+    schema = reference_schema_path("feedback", "report", "remediate_issue.json")
     validate = feedback_report_module._structured_output_matches_schema
     identity = "fbi_" + "a" * 26
     failed = {"method": "pytest", "status": "failed", "summary": "修正後もテストが失敗"}
@@ -1098,7 +1088,7 @@ def test_feedback_remediation_schema_separates_failure_from_verdict() -> None:
 
 def test_feedback_remediation_schema_checks_partial_fix_verification() -> None:
     """human_required で部分修正を残すには、すべての検証に合格する必要がある。"""
-    schema = oracle_schema_path("feedback", "report", "remediate_issue.json")
+    schema = reference_schema_path("feedback", "report", "remediate_issue.json")
     validate = feedback_report_module._structured_output_matches_schema
     output = _remediation_output("fbi_" + "a" * 26, "human_required")
     result = output["result"]
@@ -1123,7 +1113,7 @@ def test_feedback_remediation_schema_checks_partial_fix_verification() -> None:
 @pytest.mark.parametrize("status", ["fixed", "human_required"])
 def test_feedback_remediation_schema_checks_all_verifications(status: str) -> None:
     """長い command と 9 件以上の検証を記録でき、末尾の不合格も見落とさない。"""
-    schema = oracle_schema_path("feedback", "report", "remediate_issue.json")
+    schema = reference_schema_path("feedback", "report", "remediate_issue.json")
     validate = feedback_report_module._structured_output_matches_schema
     output = _remediation_output("fbi_" + "a" * 26, status)
     result = output["result"]
@@ -1144,7 +1134,7 @@ def test_feedback_remediation_schema_checks_all_verifications(status: str) -> No
 
 def test_feedback_remediation_schema_rejects_blank_explanations() -> None:
     """空白だけの判定理由、人間への依頼、根拠、検証記録を拒否する。"""
-    schema = oracle_schema_path("feedback", "report", "remediate_issue.json")
+    schema = reference_schema_path("feedback", "report", "remediate_issue.json")
     validate = feedback_report_module._structured_output_matches_schema
     output = _remediation_output("fbi_" + "a" * 26, "human_required")
     result = output["result"]
@@ -3146,13 +3136,13 @@ def test_feedback_output_validation_uses_current_schema_file(
     tmp_path: Path, schema_name: str
 ) -> None:
     """再利用時も各 output と現在の schema を検査し、更新・破損・消失を拒否する。"""
-    schema_text = oracle_schema_path(
+    schema_text = reference_schema_path(
         "feedback", "report", f"{schema_name}.json"
     ).read_text(encoding="utf-8")
     schema_path = tmp_path / f"{schema_name}.json"
     schema_path.write_text(schema_text, encoding="utf-8")
     output = (
-        {"result": {"decision": "existing", "existing_issue_id": "fbi_" + "a" * 26}}
+        {"existing_issue_id": "fbi_" + "a" * 26}
         if schema_name == "normalize_issue"
         else _remediation_output("fbi_" + "a" * 26, "not_actionable")
     )
@@ -3184,7 +3174,7 @@ def test_feedback_output_validation_uses_current_schema_file(
 def test_normalization_schema_supports_editable_namespace_package(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """editable namespace package でも oracle schema を読み込める。"""
+    """editable namespace package でも reference schema を読み込める。"""
     original_files = feedback_state_module.resources.files
 
     def raise_namespace_resource_error(package: str):
@@ -3198,7 +3188,7 @@ def test_normalization_schema_supports_editable_namespace_package(
     feedback_state_module._normalization_validator.cache_clear()
 
     assert feedback_state_module._normalization_output_matches_schema(
-        {"result": {"decision": "new", "existing_issue_id": None}}
+        {"existing_issue_id": None}
     )
 
 
@@ -3579,7 +3569,7 @@ def test_feedback_repairs_sequential_waves_and_preserves_late_intake(
         calls.append(identity)
         worktree = parameter.agent_call_cwd
         assert worktree != root
-        assert parameter.file_access_mode == FileAccessMode.REALIZATION_WRITE
+        assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
         if identity == first_id:
             (worktree / "README.md").write_text("repaired\n")
             output = _remediation_output(identity, "fixed")
@@ -3672,6 +3662,7 @@ def test_feedback_repairs_sequential_waves_and_preserves_late_intake(
 @pytest.mark.parametrize(
     ("fault", "operation"),
     [
+        ("reported_error", "join"),
         ("unreported_change", "join"),
         ("forbidden_change", "abandon"),
         ("checkpoint", "join"),
@@ -3692,9 +3683,28 @@ def test_failed_feedback_unit_rolls_back_and_manual_completion_keeps_raw(
 
     def fake_call(parameter: Any, **kwargs: Any) -> SimpleNamespace:
         worktree = parameter.agent_call_cwd
-        target = "oracle/bad.md" if fault == "forbidden_change" else "README.md"
+        target = "reference/bad.md" if fault == "forbidden_change" else "README.md"
         (worktree / target).parent.mkdir(parents=True, exist_ok=True)
         (worktree / target).write_text("unconfirmed change\n")
+        if fault == "reported_error":
+            result = {
+                "result": {
+                    "issue_id": identity,
+                    "error": "調査を続けられません。",
+                    "verification": [
+                        {
+                            "method": "pytest",
+                            "status": "failed",
+                            "summary": "必須の検証に失敗",
+                        }
+                    ],
+                }
+            }
+            verify = kwargs["structured_output_postcondition"]
+            assert verify(result, frozenset({target})) == ()
+            mismatch = {"result": {**result["result"], "issue_id": "fbi_" + "z" * 26}}
+            assert verify(mismatch, frozenset({target}))
+            return _fake_result(root, result)
         output = _remediation_output(identity, "fixed")
         output["result"]["changed_paths"] = (
             [] if fault == "unreported_change" else [target]
@@ -3729,6 +3739,21 @@ def test_failed_feedback_unit_rolls_back_and_manual_completion_keeps_raw(
     )
     assert session.run.state == "error"
     assert manifest["processing"]["status"] == "failed"
+    if fault == "reported_error":
+        log = next((root / ".cmoc/gu/log/sub_command").glob("*.jsonl"))
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        failures = [
+            item["result"]
+            for item in entries
+            if item["event"] == "feedback_issue_failed"
+        ]
+        assert len(failures) == 1
+        assert failures[0]["error"] == "調査を続けられません。"
+        assert failures[0]["verification"][0]["status"] == "failed"
+        assert all(
+            item["event"] != "codex.structured_output_validation_exhausted"
+            for item in entries
+        )
     run_worktree = Path(manifest["run"]["identity"]["run_worktree"])
     assert (run_worktree / "README.md").read_text() == (
         "unconfirmed change\n" if fault == "checkpoint_reference" else initial
@@ -3793,7 +3818,7 @@ def test_feedback_interruption_joins_commits_and_next_report_reconfirms(
     assert initial.exit_code == 0, initial.output
     pointer = current_pointer_path(root).read_bytes()
     inputs = []
-    for path in ("README.md", "oracle/spec.md"):
+    for path in ("README.md", "reference/spec.md"):
         accepted, raw = store_agent_observation(
             root, _context(root, session_id=SESSION_ID), _payload(path=path)
         )
@@ -4124,7 +4149,7 @@ def test_feedback_recovers_after_auto_join_without_new_calls(
 def feedback_fixed_input_session(feedback_publication_session, monkeypatch):
     """本文を変更しない状態遷移の検査では、判定入力の収集を前後一回ずつにする。"""
     # 入力変更による再確認・封印後の拒否は test_feedback_reconfirmation.py、
-    # 実 Git との結合は後続 wave と feedback_basis_includes_oracle_changes に残す。
+    # 実 Git との結合は後続 wave と feedback_basis_includes_reference_changes に残す。
     # evidence・threshold・checkpoint・publication・履歴は実処理を通す。
     root = feedback_publication_session
     collect = decision_module.worktree_inputs
@@ -4147,7 +4172,7 @@ def test_agent_issues_are_compacted_then_removed_for_terminal_verdicts(
     cases = {}
     for terminal_verdict, reference_path in (
         ("already_resolved", "README.md"),
-        ("not_actionable", "oracle/spec.md"),
+        ("not_actionable", "reference/spec.md"),
     ):
         accepted, raw_path = store_agent_observation(
             root,
@@ -4257,23 +4282,23 @@ def test_agent_issues_are_compacted_then_removed_for_terminal_verdicts(
         assert load_active_state(root) == second_state
 
 
-def test_feedback_basis_includes_oracle_changes_but_ignores_refactor_state(
+def test_feedback_basis_includes_reference_changes_but_ignores_refactor_state(
     cli_repository: Path,
 ) -> None:
-    """oracle file の変更を根拠へ含め、管理 state だけを除外する。"""
+    """reference file の変更を根拠へ含め、管理 state だけを除外する。"""
     # 判定根拠は履歴を参照しないため、実 Git の index だけを用意する。
     root = cli_repository
-    document = root / "oracle/notes.md"
-    spec = root / "oracle/spec.md"
+    document = root / "reference/notes.md"
+    spec = root / "reference/spec.md"
     state = root / ".cmoc/gt/realization/refactor/state.json"
     document.parent.mkdir()
     state.parent.mkdir(parents=True)
     document.write_text("first document\n")
     spec.write_text("# spec\n")
     state.write_text("{}\n")
-    run_git(root, "add", "oracle", ".cmoc/gt/realization/refactor/state.json")
+    run_git(root, "add", "reference", ".cmoc/gt/realization/refactor/state.json")
     baseline = decision_module.worktree_inputs(root)
-    assert set(baseline) == {"oracle/notes.md", "oracle/spec.md"}
+    assert set(baseline) == {"reference/notes.md", "reference/spec.md"}
 
     # 実 Git との結合は更新・未変更入力・state 除外を二つの snapshot で確認する。
     # 個々の入力を一つずつ変更する検査は test_feedback_decision.py に残す。
@@ -4281,8 +4306,8 @@ def test_feedback_basis_includes_oracle_changes_but_ignores_refactor_state(
     state.write_text('{"entry": {}}\n')
     after_document = decision_module.worktree_inputs(root)
     assert set(after_document) == set(baseline)
-    assert after_document["oracle/notes.md"] != baseline["oracle/notes.md"]
-    assert after_document["oracle/spec.md"] == baseline["oracle/spec.md"]
+    assert after_document["reference/notes.md"] != baseline["reference/notes.md"]
+    assert after_document["reference/spec.md"] == baseline["reference/spec.md"]
 
 
 def _reporter_unavailable_observation(root, context, index, occurred_at):
@@ -4557,3 +4582,61 @@ def test_cleanup_corruption_is_a_required_recovery_failure(
     assert pointer_path.read_bytes() == pointer_content
     assert cut_path.read_bytes() == corrupted_content
     assert (feedback_root(root) / "finalization.json").is_file()
+
+
+def test_observed_worktree_and_permissions_survive_raw_cleanup(tmp_path):
+    """同名の main ファイル、消えた linked 側、作業ごとの権限を区別する。"""
+    repo, linked = tmp_path / "main", tmp_path / "linked"
+    repo.mkdir()
+    linked.mkdir()
+    (repo / "README.md").write_text("main")
+    (linked / "README.md").write_text("linked")
+    log = repo / "execution.log"
+    log.write_text("log")
+    context = _context(repo, head_commit="a" * 40)
+    context.update(work_root=str(linked), subcommand="decision plan")
+    for index, (kind, mode) in enumerate(
+        [
+            ("build_decision_format_request", "decision_write"),
+            ("build_decision_plan_request", "decision_plan"),
+        ]
+    ):
+        context.update(agent_call_kind=kind, file_access_mode=mode)
+        payload = _payload()
+        payload["evidence"].append(
+            {"kind": "log", "path": str(log), "text": "共通の診断記録"}
+        )
+        _, raw = store_agent_observation(repo, context, payload)
+        observation = read_json_object(raw)
+        assert validate_observation_envelope(observation) == []
+        target, diagnostic = observation["evidence_fingerprints"]
+        assert target["normalized_path"] == str(linked / "README.md")
+        assert diagnostic["normalized_path"] == str(log)
+        assert target["state"] == ("missing" if index else "hashed")
+        if not index:
+            assert target["sha256"] == sha256_bytes(b"linked")
+            (linked / "README.md").unlink()
+        candidate = feedback_report_module._new_candidate(
+            observation, "agent\0" + observation["observation_id"]
+        )
+        feedback_report_module._merge_observation(repo, candidate, observation)
+        raw.unlink()
+        issue = feedback_report_module._remediation_candidate_payload(candidate)
+        assert {"README.md", "execution.log"} == {
+            item["path"] for item in issue["reference_targets"]
+        }
+        for item in issue["representative_evidence"]:
+            assert item["workload"] == {
+                "subcommand": "decision plan",
+                "agent_call_kind": kind,
+                "file_access_mode": mode,
+                "workload_limitation": payload["workload_limitation"],
+            }
+
+    (linked / "inside").mkdir()
+    (linked / "alias").symlink_to(linked / "inside")
+    (linked / "outside").symlink_to(tmp_path)
+    for path in ("outside/new", "alias/../outside/new", "missing/../outside/new"):
+        with pytest.raises(FeedbackRejected) as error:
+            store_agent_observation(repo, context, _payload(path=path))
+        assert error.value.code == "path_outside_repo"

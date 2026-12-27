@@ -6,7 +6,7 @@ collector の生存期間と非致命境界を共有する。分割すると、�
 detector が参照する collector の有効性を複数 module で同期する必要が生じるため、
 collector lifecycle として一箇所に保つ。
 
-対応する oracle file:
+対応する仕様:
 `{{work-root}}/spec/app_spec/feedback_observation.md`。
 """
 
@@ -39,6 +39,7 @@ from .runtime_feedback_store import (
     rfc3339_now,
     store_agent_observation,
     store_machine_observation,
+    structured_output_subject,
     uuid7_prefixed,
 )
 from .runtime_git import current_branch, head_commit
@@ -370,6 +371,7 @@ class FeedbackInvocation:
         codex_session_id: str | None = None,
         log_paths: list[Path],
         agent_call_cwd: Path | None = None,
+        file_access_mode: str | None = None,
     ) -> _CallContext:
         """Codex call 専用 capability と保存 context を登録する。"""
         capability = secrets.token_urlsafe(32)
@@ -390,6 +392,8 @@ class FeedbackInvocation:
             "codex_session_id": codex_session_id,
             "log_paths": resolved_log_paths,
         }
+        if file_access_mode is not None:
+            context["file_access_mode"] = file_access_mode
         call_context = _CallContext(capability=capability, context=context)
         with self._condition:
             if self._stopping:
@@ -586,11 +590,14 @@ class FeedbackInvocation:
                 for name in ("agent_call_id", "codex_call_id")
             ):
                 return
+            subject = structured_output_subject(agent_call_kind, self.command)
+            if subject is None:
+                return
             rule = {
                 "rule_id": "codex.structured_output_validation_exhausted.v1",
                 "category": "tooling",
-                "subject_type": "agent_call_kind",
-                "normalized_subject_id": agent_call_kind,
+                "subject_type": subject[0],
+                "normalized_subject_id": subject[1],
                 "summary": "同じ agent call kind で Structured Output の受理失敗が反復している。",
                 "impact": "補正 call の quota を消費した後に workload が失敗し、同じ作業が反復する。",
                 "human_action": "対応する builder、schema、および決定論的事後条件を確認する。",
@@ -701,6 +708,7 @@ def begin_feedback_call(
     log_paths: list[Path],
     agent_call_cwd: Path | None = None,
     enable_feedback_reporting: bool = True,
+    file_access_mode: str | None = None,
 ) -> FeedbackCall:
     """Codex call context を登録し、利用不能なら nonfatal degraded call を返す。"""
     if not enable_feedback_reporting:
@@ -718,6 +726,7 @@ def begin_feedback_call(
             codex_session_id=codex_session_id,
             log_paths=log_paths,
             agent_call_cwd=agent_call_cwd,
+            file_access_mode=file_access_mode,
         )
     except Exception:
         emit_reporter_unavailable("collector", "collector_unavailable")

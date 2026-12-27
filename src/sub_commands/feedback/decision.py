@@ -25,10 +25,9 @@ def worktree_inputs(worktree: Path) -> dict[str, str]:
         ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], worktree
     ).stdout.split("\0")
     # nested repository 内の realization も、共通の owning-repository 分類に従う。
-    oracle_files, realization_files = enumerate_cmoc_basic_instruction_files(worktree)
+    inventory = enumerate_cmoc_basic_instruction_files(worktree)
     names.extend(
-        path.relative_to(worktree).as_posix()
-        for path in (*oracle_files, *realization_files)
+        path.relative_to(worktree).as_posix() for files in inventory for path in files
     )
     files = {}
     checked_parents: set[Path] = set()

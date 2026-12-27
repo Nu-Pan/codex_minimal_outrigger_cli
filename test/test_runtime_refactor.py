@@ -2,7 +2,7 @@
 
 正本仕様:
 - `{{work-root}}/spec/app_spec/sub_command/realization_refactor.md`
-- `{{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md`
+- `{{work-root}}/spec/app_spec/file_enumeration.md`
 - `{{work-root}}/spec/app_spec/timestamp.md`
 """
 
@@ -21,7 +21,7 @@ import commons.runtime_merge_conflict as merge_conflict_module
 import commons.runtime_refactor as refactor_module
 import sub_commands.realization.refactor as refactor_workload
 from cmoc_runtime import CmocError
-from commons.runtime_git import is_oracle_file_path, is_realization_file_path
+from commons.runtime_git import classified_file_paths, is_realization_file_path
 from commons.runtime_refactor import (
     RefactorState,
     is_normalized_relative_path,
@@ -42,7 +42,7 @@ def test_refactor_cycle_initialization_avoids_redundant_io(
 ) -> None:
     """日時を保持して巡を初期化し、同期が生んだ差分だけを確定する。"""
     root = tmp_path
-    targets = [] if initial_state == "empty" else ["README.md", "oracle/spec.md"]
+    targets = [] if initial_state == "empty" else ["README.md", "reference/spec.md"]
     monkeypatch.setattr(
         refactor_module, "enumerate_refactor_targets", lambda _root: targets
     )
@@ -97,24 +97,24 @@ def test_refactor_cycle_initialization_avoids_redundant_io(
 
 
 @pytest.mark.parametrize(
-    "relative", ["nested/../../outside.md", "oracle/../../outside.md"]
+    "relative", ["nested/../../outside.md", "reference/../../outside.md"]
 )
 def test_refactor_target_classifiers_reject_parent_path_escape(
     tmp_path: Path, relative: str
 ) -> None:
-    """oracle/realization file classifier が work-root 外の path を拒否する。"""
-    # 根拠: {{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md
+    """四区分の file classifier が work-root 外の path を拒否する。"""
+    # 根拠: {{work-root}}/spec/app_spec/file_enumeration.md
     # の「分類結果」
     # 範囲外 path は Git 問い合わせ前に拒否するため、repository は不要。
     root = tmp_path / "repo"
     root.mkdir()
     (root / "nested").mkdir()
-    (root / "oracle").mkdir()
+    (root / "reference").mkdir()
     (tmp_path / "outside.md").write_text("outside\n")
 
     path = root / relative
 
-    assert not is_oracle_file_path(root, path)
+    assert not classified_file_paths(root, [path], {"reference"})
     assert not is_realization_file_path(root, path)
 
 
@@ -124,7 +124,7 @@ def test_refactor_target_classifiers_require_file_entries(
     """通常・削除済み file を受理し、directory・欠落 path・Gitlink を拒否する。"""
     # 特殊文字 path の blob と Gitlink を同じ tree に用意し、履歴の準備を共有する。
     root = cli_repository
-    (root / "oracle").mkdir()
+    (root / "reference").mkdir()
     realization_directory = root / "src"
     realization_directory.mkdir()
     realization_file = realization_directory / "module[1].py"
@@ -137,8 +137,10 @@ def test_refactor_target_classifiers_require_file_entries(
     run_git(root, "update-index", "--add", "--cacheinfo", f"160000,{'a' * 40},module")
     run_git(root, "commit", "-m", "add classifier entries")
 
-    assert not is_oracle_file_path(root, root / "oracle")
-    assert not is_oracle_file_path(root, root / "oracle" / "missing.md")
+    assert not classified_file_paths(root, [root / "reference"], {"reference"})
+    assert not classified_file_paths(
+        root, [root / "reference" / "missing.md"], {"reference"}
+    )
     assert not is_realization_file_path(root, realization_directory)
     assert not is_realization_file_path(root, realization_directory, branch="HEAD")
     assert is_realization_file_path(root, realization_file, branch="HEAD")
@@ -165,8 +167,8 @@ def test_refactor_target_classifiers_reject_symlinked_parent(
     source = root / "src"
     (outside / "module.py").write_text("outside\n")
     source.symlink_to(outside, target_is_directory=True)
-    (root / "oracle").mkdir()
-    (root / "oracle" / "linked").symlink_to(outside, target_is_directory=True)
+    (root / "reference").mkdir()
+    (root / "reference" / "linked").symlink_to(outside, target_is_directory=True)
 
     def unexpected_git(*_args, **_kwargs):
         pytest.fail("symlinked parents must be rejected before querying Git")
@@ -177,7 +179,9 @@ def test_refactor_target_classifiers_reject_symlinked_parent(
     assert not is_realization_file_path(
         root, root / "src" / "deleted.py", branch="HEAD"
     )
-    assert not is_oracle_file_path(root, root / "oracle" / "linked" / "module.py")
+    assert not classified_file_paths(
+        root, [root / "reference" / "linked" / "module.py"], {"reference"}
+    )
 
 
 @pytest.mark.parametrize(
@@ -228,7 +232,7 @@ def test_refactor_state_sync_initializes_and_preserves_dates_without_reading_con
 ):
     """初期 entry の保存と、内容変更後の日時保持を同じ同期処理で検査する。"""
     root = tmp_path
-    targets = ["README.md", "oracle/spec.md"]
+    targets = ["README.md", "reference/spec.md"]
     for relative in targets:
         path = root / relative
         path.parent.mkdir(exist_ok=True)
@@ -239,7 +243,7 @@ def test_refactor_state_sync_initializes_and_preserves_dates_without_reading_con
     state = sync_refactor_state(root)
     assert state == {
         "README.md": {"last_investigated_at": None},
-        "oracle/spec.md": {"last_investigated_at": None},
+        "reference/spec.md": {"last_investigated_at": None},
     }
     assert load_refactor_state(root) == state
     state["README.md"]["last_investigated_at"] = "2026-07-19_00-00-00_000"
@@ -274,7 +278,7 @@ def test_refactor_state_update_only_dates_surviving_origin(
     tmp_path, monkeypatch, change
 ):
     root = tmp_path
-    paths = {"README.md", "oracle/spec.md"}
+    paths = {"README.md", "reference/spec.md"}
     monkeypatch.setattr(
         refactor_module, "enumerate_refactor_targets", lambda _: sorted(paths)
     )
@@ -283,7 +287,7 @@ def test_refactor_state_update_only_dates_surviving_origin(
         entry["last_investigated_at"] = "2026-10-11_00-00-00_000"
     write_refactor_state(root, state)
     if change in {"target_mode", "related_mode"}:
-        relative = "README.md" if change == "target_mode" else "oracle/spec.md"
+        relative = "README.md" if change == "target_mode" else "reference/spec.md"
         path = root / relative
         path.parent.mkdir(exist_ok=True)
         path.write_text("mode probe\n")
@@ -295,7 +299,7 @@ def test_refactor_state_update_only_dates_surviving_origin(
     elif change == "added":
         paths.add("added.md")
     elif change == "related_deleted":
-        paths.remove("oracle/spec.md")
+        paths.remove("reference/spec.md")
     investigated_at = "2026-10-11_00-00-00_001"
     monkeypatch.setattr(refactor_module, "timestamp", lambda: investigated_at)
     save = Mock(wraps=write_refactor_state)
@@ -313,8 +317,8 @@ def test_refactor_state_update_only_dates_surviving_origin(
         assert updated["renamed.md"] == {"last_investigated_at": None}
     if change == "added":
         assert updated["added.md"] == {"last_investigated_at": None}
-    if "oracle/spec.md" in paths:
-        assert updated["oracle/spec.md"] == state["oracle/spec.md"]
+    if "reference/spec.md" in paths:
+        assert updated["reference/spec.md"] == state["reference/spec.md"]
 
 
 def test_refactor_commit_reuses_verified_head_and_synchronized_state(
@@ -488,17 +492,17 @@ def test_refactor_state_rejects_non_directory_parent(
 def test_refactor_cycle_prioritizes_null_then_milliseconds_then_path():
     state: RefactorState = {
         "README.md": {"last_investigated_at": None},
-        "oracle/spec.md": {"last_investigated_at": None},
+        "reference/spec.md": {"last_investigated_at": None},
     }
-    assert refactor_cycle_targets(state) == ["README.md", "oracle/spec.md"]
+    assert refactor_cycle_targets(state) == ["README.md", "reference/spec.md"]
     state["README.md"]["last_investigated_at"] = "2026-01-01_00-00-00_000"
-    assert refactor_cycle_targets(state) == ["oracle/spec.md", "README.md"]
-    state["oracle/spec.md"]["last_investigated_at"] = "2026-01-01_00-00-00_001"
-    assert refactor_cycle_targets(state) == ["README.md", "oracle/spec.md"]
+    assert refactor_cycle_targets(state) == ["reference/spec.md", "README.md"]
+    state["reference/spec.md"]["last_investigated_at"] = "2026-01-01_00-00-00_001"
+    assert refactor_cycle_targets(state) == ["README.md", "reference/spec.md"]
     state["README.md"]["last_investigated_at"] = "2026-01-01_00-00-00_002"
-    assert refactor_cycle_targets(state) == ["oracle/spec.md", "README.md"]
-    state["oracle/spec.md"]["last_investigated_at"] = "2026-01-01_00-00-00_002"
-    assert refactor_cycle_targets(state) == ["README.md", "oracle/spec.md"]
+    assert refactor_cycle_targets(state) == ["reference/spec.md", "README.md"]
+    state["reference/spec.md"]["last_investigated_at"] = "2026-01-01_00-00-00_002"
+    assert refactor_cycle_targets(state) == ["README.md", "reference/spec.md"]
     assert refactor_cycle_targets({}) == []
 
 
@@ -567,13 +571,13 @@ def test_merge_refactor_states_uses_committed_dates_and_current_paths(
     snapshots = {
         left: {
             "README.md": {"last_investigated_at": None},
-            "oracle/spec.md": {"last_investigated_at": older},
+            "reference/spec.md": {"last_investigated_at": older},
             "removed.md": {"last_investigated_at": newer},
             "left.py": {"last_investigated_at": older},
         },
         right: {
             "README.md": {"last_investigated_at": newer},
-            "oracle/spec.md": {"last_investigated_at": None},
+            "reference/spec.md": {"last_investigated_at": None},
             "right.py": {"last_investigated_at": None},
         },
     }
@@ -593,7 +597,7 @@ def test_merge_refactor_states_uses_committed_dates_and_current_paths(
         return CommandResult(0, json.dumps(snapshots[ref]), "")
 
     monkeypatch.setattr(refactor_module, "run_git", committed_git)
-    targets = ["README.md", "oracle/spec.md", "left.py", "right.py", "added.py"]
+    targets = ["README.md", "reference/spec.md", "left.py", "right.py", "added.py"]
     monkeypatch.setattr(
         refactor_module, "enumerate_refactor_targets", lambda _: targets
     )
@@ -605,7 +609,7 @@ def test_merge_refactor_states_uses_committed_dates_and_current_paths(
 
         assert state == {
             "README.md": {"last_investigated_at": newer},
-            "oracle/spec.md": {"last_investigated_at": older},
+            "reference/spec.md": {"last_investigated_at": older},
             "left.py": {"last_investigated_at": older},
             "right.py": {"last_investigated_at": None},
             "added.py": {"last_investigated_at": None},

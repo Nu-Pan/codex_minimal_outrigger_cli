@@ -80,7 +80,7 @@ def test_config_defaults_define_direct_settings_for_every_agent_call() -> None:
     }
 
 
-def test_config_json_preserves_oracle_member_order() -> None:
+def test_config_json_preserves_reference_member_order() -> None:
     """config の JSON 化で agent call 直接設定の定義順を保つ。"""
     config = CmocConfig(document_search=DocumentSearchConfig(chunk_tokens=256))
     data = config_to_dict(config)
@@ -93,7 +93,6 @@ def test_config_json_preserves_oracle_member_order() -> None:
     assert list(data["codex"]) == [
         "model_providers",
         "agent_calls",
-        "num_try_falv_recovery",
     ]
     assert list(data["codex"]["agent_calls"]) == list(config.codex.agent_calls)
     assert list(data["document_search"]) == list(asdict(config.document_search))
@@ -819,20 +818,9 @@ def test_config_to_dict_rejects_unusable_in_memory_model_name(model: str) -> Non
         config_to_dict(config)
 
 
-def test_config_preserves_codex_falv_recovery_try_count(config_data) -> None:
-    """codex の recovery 試行回数を読み込みと JSON 化の両方で保持する。"""
-    config_data["codex"]["num_try_falv_recovery"] = 4
-    config = config_from_dict(config_data)
-
-    assert config.codex.num_try_falv_recovery == 4
-    assert config_to_dict(config)["codex"]["num_try_falv_recovery"] == 4
-
-
-@pytest.mark.parametrize("value", [True, "1", None])
-def test_config_rejects_invalid_codex_falv_recovery_try_count(
-    config_data, value: object
-) -> None:
-    """recovery 試行回数へ int 以外を指定した config を拒否する。"""
+def test_config_rejects_obsolete_recovery_setting(config_data) -> None:
+    """旧設定を暗黙に無視しない。"""
+    value = 4
     config_data["codex"]["num_try_falv_recovery"] = value
     with pytest.raises(CmocError) as exc_info:
         config_from_dict(config_data)

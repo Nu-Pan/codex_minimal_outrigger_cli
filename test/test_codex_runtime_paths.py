@@ -180,22 +180,22 @@ def test_codex_call_ids_are_process_safe_on_same_timestamp(
 
 # 実採番と log の結合は上の並行 test に残す。以下の cwd・home・schema の検査では
 # nonpersistent_codex_ids を使い、採番のたびの SQLite transaction と同期を省く。
-def test_run_codex_exec_uses_agent_call_cwd_independent_of_pure_oracle_read(
+def test_run_codex_exec_uses_agent_call_cwd_independent_of_decision_plan(
     cli_repository: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     nonpersistent_codex_ids: None,
 ) -> None:
-    """パラメータの cwd と pure-oracle read の権限境界を検証する。
+    """パラメータの cwd と pure-reference read の権限境界を検証する。
 
     正本仕様:
         {{work-root}}/spec/app_spec/codex_common_rule.md
         {{work-root}}/reference/src/reference/prompt_builder/policy/file_access.py
     """
     root = cli_repository
-    (root / "oracle").mkdir()
-    (root / "oracle" / "spec.md").write_text("# spec\n")
-    # 指定 cwd を親 process の cwd・Git root・oracle のすべてと区別し、
+    (root / "reference").mkdir()
+    (root / "reference" / "spec.md").write_text("# spec\n")
+    # 指定 cwd を親 process の cwd・Git root・reference のすべてと区別し、
     # どれかへの誤置換を 1 回の Fake CLI 起動で検出する。
     monkeypatch.chdir(root)
     agent_call_cwd = root / "agent-cwd"
@@ -230,7 +230,7 @@ def test_run_codex_exec_uses_agent_call_cwd_independent_of_pure_oracle_read(
 
     result = run_codex_exec(
         codex_parameter(
-            FileAccessMode.PURE_ORACLE_READ,
+            FileAccessMode.DECISION_PLAN,
             agent_call_cwd=agent_call_cwd,
         ),
         root=root,
@@ -291,7 +291,7 @@ def test_run_codex_exec_uses_linked_worktree_context(
         )
     )
     parameter = replace(
-        codex_parameter(FileAccessMode.PURE_ORACLE_READ, agent_call_cwd=linked),
+        codex_parameter(FileAccessMode.DECISION_PLAN, agent_call_cwd=linked),
         structured_output_schema_path=schema_source,
     )
 

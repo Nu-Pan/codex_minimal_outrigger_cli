@@ -63,8 +63,6 @@ def render_primary_report(
         body = _session_join_body(classification, result, logger, field_values)
     elif spec.template == "session_abandon":
         body = _session_abandon_body(classification, result, logger, field_values)
-    elif spec.template == "oracle_edit":
-        body = _oracle_edit_body(classification, result, logger, field_values)
     elif spec.template == "apply_fork":
         body = _apply_fork_body(classification, result, logger, field_values)
     elif spec.template == "run_join":
@@ -106,17 +104,7 @@ def _report_summary(
         )
     else:
         scope.append("サブコマンド固有の処理段階は未開始です。")
-    if spec.template == "oracle_edit":
-        scope.extend(
-            [
-                f"1 回目の agent call: {_field_status(fields.get('first_agent_call_status'))}",
-                f"2 回目の agent call: {_field_status(fields.get('second_agent_call_status'))}",
-            ]
-        )
-        attention.append(
-            "既存差分と今回の編集を分離していないため、差分をこの実行固有の成果として認定していません。"
-        )
-    elif spec.template == "doctor":
+    if spec.template == "doctor":
         scope.append(f"doctor preprocess: {_stage_status(logger, classification)}")
         for name, label in (
             ("material_validation", "検索用コンポーネントの検証"),
@@ -444,14 +432,6 @@ def _path_code_span(path: Path) -> str:
     """元の出力 path の backtick も保持して参照として示す。"""
     # report 内の他の一行表示と同じ区切りを使う。
     return inline_code(safe_text(path.resolve(strict=False)))
-
-
-def oracle_edit_statuses(logger: SubcommandLogger) -> dict[str, object]:
-    """Codex event から 1 回目・2 回目の編集 agent call の実行状況を確定する。"""
-    return {
-        "first_agent_call_status": _agent_call_status(logger, "oracle edit first"),
-        "second_agent_call_status": _agent_call_status(logger, "oracle edit second"),
-    }
 
 
 def feedback_statuses(logger: SubcommandLogger) -> dict[str, object]:
@@ -902,31 +882,13 @@ def _session_abandon_body(
     ]
 
 
-def _oracle_edit_body(
-    classification: TerminalClassification,
-    result: TerminalResult,
-    logger: SubcommandLogger,
-    fields: dict[str, object],
-) -> list[str]:
-    """oracle edit の二つの agent call 状態を描画する。"""
-    return [
-        "## agent call",
-        f"- first agent call: `{_field_status(fields.get('first_agent_call_status'))}`",
-        "- second agent call: "
-        f"`{_field_status(fields.get('second_agent_call_status'))}`",
-        "## 編集結果",
-        "- oracle file の編集結果は agent call log と差分を参照してください。",
-        *_standard_tail(classification, result, logger),
-    ]
-
-
 def _apply_fork_body(
     classification: TerminalClassification,
     result: TerminalResult,
     logger: SubcommandLogger,
     fields: dict[str, object],
 ) -> list[str]:
-    """realization apply の run、差分、Codex、feedback を描画する。"""
+    """decision apply の run、差分、Codex、feedback を描画する。"""
     return [
         "## run",
         f"- run kind: `{_field_status(fields.get('run_kind'))}`",
@@ -1149,31 +1111,6 @@ def _log_lines(logger: SubcommandLogger) -> list[str]:
             f"- Codex call ({purpose}, {status}): `{_inline_text(Path(call_path))}`"
         )
     return lines
-
-
-def _agent_call_status(logger: SubcommandLogger, purpose: str) -> str:
-    """指定 purpose の event と開始 step から四状態を返す。"""
-    matching = [
-        event
-        for event in logger.codex_call_records()
-        if event.get("purpose") == purpose
-    ]
-    if any(event.get("status") == "succeeded" for event in matching):
-        return "succeeded"
-    failure_statuses = {
-        "failed",
-        "output_correction_failed",
-        "structured_output_validation_failed",
-    }
-    if any(event.get("status") in failure_statuses for event in matching):
-        return "failed"
-    pass_number = 1 if purpose.endswith("first") else 2
-    step_fragment = f"{pass_number} 回目の編集 agent call"
-    if matching or any(
-        step_fragment in step.description for step in logger.step_timings
-    ):
-        return "started"
-    return "not_started"
 
 
 def _inline_text(value: object) -> str:

@@ -15,7 +15,7 @@ from reference.request_builder.basic import FileAccessMode
 
 
 @pytest.mark.parametrize("cmoc_basic_instruction", [False, True])
-@pytest.mark.parametrize("mode", [FileAccessMode.NO_POLICY, FileAccessMode.READONLY])
+@pytest.mark.parametrize("mode", [FileAccessMode.SPEC_WRITE, FileAccessMode.READONLY])
 def test_fundamental_policy_is_always_included_once(
     cli_repository: Path, cmoc_basic_instruction: bool, mode: FileAccessMode
 ) -> None:

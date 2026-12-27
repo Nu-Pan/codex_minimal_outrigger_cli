@@ -4,7 +4,7 @@
 および cleanup の相互参照を同じ integrity boundary で検証する。state transition を
 複数 module へ分散させると、異常終了時に確定前後の state を混在させるため一箇所に保つ。
 
-対応する oracle file:
+対応する仕様:
 
 - `{{work-root}}/spec/app_spec/feedback_observation.md`
 - `{{work-root}}/spec/app_spec/feedback_state.md`
@@ -29,6 +29,7 @@ from typing import Any
 
 from jsonschema.exceptions import SchemaError
 from jsonschema.protocols import Validator
+from reference.request_builder.basic import FileAccessMode
 
 from .runtime_errors import CmocError
 from .runtime_feedback_store import (
@@ -43,6 +44,7 @@ from .runtime_feedback_store import (
     parse_rfc3339,
     reporter_input_validation_errors,
     sha256_bytes,
+    structured_output_subject,
     uuid7_prefixed,
     write_immutable_bytes,
     write_immutable_json,
@@ -199,6 +201,14 @@ def _is_machine_canonical_key(value: str, rule_id: str | None = None) -> bool:
     if rule_id is not None and key_rule_id != rule_id:
         return False
     contract = _MACHINE_RULE_CONTRACTS.get(key_rule_id)
+    if (
+        key_rule_id == "codex.structured_output_validation_exhausted.v1"
+        and subject_type == "agent_call_kind_and_task"
+    ):
+        return normalized_subject_id in {
+            "realization_edit/decision_apply",
+            "realization_edit/realization_refactor",
+        }
     if contract is None or subject_type != contract[2] or not normalized_subject_id:
         return False
     if key_rule_id != "feedback.reporter_unavailable.v1":
@@ -318,14 +328,17 @@ def validate_observation_envelope(
     if isinstance(context, dict) and isinstance(fingerprints, list):
         repo_value = context.get("repo_root")
         if isinstance(repo_value, str) and Path(repo_value).is_absolute():
-            repo_path = Path(os.path.abspath(repo_value))
+            roots = [Path(os.path.abspath(repo_value))]
+            work_root = context.get("work_root")
+            if isinstance(work_root, str) and Path(work_root).is_absolute():
+                roots.append(Path(os.path.abspath(work_root)))
             for index, fingerprint in enumerate(fingerprints):
                 if not isinstance(fingerprint, dict):
                     continue
                 normalized = fingerprint.get("normalized_path")
                 if isinstance(normalized, str):
                     candidate = Path(os.path.abspath(normalized))
-                    if candidate != repo_path and repo_path not in candidate.parents:
+                    if not any(candidate.is_relative_to(root) for root in roots):
                         errors.append(
                             f"/evidence_fingerprints/{index}/normalized_path: outside repo"
                         )
@@ -383,8 +396,14 @@ def _validate_observation_context(context: _JsonObject) -> list[str]:
             "codex_call_id",
             "codex_session_id",
             "log_paths",
-        },
+        }
+        | ({"file_access_mode"} if "file_access_mode" in context else set()),
     )
+    if "file_access_mode" in context:
+        try:
+            FileAccessMode(context["file_access_mode"])
+        except (TypeError, ValueError):
+            errors.append("/context/file_access_mode: unsupported value")
     # path と必須 context は空文字を含め string 型として検査する。
     for name in (
         "repo_root",
@@ -596,6 +615,19 @@ def _validate_machine_observation(observation: _JsonObject) -> list[str]:
             errors.append("/source_event/event_type: does not match rule")
         if payload.get("category") != expected_category:
             errors.append("/payload/category: does not match rule")
+        if (
+            isinstance(event_fields, dict)
+            and event_fields.get("agent_call_kind") == "realization_edit"
+            and rule_id_value == "codex.structured_output_validation_exhausted.v1"
+        ):
+            context = observation.get("context")
+            subject = structured_output_subject(
+                "realization_edit",
+                context.get("subcommand") if isinstance(context, dict) else None,
+            )
+            if subject is None or payload.get("normalized_subject_id") != subject[1]:
+                errors.append("/payload/normalized_subject_id: inconsistent task")
+            expected_subject = "agent_call_kind_and_task"
         if payload.get("subject_type") != expected_subject:
             errors.append("/payload/subject_type: does not match rule")
         if isinstance(event_fields, dict):
@@ -624,7 +656,10 @@ def _validate_machine_rule_fields(
     agent_call_kind = event_fields.get("agent_call_kind")
     if not isinstance(agent_call_kind, str) or not agent_call_kind:
         errors.append("/payload/event_fields/agent_call_kind: expected string")
-    if payload.get("normalized_subject_id") != agent_call_kind:
+    if (
+        agent_call_kind != "realization_edit"
+        and payload.get("normalized_subject_id") != agent_call_kind
+    ):
         errors.append("/payload/normalized_subject_id: does not match event")
     schema_sha = event_fields.get("schema_sha256")
     if not isinstance(schema_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", schema_sha):
@@ -2380,7 +2415,7 @@ def _validate_report_cut_checkpoint(
 
 @lru_cache(maxsize=1)
 def _normalization_validator() -> Validator:
-    """oracle schema から normalization output 検査用 validator を構築する。"""
+    """reference schema から normalization output 検査用 validator を構築する。"""
     # schema と validator を一緒に再利用し、checkpoint ごとの再構築を避ける。
     try:
         schema_text = (
@@ -2413,7 +2448,7 @@ def _normalization_validator() -> Validator:
 
 
 def _normalization_output_matches_schema(output: dict[str, Any]) -> bool:
-    """normalization output が oracle schema に適合するかを返す。"""
+    """normalization output が reference schema に適合するかを返す。"""
     return _normalization_validator().is_valid(output)
 
 

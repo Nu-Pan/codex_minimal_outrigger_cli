@@ -13,7 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 from _git_support import RUN_BRANCH, SESSION_BRANCH, SESSION_ID
-from _request_builder_support import oracle_schema_path
+from _request_builder_support import reference_schema_path
 from test_feedback import (
     _assert_hash_verified_state_snapshot,
     _context,
@@ -171,6 +171,7 @@ def feedback_run(tmp_path, monkeypatch, feedback_remediation_request_stub):
         "run_git",
         lambda *_args, **_kwargs: SimpleNamespace(stdout="", returncode=0),
     )
+    monkeypatch.setattr(remediation, "current_branch", lambda _root: context.run_branch)
     monkeypatch.setattr(remediation, "head_commit", lambda _root: harness.head)
     monkeypatch.setattr(remediation, "require_clean_worktree", lambda *_args: None)
     monkeypatch.setattr(remediation, "worktree_change_paths", changed)
@@ -739,7 +740,7 @@ def test_remediation_state_validation_rechecks_schema_and_value(
     schema_directory = tmp_path / "schema"
     schema_directory.mkdir()
     schema_path = schema_directory / "remediate_issue.json"
-    schema_text = oracle_schema_path(
+    schema_text = reference_schema_path(
         "feedback", "report", "remediate_issue.json"
     ).read_text(encoding="utf-8")
     original_files = run_state.resources.files

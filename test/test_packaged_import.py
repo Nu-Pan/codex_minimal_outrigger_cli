@@ -1,6 +1,6 @@
 """packaged layout と import 境界を検証する。
 
-分割根拠: {{work-root}}/spec/app_spec/cmoc_basic_instruction.md の
+分割根拠: {{work-root}}/spec/app_spec/file_roles.md の
 「realization file を扱う判断基準」
 """
 
@@ -173,8 +173,14 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
             "from reference.request_builder.decision.apply.launch_exec import "
             "build_decision_apply_spec_request, "
             "build_decision_apply_realization_request; "
-            "assert callable(build_decision_apply_spec_request); "
-            "assert callable(build_decision_apply_realization_request); "
+            "import json; "
+            "(Path.cwd()/'linked').mkdir(); "
+            "path_model._resolve_git_worktree_roots = lambda cwd: (cwd, Path.cwd()); "
+            "spec = build_decision_apply_spec_request('base','end',Path.cwd()/'linked'); "
+            "realization = build_decision_apply_realization_request('base','end',Path.cwd()/'linked'); "
+            "assert spec.structured_output_schema_path == realization.structured_output_schema_path; "
+            "assert set(json.loads(spec.structured_output_schema_path.read_text())['required']) == {'status','report'}; "
+            "path_model._resolve_git_worktree_roots = lambda start_path=None: (Path.cwd(), Path.cwd()); "
             "from reference.mcp.decision_validation import "
             "VALIDATION_MCP_SERVER, VALIDATION_TOOL_NAME; "
             "from reference.request_builder.decision.format import "

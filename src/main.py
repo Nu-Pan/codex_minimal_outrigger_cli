@@ -180,12 +180,12 @@ app = typer.Typer(
     rich_markup_mode=None,
 )
 session_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
-oracle_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
+decision_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
 realization_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
 run_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
 feedback_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
 app.add_typer(session_app, name="session")
-app.add_typer(oracle_app, name="oracle")
+app.add_typer(decision_app, name="decision")
 app.add_typer(realization_app, name="realization")
 app.add_typer(run_app, name="run")
 app.add_typer(feedback_app, name="feedback")
@@ -239,27 +239,20 @@ def session_abandon() -> None:
     cmoc_session_abandon_impl()
 
 
-@oracle_app.command("edit")
-def oracle_edit() -> None:
-    """oracle file を main worktree の 2 回の Codex exec で編集する CLI 入口。"""
-    # {{work-root}}/spec/app_spec/sub_command/oracle_edit.md
-    from sub_commands.oracle.edit import cmoc_oracle_edit_impl
-
-    cmoc_oracle_edit_impl()
-
-
-@oracle_app.command("investigation")
+@decision_app.command("plan")
 def decision_plan() -> None:
-    """oracle file の read-only 調査 TUI を起動する CLI 入口。"""
-    from sub_commands.oracle.investigation import cmoc_decision_plan_impl
+    """decision の形式を確認・修正し、調査と編集案の相談を開始する。"""
+    # {{work-root}}/spec/app_spec/sub_command/decision_plan.md
+    from sub_commands.decision.plan import cmoc_decision_plan_impl
 
     cmoc_decision_plan_impl()
 
 
-@realization_app.command("apply")
+@decision_app.command("apply")
 def decision_apply() -> None:
-    """oracle 差分へ追従する realization run を開始する CLI 入口。"""
-    from sub_commands.realization.apply import cmoc_decision_apply_impl
+    """決定の変更を spec に同期し、realization に反映する。"""
+    # {{work-root}}/spec/app_spec/sub_command/decision_apply.md
+    from sub_commands.decision.apply import cmoc_decision_apply_impl
 
     cmoc_decision_apply_impl()
 

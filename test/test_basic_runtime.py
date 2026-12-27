@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-import reference.other.path_model as oracle_path_model
+import reference.other.path_model as reference_path_model
 from _git_support import (
     RUN_BRANCH,
     RUN_ID,
@@ -91,9 +91,9 @@ def test_make_repo_ignores_global_git_config(
     hook.chmod(0o755)
     template = tmp_path / "git-template"
     template.mkdir()
-    (template / ".gitignore").write_text("README.md\noracle/spec.md\n")
+    (template / ".gitignore").write_text("README.md\nreference/spec.md\n")
     global_ignore = tmp_path / "gitignore"
-    global_ignore.write_text("README.md\noracle/spec.md\n")
+    global_ignore.write_text("README.md\nreference/spec.md\n")
     global_config = tmp_path / "gitconfig"
     global_config.write_text(
         f"[commit]\n\tgpgsign = true\n[core]\n\thooksPath = {hooks}\n"
@@ -108,7 +108,7 @@ def test_make_repo_ignores_global_git_config(
         root, "ls-tree", "-r", "--name-only", "HEAD"
     ).stdout.splitlines() == [
         "README.md",
-        "oracle/spec.md",
+        "reference/spec.md",
     ]
 
 
@@ -246,14 +246,14 @@ def test_agent_call_path_contexts_are_parallel_and_call_scoped(
 
     # 同じ root の再探索を防ぎ、suffix の正規化も検査済みの root から行う。
     run_root_scans = 0
-    original_resolve_run_root = oracle_path_model.resolve_run_root
+    original_resolve_run_root = reference_path_model.resolve_run_root
 
     def record_run_root_scan(*args, **kwargs):
         nonlocal run_root_scans
         run_root_scans += 1
         return original_resolve_run_root(*args, **kwargs)
 
-    monkeypatch.setattr(oracle_path_model, "resolve_run_root", record_run_root_scan)
+    monkeypatch.setattr(reference_path_model, "resolve_run_root", record_run_root_scan)
     monkeypatch.chdir(root)
     (linked / "alias").symlink_to(root, target_is_directory=True)
     for source, expected in (
@@ -618,6 +618,6 @@ def test_remove_worktree_rejects_noncanonical_run_ids(
     with pytest.raises(CmocError, match="cmoc 管理外の worktree"):
         remove_worktree(root, target)
     assert target.is_dir()
-    assert not any(
-        args[:2] == ["worktree", "list"] for args in git_queries
-    ), git_queries
+    assert not any(args[:2] == ["worktree", "list"] for args in git_queries), (
+        git_queries
+    )

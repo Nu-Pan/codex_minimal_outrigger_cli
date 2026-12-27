@@ -20,7 +20,7 @@ def resolve_real_path(
     source: RootPathPlaceHolder | str | Path,
     path_context: AgentCallPathContext | None = None,
 ) -> Path:
-    """oracle resolver を使い、run-root が最寄りの linked worktree と一致するか確認する。"""
+    """reference resolver を使い、run-root が最寄りの linked worktree と一致するか確認する。"""
     if not _uses_run_root_placeholder(source):
         return _resolve_real_path(source, path_context)
 

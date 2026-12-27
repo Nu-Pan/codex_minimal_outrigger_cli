@@ -50,6 +50,7 @@ from commons.runtime_codex_exec import run_codex_exec
 from commons.runtime_config import config_from_dict, config_to_dict
 from commons.runtime_errors import CmocError
 from commons.runtime_feedback import FeedbackInvocation
+from commons.runtime_feedback_state import validate_observation_envelope
 from commons.runtime_feedback_store import iter_observation_paths
 from commons.runtime_git import WorktreeSnapshot
 from commons.runtime_logging import SubcommandLogger
@@ -117,6 +118,14 @@ def assert_launch(call, config, parameter):
             selected.model_provider
         ].settings
     }
+    assert (
+        override["mcp_servers"]["cmoc_decision_validation"]["enabled"]
+        == parameter.enable_decision_validation_mcp
+    )
+    assert (
+        override["mcp_servers"]["cmoc_document_search"]["enabled"]
+        == parameter.enable_document_search_mcp
+    )
     assert override["mcp_servers"]["cmoc_feedback"]["enabled"] == (
         parameter.enable_feedback_reporting
     )
@@ -278,7 +287,7 @@ def test_shared_structured_output_failures_keep_feedback_kind_and_call_ids(
     monkeypatch,
     unchanged_artifacts,
 ):
-    """異なる builder の受理失敗を共通種別で分類し、各実行の ID は分ける。"""
+    """共通設定の異なる作業を分け、用途不明の記録や feedback 自身は集計しない。"""
     # 分類と ID の検査には Git 読み取り結果だけを渡し、repository の複製を省く。
     # 実 HEAD の取得は test_feedback.py の machine_detector_observation_id_is_idempotent、
     # 後続 event の HEAD 更新は machine_detector_masks_secret_in_event_values_and_keys に残す。
@@ -286,13 +295,12 @@ def test_shared_structured_output_failures_keep_feedback_kind_and_call_ids(
     monkeypatch.setattr("commons.runtime_feedback.current_branch", lambda _root: "main")
     monkeypatch.setattr("commons.runtime_feedback.head_commit", lambda _root: "a" * 40)
     logger = SubcommandLogger(root, "settings test")
-    invocation = FeedbackInvocation(root, root, "settings test", logger)
     calls = script_codex_calls(monkeypatch, [(0, SUCCESS, "{}")] * 6)
-    # schema のある 2 種だけを構築し、使わない prompt の描画と Git 探索を省く。
+    # 共有設定を使っても、要求する出力と再発判定の作業は異なる。
     run = root / "run"
     parameters = [
+        build_decision_apply_realization_request("base", "head", run),
         build_realization_refactor_request(run / "src.py", run),
-        build_feedback_issue_remediation_request('{"issue_id":"issue"}', run),
     ]
     for parameter in parameters:
         with pytest.raises(CmocError, match="Structured Output"):
@@ -311,13 +319,23 @@ def test_shared_structured_output_failures_keep_feedback_kind_and_call_ids(
     # test_feedback_store.py、実同期との結合は test_feedback.py の
     # repairs_sequential_waves_and_preserves_late_intake に残す。
     monkeypatch.setattr("os.fsync", lambda _fd: None)
-    for event in diagnostics:
-        invocation.detect_event(event, logger.path)
+    for command, event in zip(
+        ("decision apply", "realization refactor"), diagnostics, strict=True
+    ):
+        FeedbackInvocation(root, root, command, logger).detect_event(event, logger.path)
+    for ignored in ("settings test", "feedback report"):
+        FeedbackInvocation(root, root, ignored, logger).detect_event(
+            diagnostics[0], logger.path
+        )
     observations = [
         json.loads(path.read_text()) for path in iter_observation_paths(root)
     ]
     assert len(observations) == 2
+    for item in observations:
+        assert validate_observation_envelope(item) == []
+        assert item["payload"]["subject_type"] == "agent_call_kind_and_task"
     assert {item["payload"]["normalized_subject_id"] for item in observations} == {
-        "realization_edit"
+        "realization_edit/decision_apply",
+        "realization_edit/realization_refactor",
     }
     assert len(calls) == 6

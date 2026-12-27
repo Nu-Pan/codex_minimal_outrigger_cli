@@ -47,9 +47,7 @@ def _change_session_after_seal(root, monkeypatch, *, conflict):
         assert "sealed_feedback_result" not in parameter.prompt
         assert "封印済み結果を維持する統合" not in parameter.prompt
         (parameter.agent_call_cwd / "README.md").write_text("integrated repair\n")
-        result = _fake_result(root, {})
-        result.output_text = "content verified"
-        return result
+        return _fake_result(root, {"status": "resolved", "report": "content verified"})
 
     monkeypatch.setattr(remediation, "_seal", change)
     monkeypatch.setattr(runtime_merge_conflict, "run_codex_exec", resolve)

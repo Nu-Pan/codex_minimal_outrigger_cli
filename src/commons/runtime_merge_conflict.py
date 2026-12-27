@@ -10,6 +10,7 @@ from reference.request_builder.basic import AgentCallParameter
 from .runtime_codex import run_codex_exec
 from .runtime_errors import CmocError
 from .runtime_git import (
+    file_role,
     run_git,
     status_path_statuses,
 )
@@ -40,6 +41,7 @@ def resolve_merge_conflicts(
     before_commit: Callable[[], None] | None = None,
     record_result: Callable[[dict[str, Any]], None] | None = None,
     sync_managed_entries: bool = True,
+    verify_documents: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """内容を agent に委ね、refactor state と全変更を merge commit に収める。"""
     # report 用の初期一覧を受け取った場合は、同じ index を再照会しない。
@@ -68,11 +70,14 @@ def resolve_merge_conflicts(
         output = (codex_exec or run_codex_exec)(
             parameter, root=repo_root(root), purpose=purpose
         )
-        report = getattr(output, "output_text", "")
+        # 成否を自由文から推測せず、検証済み schema の status を受け取る。
+        status = output.output_json["status"]
+        report = output.output_json["report"]
+        result["resolution_status"] = status
         result["agent_report"] = report
         log = getattr(output, "call_log_path", None)
         result["call_log"] = str(log) if log is not None else None
-        # 自由文は報告用に保存する。call の終了と Git の機械検査を区別する。
+        # call の終了と Git の機械検査を区別する。
         result["agent_status"] = "completed"
         if record_result is not None:
             record_result(result)
@@ -89,17 +94,30 @@ def resolve_merge_conflicts(
             for path in before.keys() | after.keys()
             if before.get(path) != after.get(path)
         }
-        # 付随編集の観測は report 用。受理条件は下記正本の検証境界に従う。
-        # {{work-root}}/spec/app_spec/codex_common_rule.md の「agent call の差分検証」
         result["incidental_paths"] = sorted(changed)
         if record_result is not None:
             record_result(result)
+        if status != "resolved":
+            raise CmocError("未解決の競合があります。", [], report)
+        # 統合で既に存在した session 由来の差分とは分け、agent の編集だけを判定する。
+        forbidden = sorted(
+            path
+            for path in changed | set(content_conflicts)
+            if file_role(root, root / path) not in {"spec", "realization"}
+            or (root / path).is_symlink()
+        )
+        if forbidden:
+            raise CmocError(
+                "競合解消で編集禁止対象が変更されました。", [], "\n".join(forbidden)
+            )
     if refactor_relative in managed:
         merge_refactor_states(
             root, ("HEAD", "MERGE_HEAD"), sync_entries=sync_managed_entries
         )
     run_git(["add", "-A"], root)
-    _check_staged_merge(root)
+    check_staged_merge(root)
+    if verify_documents is not None:
+        verify_documents()
     run_git(["commit", "--no-edit"], root)
     return result
 
@@ -113,8 +131,11 @@ def _status_snapshot(
         root, untracked_all=True, include_rename_sources=True
     ):
         name = path.relative_to(root).as_posix()
-        # 初期競合は付随編集の報告対象外。内容検査は staging 後の marker 検査が担う。
-        if name in initial_conflicts:
+        # 管理物だけは初期競合でも agent が編集していないことを確かめる。
+        if name in initial_conflicts and file_role(root, path) in {
+            "spec",
+            "realization",
+        }:
             continue
         if path.is_symlink():
             content = str(path.readlink()).encode()
@@ -123,13 +144,13 @@ def _status_snapshot(
         else:
             content = None
         snapshot[name] = (
-            status,
+            f"{status}:{path.lstat().st_mode}" if content is not None else status,
             hashlib.sha256(content).hexdigest() if content is not None else None,
         )
     return snapshot
 
 
-def _check_staged_merge(root: Path) -> None:
+def check_staged_merge(root: Path) -> None:
     """同じ index 一覧から未統合 entry と regular text の残存 marker を拒否する。"""
     # rename を削除・追加に分け、status と path の二項を NUL 区切りで取得する。
     fields = run_git(

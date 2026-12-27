@@ -143,7 +143,7 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
     )
     parameter = AgentCallParameter(
         "realization_edit",
-        FileAccessMode.PURE_ORACLE_READ,
+        FileAccessMode.DECISION_PLAN,
         "prompt",
         None,
         root,
@@ -239,7 +239,7 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
         assert log["model_provider"] == base_call_config.model_provider
         assert log["model"] == base_call_config.model
         assert log["reasoning_effort"] == base_call_config.reasoning_effort
-        assert log["file_access_mode"] == "pure_oracle_read"
+        assert log["file_access_mode"] == "decision_plan"
     initial_log = next(log for log in main_logs if "resume" not in log["argv"])
     resume_log = next(log for log in main_logs if "resume" in log["argv"])
     resume_entry = next((path, log) for path, log in main_entries if log is resume_log)
@@ -361,7 +361,7 @@ def test_quota_probe_uses_canonical_complete_prompt(
     root = quota_prompt_root
     base = AgentCallParameter(
         agent_call_kind="realization_edit",
-        file_access_mode=FileAccessMode.REPO_WRITE,
+        file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         prompt="base",
         structured_output_schema_path=None,
         agent_call_cwd=root,
@@ -570,7 +570,9 @@ def test_parallel_quota_calls_share_probe_result(
         kind = (
             "resume"
             if "resume" in argv
-            else "probe" if prompt == probe_prompt else "initial"
+            else "probe"
+            if prompt == probe_prompt
+            else "initial"
         )
         with calls_lock:
             calls.append((kind, argv))

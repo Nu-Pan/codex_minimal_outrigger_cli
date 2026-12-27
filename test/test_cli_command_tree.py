@@ -1,9 +1,8 @@
-"""oracle 変更後の公開 CLI leaf 集合を固定する。
+"""decision 方式の公開 CLI leaf 集合を固定する。
 
 正本仕様:
 - {{work-root}}/spec/app_spec/sub_command/doctor.md
 - {{work-root}}/spec/app_spec/sub_command/tui.md
-- {{work-root}}/spec/app_spec/sub_command/oracle_edit.md
 - {{work-root}}/spec/app_spec/sub_command/decision_plan.md
 - {{work-root}}/spec/app_spec/sub_command/decision_apply.md
 - {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
@@ -58,15 +57,14 @@ def _leaves(
     }
 
 
-def test_public_cli_leaf_commands_match_oracle(cli_command: click.Command) -> None:
+def test_public_cli_leaf_commands_match_spec(cli_command: click.Command) -> None:
     """公開 CLI の末端 command 集合が正本の列挙と一致することを確認する。"""
     assert _leaves(cli_command) == {
         ("doctor",),
         ("feedback", "report"),
         ("feedback", "close"),
-        ("oracle", "edit"),
-        ("oracle", "investigation"),
-        ("realization", "apply"),
+        ("decision", "plan"),
+        ("decision", "apply"),
         ("realization", "refactor"),
         ("run", "abandon"),
         ("run", "join"),
@@ -96,12 +94,13 @@ def test_help_renders_without_typer_click_compatibility_error(
 
     rendered = cli_command.get_help(context)
 
-    assert "oracle" in rendered
+    assert "decision" in rendered
+    assert "oracle" not in rendered
     assert "realization" in rendered
     assert "run" in rendered
 
     runner = CliRunner()
-    for command_path in (("oracle", "edit"), ("run", "join")):
+    for command_path in (("decision", "apply"), ("run", "join")):
         result = runner.invoke(cli_command, [*command_path, "--help"])
         assert result.exit_code == 0, result.output
 
@@ -116,10 +115,11 @@ def test_removed_realization_fork_entry_is_rejected_without_runtime(
     """旧 fork を alias にせず、help と実行の双方を新しい末端に揃える。"""
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
-    help_result = runner.invoke(cli_command, ["realization", workload, "--help"])
+    group = "decision" if workload == "apply" else "realization"
+    help_result = runner.invoke(cli_command, [group, workload, "--help"])
     assert help_result.exit_code == 0
     assert "fork" not in help_result.output
-    removed = runner.invoke(cli_command, ["realization", workload, "fork"])
+    removed = runner.invoke(cli_command, [group, workload, "fork"])
     assert removed.exit_code != 0
     assert "fork" in removed.output
     assert not (tmp_path / ".cmoc").exists()

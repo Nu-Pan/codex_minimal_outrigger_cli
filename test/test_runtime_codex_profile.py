@@ -163,7 +163,11 @@ def test_codex_overrides_reject_unknown_file_access_mode() -> None:
         build_codex_override_args(parameter, CmocConfig())
 
 
-def test_search_mcp_rejects_external_transport_collision(
+@pytest.mark.parametrize(
+    "server_name", ["cmoc_document_search", "cmoc_decision_validation"]
+)
+def test_reserved_mcp_rejects_external_transport_collision(
+    server_name: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -176,10 +180,16 @@ def test_search_mcp_rejects_external_transport_collision(
     )
     parameter = replace(
         codex_parameter(FileAccessMode.READONLY, agent_call_cwd=tmp_path),
-        enable_document_search_mcp=True,
+        enable_document_search_mcp=server_name == "cmoc_document_search",
+        enable_decision_validation_mcp=server_name == "cmoc_decision_validation",
     )
-    argv = ["codex", *build_codex_override_args(parameter, CmocConfig())]
-    server = codex_override_config(argv)["mcp_servers"]["cmoc_document_search"]
+    argv = [
+        "codex",
+        *build_codex_override_args(
+            parameter, CmocConfig(), validation_record_path=tmp_path / "record.json"
+        ),
+    ]
+    server = codex_override_config(argv)["mcp_servers"][server_name]
     assert server["env"]["PYTHONPATH"].split(os.pathsep) == [
         str(Path(__file__).resolve().parents[1] / "src"),
         str(Path(__file__).resolve().parents[1] / "reference/src"),
@@ -195,7 +205,7 @@ def test_search_mcp_rejects_external_transport_collision(
             0,
             json.dumps(
                 {
-                    "name": "cmoc_document_search",
+                    "name": server_name,
                     "enabled": True,
                     "transport": {
                         "type": "streamable_http",
@@ -208,10 +218,12 @@ def test_search_mcp_rejects_external_transport_collision(
 
     monkeypatch.setattr(runtime_codex_profile.subprocess, "run", fake_run)
     with pytest.raises(CmocError, match="実効設定が call 固定値と一致しません"):
-        runtime_codex_profile._verify_document_search_server(argv, cwd=tmp_path, env={})
+        runtime_codex_profile._verify_mcp_server(
+            argv, server_name=server_name, cwd=tmp_path, env={}
+        )
     assert len(calls) == 1
     assert calls[0][:2] == ["codex", "--no-daemon"]
-    assert calls[0][-4:] == ["mcp", "get", "cmoc_document_search", "--json"]
+    assert calls[0][-4:] == ["mcp", "get", server_name, "--json"]
 
 
 def test_feedback_call_context_values_are_not_written_to_codex_argv(
@@ -247,7 +259,9 @@ def test_feedback_call_context_values_are_not_written_to_codex_argv(
 def test_codex_overrides_enable_editor_input_handoff_only_when_selected() -> None:
     """選択済み call だけに ガイド取得と上書きの optional MCP を注入する。"""
     parameter = replace(
-        codex_parameter(FileAccessMode.REPO_WRITE, agent_call_cwd=Path.cwd()),
+        codex_parameter(
+            FileAccessMode.SPEC_AND_REALIZATION_WRITE, agent_call_cwd=Path.cwd()
+        ),
         enable_editor_input_handoff_mcp=True,
     )
 

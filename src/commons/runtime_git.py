@@ -1,11 +1,11 @@
 """Git repository の状態・worktree・path 分類を扱う共通境界。
 
 この file は 16,000 文字を超えるが、Git command、branch/worktree、ignore、
-oracle/realization file の分類は、同じ repository path・Git index・安全性の不変条件を
+四区分の file の分類は、同じ repository path・Git index・安全性の不変条件を
 共有する一つの境界である。分割すると、path の正規化と Git 状態検証を各 module で
 重複して追う必要が生じるため、現状は Git 境界として一箇所に保つ。
 
-根拠: {{work-root}}/spec/app_spec/cmoc_basic_instruction.md の
+根拠: {{work-root}}/spec/app_spec/file_roles.md の
 「realization file を扱う判断基準」
 """
 
@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Callable, Literal, NamedTuple
 
 from .runtime_errors import CmocError
 from .runtime_ids import is_common_id
@@ -52,7 +52,18 @@ _FILE_INVENTORY_EXCLUDED_ROOT_NAMES = frozenset(
     {".git", ".agents", ".codex", ".cmoc", "memo"}
 )
 _FILE_INVENTORY_EXCLUDED_FILE_NAMES = frozenset({"AGENTS.md"})
-_FileClassification = Literal["oracle", "realization"]
+type FileRole = Literal["decision", "reference", "spec", "realization"]
+
+
+class FileInventory(NamedTuple):
+    """同じ走査で確定した四区分の絶対パスを保持する。"""
+
+    decision: list[Path]
+    reference: list[Path]
+    spec: list[Path]
+    realization: list[Path]
+
+
 _GIT_PATH_QUERY_ARGS = frozenset(
     {
         ("rev-parse", "--path-format=absolute", "--git-common-dir"),
@@ -653,7 +664,7 @@ def _global_git_ignore_paths(root: Path) -> list[Path]:
             if line:
                 path = Path(line)
                 resolved = path if path.is_absolute() else root / path
-                # {{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md
+                # {{work-root}}/spec/app_spec/file_enumeration.md
                 # の
                 # 「Git ignore 判定の性能不変条件」
                 # 同じ ignore source の検証結果を一度の列挙内で再利用する。
@@ -711,7 +722,7 @@ def _validate_global_git_ignore_path(path: Path) -> None:
 
 def _git_ignore_error(command: list[str], result: CommandResult) -> CmocError:
     """check-ignore の判定不能を分類エラーへ変換する。"""
-    # {{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md
+    # {{work-root}}/spec/app_spec/file_enumeration.md
     # の「分類結果」
     # file の分類条件を満たすか不明なまま、ignore されていない扱いにしてはならない。
     return CmocError(
@@ -889,9 +900,9 @@ def is_git_ignored(root: Path, path: Path) -> bool:
 
 def is_untracked_git_ignored(root: Path, path: Path) -> bool:
     """未追跡 path が owning repository の通常 ignore 判定に一致するか返す。"""
-    # {{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md
+    # {{work-root}}/spec/app_spec/file_enumeration.md
     # の「分類結果」
-    # oracle/realization file の定義は通常の git check-ignore 挙動を使う。
+    # 四区分の file の定義は通常の git check-ignore 挙動を使う。
     # ignore pattern に一致しても、追跡済み file は対象に残す。
     candidate = path if path.is_absolute() else root / path
     repository = _repository_context_for_path(root, candidate)
@@ -909,10 +920,10 @@ def _is_untracked_git_ignored_in_repository(repository: Path, candidate: Path) -
 
 def enumerate_cmoc_basic_instruction_files(
     root: Path,
-) -> tuple[list[Path], list[Path]]:
-    """work root の oracle file と realization file を一括列挙する。
+) -> FileInventory:
+    """work root の四区分の file を一括列挙する。
 
-    根拠: {{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md
+    根拠: {{work-root}}/spec/app_spec/file_enumeration.md
     の「分類結果」
     """
     # 常時対象外 root と検証済み Git metadata だけを事前 pruning し、ignored
@@ -945,15 +956,12 @@ def enumerate_cmoc_basic_instruction_files(
             included.append(candidate)
 
     # Git 判定後の regular file を repository path だけで分類する。
-    oracle_files: list[Path] = []
-    realization_files: list[Path] = []
-    for candidate in included:
-        classification = _file_classification(work_root, candidate)
-        if classification == "oracle":
-            oracle_files.append(candidate)
-        elif classification == "realization":
-            realization_files.append(candidate)
-    return sorted(oracle_files), sorted(realization_files)
+    inventory = FileInventory([], [], [], [])
+    for candidate in sorted(included):
+        role = file_role(work_root, candidate)
+        if role is not None:
+            getattr(inventory, role).append(candidate)
+    return inventory
 
 
 def _collect_file_inventory_candidates(
@@ -1070,7 +1078,7 @@ def _repository_context_for_path(
     if ".." in relative_candidate.parts:
         return None
 
-    # {{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md
+    # {{work-root}}/spec/app_spec/file_enumeration.md
     # の「traversal と事前 pruning」
     # symlink の親を通る path は参照先を repository context や分類へ混入させるため、
     # 最終 component の symlink path だけを扱う ignore 判定と区別して拒否する。
@@ -1158,8 +1166,8 @@ def _batch_untracked_git_ignored(repository: Path, candidates: list[Path]) -> se
     return ignored
 
 
-def _file_classification(root: Path, candidate: Path) -> _FileClassification | None:
-    """対象外条件適用後の repository path を oracle/realization に分類する。"""
+def file_role(root: Path, candidate: Path) -> FileRole | None:
+    """対象外条件適用後の repository path を四区分に分類する。"""
     try:
         relative = candidate.absolute().relative_to(root.absolute())
     except ValueError:
@@ -1170,8 +1178,15 @@ def _file_classification(root: Path, candidate: Path) -> _FileClassification | N
         or candidate.name in _FILE_INVENTORY_EXCLUDED_FILE_NAMES
     ):
         return None
-    if relative.parts[0] == "oracle":
-        return "oracle"
+    # 各区分の root と同名の通常ファイルは配下のファイルではない。
+    if len(relative.parts) > 1:
+        if relative.parts[0] == "reference":
+            return "reference"
+        if relative.name.endswith(".md"):
+            if relative.parts[0] == "decision":
+                return "decision"
+            if relative.parts[0] == "spec":
+                return "spec"
     if relative.parts[0] in _FILE_INVENTORY_EXCLUDED_ROOT_NAMES:
         return None
     return "realization"
@@ -1197,9 +1212,9 @@ def _path_exists_without_following_symlinks(path: Path) -> bool:
 
 
 def _file_inventory_error(path: Path, reason: str) -> CmocError:
-    """oracle/realization file 列挙の path 種別エラーを構築する。"""
+    """四区分の file 列挙の path 種別エラーを構築する。"""
     return CmocError(
-        "oracle/realization file を列挙できません。",
+        "四区分の file を列挙できません。",
         ["対象 path を directory または regular file に戻して再実行してください。"],
         f"path: {path}\nreason: {reason}",
     )
@@ -1215,25 +1230,30 @@ def is_realization_file_path(
     """repository path と Git 状態から realization file か判定する。"""
     # 単一 path も差分検査と同じ分類・tree fallback を使う。
     return bool(
-        realization_file_paths(
-            root, (path,), branch=branch, fallback_branch=fallback_branch
+        classified_file_paths(
+            root,
+            (path,),
+            {"realization"},
+            branch=branch,
+            fallback_branch=fallback_branch,
         )
     )
 
 
 @reuse_git_path_queries()
-def realization_file_paths(
+def classified_file_paths(
     root: Path,
     paths: Collection[Path],
+    roles: Collection[FileRole],
     *,
     branch: str | None = None,
     fallback_branch: str | None = None,
 ) -> set[Path]:
-    """候補の realization file を owning repository ごとに一括判定する。
+    """許可された区分の file を owning repository ごとに一括判定する。
 
     apply worktree が無い復旧経路では branch の tree を追跡状態の正本にする。
     欠落 path だけは fallback_branch も確認し、現在の file は index-aware に判定する。
-    根拠: {{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md
+    根拠: {{work-root}}/spec/app_spec/file_enumeration.md
     の「分類結果」
     """
     # path と実体の検査は省略せず、現在の regular file だけを repository 別に集める。
@@ -1244,7 +1264,7 @@ def realization_file_paths(
     worktree_checks: dict[Path, bool] = {}
     for path in dict.fromkeys(paths):
         candidate = (path if path.is_absolute() else root / path).absolute()
-        if _file_classification(work_root, candidate) != "realization":
+        if file_role(work_root, candidate) not in roles:
             continue
         repository = _repository_context_for_path(
             work_root, candidate, worktree_checks=worktree_checks
@@ -1311,21 +1331,3 @@ def _regular_tree_files(
                 if stat.S_ISREG(mode):
                     included.add(pending.pop(entry_path))
     return included
-
-
-def is_oracle_file_path(root: Path, path: Path) -> bool:
-    """repository pathと追跡状態からoracle fileに該当するか判定する。"""
-    # {{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md
-    # の「分類結果」
-    # oracle file の定義は Codex access check と apply/session の差分分類の両方から
-    # 使うため、一つの runtime helper に集約する。
-    # 列挙対象と同じく、symlink を追跡せず regular file だけを分類する。
-    candidate = path if path.is_absolute() else root / path
-    if _file_classification(root, candidate) != "oracle" or not _is_regular_file(
-        candidate
-    ):
-        return False
-    repository = _repository_context_for_path(root, candidate)
-    return repository is not None and not _is_untracked_git_ignored_in_repository(
-        repository, candidate
-    )

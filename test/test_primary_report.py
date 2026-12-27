@@ -8,7 +8,6 @@
 - {{work-root}}/spec/app_spec/sub_command/session_fork.md
 - {{work-root}}/spec/app_spec/sub_command/session_join.md
 - {{work-root}}/spec/app_spec/sub_command/session_abandon.md
-- {{work-root}}/spec/app_spec/sub_command/oracle_edit.md
 - {{work-root}}/spec/app_spec/sub_command/decision_apply.md
 - {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
 - {{work-root}}/spec/app_spec/sub_command/editing_run.md
@@ -88,11 +87,11 @@ def test_report_sections_preserve_quoted_content_and_separate_generated_headings
 def test_report_summary_preserves_symbols_in_source_and_markdown(source):
     """抜粋・要約は元の記号を保ち、Markdown として読んでも本文を欠落させない。"""
     rendered = render_report_document(
-        "cmoc oracle edit report",
+        "cmoc feedback close report",
         {
-            "command": "cmoc oracle edit",
+            "command": "cmoc feedback close",
             "execution_id": "test-execution",
-            "repo_root": "/repo/<target>&value",
+            "case_id": "/repo/<target>&value",
             "session_branch": "session",
         },
         ReportSummary("完了", (source,), (source,), (source,)),
@@ -349,13 +348,8 @@ _EARLY_ERROR_REPORTS = [
         ),
     ),
     (
-        "oracle edit",
-        "oracle_edit",
-        ("first_agent_call_status", "second_agent_call_status"),
-    ),
-    (
-        "realization apply",
-        "realization/apply",
+        "decision apply",
+        "decision/apply",
         (
             "run_kind",
             "session_branch",
@@ -455,8 +449,7 @@ _EARLY_ERROR_SECTIONS = {
         "## branch 削除と cleanup",
         "## rollback と残存資源",
     ),
-    "oracle edit": ("## agent call", "first agent call", "second agent call"),
-    "realization apply": (
+    "decision apply": (
         "## run",
         "## 追従差分と Codex result",
         "## feedback observation",
@@ -536,11 +529,6 @@ def test_early_error_saves_command_specific_primary_report(
     assert "診断用サブコマンドログ" in rendered
     for section in _EARLY_ERROR_SECTIONS[command_name]:
         assert section in rendered
-    if command_name == "oracle edit":
-        assert 'first_agent_call_status: "not_started"' in information
-        assert 'second_agent_call_status: "not_started"' in information
-        assert "入力未確定" in report_section(rendered, "元の指示")
-        assert "入力未確定" in rendered.split("## 元の指示", 1)[0]
     if command_name == "realization refactor":
         assert 'completion_reason: "error"' in information
         assert "## Current fork" in rendered
@@ -552,11 +540,13 @@ def test_early_error_saves_command_specific_primary_report(
         assert "## Refactor state" not in rendered
         assert "investigation_required" not in rendered
         assert "## Change summary" in rendered
-    if command_name == "realization apply":
+    if command_name == "decision apply":
         assert 'completion_reason: "error"' in information
         assert "feedback_observation_count: 0" in information
         assert "feedback_observations: []" in information
-        assert "commit 範囲: 未確定 → 未確定" in report_section(rendered, "元の指示")
+        assert "比較始点: 未確定 / run 分岐点: 未確定" in report_section(
+            rendered, "元の指示"
+        )
     if command_name == "feedback report":
         assert "feedback publication または active state ではありません" in rendered
 

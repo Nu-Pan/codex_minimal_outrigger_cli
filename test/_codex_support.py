@@ -1,3 +1,5 @@
+import json
+import os
 import subprocess
 import tomllib
 from pathlib import Path
@@ -16,6 +18,30 @@ class FakeCodexResult:
     def __init__(self, output_json: object | None = None) -> None:
         """structured outputの検証対象を初期化する。"""
         self.output_json = output_json
+
+
+def call_decision_validation(argv: list[str]) -> dict:
+    """Fake Codex に渡された設定で実際の検証 MCP に接続する。"""
+    server = codex_override_config(argv)["mcp_servers"]["cmoc_decision_validation"]
+    assert server["enabled"] and server["required"]
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "validate", "arguments": {}},
+    }
+    reply = subprocess.run(
+        [server["command"], *server["args"]],
+        cwd=server["cwd"],
+        env={**os.environ, **server["env"]},
+        input=json.dumps(request) + "\n",
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    result = json.loads(reply.stdout)["result"]
+    assert not result["isError"]
+    return result["structuredContent"]
 
 
 def setup_codex_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

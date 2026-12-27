@@ -1,4 +1,4 @@
-"""`cmoc oracle investigation` の CLI 起動条件を検証する。
+"""`cmoc decision plan` の CLI 起動条件を検証する。
 
 根拠:
 - {{work-root}}/spec/app_spec/sub_command/decision_plan.md
@@ -14,7 +14,7 @@ import reference.other.path_model as path_model_module
 from _cli_support import runner
 
 import commons.runtime_cli as runtime_cli_module
-import sub_commands.oracle.investigation as investigation_module
+import sub_commands.decision.plan as plan_module
 from basic.acp import AgentCallParameter, FileAccessMode
 from commons.runtime_logging import current_subcommand_logger
 from config.cmoc_config import CmocConfig
@@ -38,7 +38,7 @@ def test_decision_plan_has_no_session_precondition(
         path_model_module, "_resolve_git_worktree_roots", resolve_test_roots
     )
     config = CmocConfig(num_parallel=3)
-    instruction = "oracle の根拠を調査する"
+    instruction = "reference の根拠を調査する"
     later_editor_content = "確定後に人間が再編集した本文"
     input_path: Path
     editor_calls: list[tuple[Path, str]] = []
@@ -46,7 +46,7 @@ def test_decision_plan_has_no_session_precondition(
     events: list[str] = []
 
     # 修復・索引同期は test_doctor_cli.py、共通 CLI との結合は test_cli_tui.py に残す。
-    # ここでは investigation 固有の呼び出し先・順序を検証し、履歴作成を省く。
+    # ここでは plan 固有の呼び出し先・順序を検証し、履歴作成を省く。
     def record_run_doctor_preprocess(target_root: Path) -> None:
         """CLI invocation 内の doctor 呼び出し先と順序を記録する。"""
         assert target_root == root
@@ -66,19 +66,19 @@ def test_decision_plan_has_no_session_precondition(
         events.append("load-config")
         return config
 
-    real_build_parameter = investigation_module.build_decision_plan_request
+    real_build_parameter = plan_module.build_decision_plan_request
 
     def record_build_parameter(
         user_instruction: str,
     ) -> AgentCallParameter:
         """skeleton 用と実行用の builder 呼び出しを記録する。"""
         assert user_instruction in (
-            investigation_module.ORIGINAL_PROMPT_PLACEHOLDER,
+            plan_module.ORIGINAL_PROMPT_PLACEHOLDER,
             instruction,
         )
         events.append(
             "build-skeleton"
-            if user_instruction == investigation_module.ORIGINAL_PROMPT_PLACEHOLDER
+            if user_instruction == plan_module.ORIGINAL_PROMPT_PLACEHOLDER
             else "build-parameter"
         )
         parameter = real_build_parameter(user_instruction)
@@ -123,26 +123,26 @@ def test_decision_plan_has_no_session_precondition(
     # 実 ignore の main/linked 境界は test_cli_tui.py、失敗条件は test_runtime_git_ignore.py に残す。
     # ここでは doctor 後、入力予約前の呼び出し先と順序を検証する。
     monkeypatch.setattr(
-        investigation_module,
+        plan_module,
         "ensure_prompt_editor_roots_ignored",
         record_editor_roots_ignored,
     )
     monkeypatch.setattr(
-        investigation_module,
+        plan_module,
         "build_decision_plan_request",
         record_build_parameter,
     )
     monkeypatch.setattr(
-        investigation_module,
+        plan_module,
         "edit_prompt_editor_input",
         fake_edit_prompt_editor_input,
     )
     monkeypatch.setattr(
-        investigation_module,
+        plan_module,
         "collect_prompt_editor_input",
         fake_collect_prompt_editor_input,
     )
-    monkeypatch.setattr(investigation_module, "load_config", record_load_config)
+    monkeypatch.setattr(plan_module, "load_config", record_load_config)
     calls: list[tuple[AgentCallParameter, dict[str, object]]] = []
 
     def fake_run_codex_tui(
@@ -154,14 +154,26 @@ def test_decision_plan_has_no_session_precondition(
         calls.append((parameter, kwargs))
 
     monkeypatch.setattr(
-        investigation_module,
+        plan_module,
         "run_codex_tui",
         fake_run_codex_tui,
     )
 
+    def format_request(parameter, **kwargs):
+        assert parameter.agent_call_cwd == root
+        assert parameter.enable_decision_validation_mcp
+        assert instruction not in parameter.prompt
+        events.append("format")
+
+    monkeypatch.setattr(plan_module, "run_codex_exec", format_request)
+    monkeypatch.setattr(
+        plan_module,
+        "require_decision_validation",
+        lambda *args: events.append("validated"),
+    )
     result = runner.invoke(
         app,
-        ["oracle", "investigation"],
+        ["decision", "plan"],
         catch_exceptions=False,
     )
 
@@ -172,6 +184,9 @@ def test_decision_plan_has_no_session_precondition(
         "build-skeleton",
         "editor",
         "collect",
+        "load-config",
+        "format",
+        "validated",
         "build-parameter",
         "load-config",
         "tui",
@@ -181,32 +196,30 @@ def test_decision_plan_has_no_session_precondition(
     assert editor_calls[0][0] == input_path
     complete_prompt_skeleton = editor_calls[0][1]
     assert complete_prompt_skeleton == built_parameters[0].prompt
-    assert "# file access policy (pure_oracle_read)" in complete_prompt_skeleton
+    assert "# file access policy (decision_plan)" in complete_prompt_skeleton
     objective = complete_prompt_skeleton.split('<cmoc_block id="objective">', 1)[
         1
     ].split("</cmoc_block>", 1)[0]
     assert "# task" in objective
-    assert "要求する事項を調査し、結果を回答する" in objective
-    assert "# scope" in objective
-    assert "`{{work-root}}/oracle` ツリー内の関連する oracle file を根拠" in (objective)
-    assert "# completion criteria" in objective
-    assert "調査結果がユーザーへ回答されている" in objective
-    assert "根拠となる oracle file を回答から特定できる" in objective
-    assert "# non-goals" not in objective
+    assert "編集プランを提案する" in objective
+    assert "編集の要否や提案を見直す" in objective
+    assert "仕様から実装の現状や不具合の有無を断定しない" in objective
+    assert "decision, reference, spec の現在の原文" in objective
+    assert "実装の調査" in objective
     assert len(calls) == 1
     parameter, kwargs = calls[0]
     assert parameter is built_parameters[1]
-    assert parameter.file_access_mode == FileAccessMode.PURE_ORACLE_READ
+    assert parameter.file_access_mode == FileAccessMode.DECISION_PLAN
     assert parameter.structured_output_schema_path is None
     assert parameter.agent_call_cwd == root.resolve()
     assert parameter.enable_editor_input_handoff_mcp is True
     assert parameter.enable_document_search_mcp is True
     assert kwargs["root"] == root
     assert kwargs["config"] is config
-    assert kwargs["purpose"] == "oracle investigation"
+    assert kwargs["purpose"] == "decision plan"
     complete_prompt = parameter.prompt
-    assert "# oracle investigation policy" not in complete_prompt
-    assert "# oracle policy" in complete_prompt
+    assert not parameter.enable_decision_validation_mcp
+    assert "# reference policy" in complete_prompt
     assert "# routing policy" in complete_prompt
     assert "# editor input handoff" in complete_prompt
     assert instruction in complete_prompt

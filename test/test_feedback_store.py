@@ -4,7 +4,7 @@
 実 fsync との結合は、並行保存の正常系と test_feedback.py の
 collector 受理・後続 wave の publication 検査に残す。
 
-対応する oracle file:
+対応する仕様:
 
 - `{{work-root}}/spec/app_spec/feedback_state.md`
 - `{{work-root}}/spec/app_spec/feedback_observation.md`

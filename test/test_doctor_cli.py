@@ -13,7 +13,7 @@ lock・CLI/config・Git index はテスト観点としては分かれるが、�
 
 正本仕様:
 - `{{work-root}}/spec/app_spec/doctor_preprocess.md`
-- `{{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md`
+- `{{work-root}}/spec/app_spec/file_enumeration.md`
 - `{{work-root}}/spec/app_spec/sub_command/doctor.md`
 - `{{work-root}}/spec/app_spec/sub_command/realization_refactor.md`
 - `{{work-root}}/reference/src/reference/other/cmoc_config.py`
@@ -58,7 +58,7 @@ pytestmark = pytest.mark.usefixtures(
     "feedback_without_transport", "nonpersistent_execution_ids"
 )
 
-_WORK_DIRECTORIES = ("spec", "reference/src", "reference/test", "src", "test")
+_WORK_DIRECTORIES = ("decision", "reference", "spec")
 
 
 @pytest.fixture(scope="module")
@@ -191,7 +191,7 @@ def test_refactor_preprocess_interruption_preserves_user_changes(
     run_git(root, "add", ".gitignore")
     ignore.write_text(ignore.read_text() + "# unstaged by user\n")
     (root / ".agents/.gitkeep").unlink()
-    for relative in ("reference/test", "src", "test"):
+    for relative in ("decision", "reference", "spec"):
         (root / relative).rmdir()
     before = run_git(root, "diff", "--binary").stdout
     staged = run_git(root, "diff", "--cached", "--binary").stdout
@@ -209,7 +209,7 @@ def test_refactor_preprocess_interruption_preserves_user_changes(
     assert run_git(root, "diff", "--binary").stdout == before
     assert run_git(root, "diff", "--cached", "--binary").stdout == staged
     assert all(
-        not (root / relative).exists() for relative in ("reference/test", "src", "test")
+        not (root / relative).exists() for relative in ("decision", "reference", "spec")
     )
     report = terminal_primary_report(result).read_text()
     assert 'completion_reason: "user_interruption"' in report
@@ -382,7 +382,7 @@ def test_doctor_preprocess_repairs_git_state(
         ".cmoc/gt/config.json"
     )
     config = json.loads(config_path.read_text())
-    assert config["codex"]["num_try_falv_recovery"] == 1
+    assert "num_try_falv_recovery" not in config["codex"]
     assert config["codex"]["model_providers"] == {"openai": {"settings": {}}}
     assert run_git(root, "ls-files", "--", ".cmoc/gu").stdout.strip() == ""
     assert (
@@ -404,7 +404,7 @@ def test_doctor_preprocess_repairs_git_state(
     )
     state_path = root / ".cmoc" / "gt" / "realization" / "refactor" / "state.json"
     state = json.loads(state_path.read_text())
-    assert set(state) == {".gitignore", "README.md", "oracle/spec.md"}
+    assert set(state) == {".gitignore", "README.md", "reference/spec.md"}
     assert all(
         entry
         == {
@@ -413,7 +413,13 @@ def test_doctor_preprocess_repairs_git_state(
         for entry in state.values()
     )
     assert all((root / relative).is_dir() for relative in _WORK_DIRECTORIES)
-    assert all(not list((root / relative).iterdir()) for relative in _WORK_DIRECTORIES)
+    assert all(
+        not list((root / relative).iterdir()) for relative in ("spec", "decision")
+    )
+    assert not any(
+        (root / relative).exists()
+        for relative in ("src", "test", "reference/src", "reference/test")
+    )
 
 
 @pytest.mark.parametrize("explicit_doctor", [False, True])
@@ -425,7 +431,7 @@ def test_doctor_preprocess_restores_empty_work_directories(
     # 修復済みの管理 file だけ用意し、配置先を作るための doctor 全体を重ねない。
     # 初期内容を最初の commit に揃え、参照しない空 commit を準備しない。
     root = cli_repository
-    preserved = root / "src/kept.txt"
+    preserved = root / "reference/kept.txt"
     preserved.parent.mkdir()
     preserved.write_text("kept content\n")
     (root / ".gitignore").write_text("/.cmoc/gu/\n")
@@ -434,7 +440,7 @@ def test_doctor_preprocess_restores_empty_work_directories(
     gitkeep.write_text("")
     seed_search_config(root)
     doctor_module.sync_refactor_state(root)
-    run_git(root, "add", ".gitignore", ".agents", ".cmoc/gt", "src")
+    run_git(root, "add", ".gitignore", ".agents", ".cmoc/gt", "reference")
     run_git(root, "commit", "-m", "prepare management files and kept content")
     head_before = run_git(root, "rev-parse", "HEAD").stdout
     preserved_before = (preserved.stat().st_ino, preserved.stat().st_mtime_ns)
@@ -453,7 +459,7 @@ def test_doctor_preprocess_restores_empty_work_directories(
     assert all(
         not list((root / relative).iterdir())
         for relative in _WORK_DIRECTORIES
-        if relative != "src"
+        if relative != "reference"
     )
     assert preserved.read_text() == "kept content\n"
     assert (preserved.stat().st_ino, preserved.stat().st_mtime_ns) == preserved_before
@@ -482,11 +488,11 @@ def test_doctor_preprocess_restores_empty_work_directories(
         "S .agents/.gitkeep\n"
     )
     assert run_git(root, "ls-files", "--", *_WORK_DIRECTORIES).stdout.splitlines() == [
-        "src/kept.txt"
+        "reference/kept.txt"
     ]
 
 
-@pytest.mark.parametrize("relative", ["oracle", *_WORK_DIRECTORIES])
+@pytest.mark.parametrize("relative", _WORK_DIRECTORIES)
 def test_work_directory_collisions_preserve_content_and_report_target(
     tmp_path, relative
 ):
@@ -503,10 +509,7 @@ def test_work_directory_collisions_preserve_content_and_report_target(
     assert collision.read_text() == "keep collision\n"
     assert "作業用配置先" in exc_info.value.summary
     assert f"work-root: {root}" in exc_info.value.detail
-    assert (
-        f"path: {root / ('spec' if relative == 'oracle' else relative)}"
-        in exc_info.value.detail
-    )
+    assert f"path: {root / relative}" in exc_info.value.detail
     assert "reason:" in exc_info.value.detail
     assert "退避" in exc_info.value.next_actions[0]
 
@@ -514,7 +517,7 @@ def test_work_directory_collisions_preserve_content_and_report_target(
 def test_work_directory_validation_does_not_repair_missing_paths(tmp_path):
     """最終検証で失われた配置先を発見し、検証だけの呼び出しでは補完しない。"""
     ensure_work_directories(tmp_path)
-    missing = tmp_path / "reference/test"
+    missing = tmp_path / "reference"
     missing.rmdir()
 
     with pytest.raises(CmocError) as exc_info:
@@ -532,8 +535,8 @@ def test_preprocess_rejects_work_directory_collisions(
     """通常起動と明示 doctor は衝突を診断して終了し、Git 状態を変更しない。"""
     # 全配置先の拒否は helper のケースに残し、両入口との結合だけを実 Git で確かめる。
     root = committed_repository
-    collision = root / "reference/test"
-    collision.parent.mkdir(parents=True)
+    collision = root / "reference"
+    collision.parent.mkdir(parents=True, exist_ok=True)
     collision.write_text("keep collision\n")
     head_before = run_git(root, "rev-parse", "HEAD").stdout
     branch_before = run_git(root, "branch", "--show-current").stdout
@@ -559,7 +562,7 @@ def test_preprocess_reports_work_directory_permission_failure(
     """作成できない配置先を具体的に診断し、必須条件の失敗を伝える。"""
     # 作成失敗は index 修復より前に発生するため、Git root だけを用意する。
     root = cli_repository
-    blocked = root / "reference/test"
+    blocked = root / "reference"
     original_mkdir = Path.mkdir
 
     def deny_target(path, *args, **kwargs):
@@ -588,8 +591,7 @@ def test_doctor_rechecks_work_directories_after_repair_commit(
     hooks.mkdir()
     hook = hooks / "pre-commit"
     hook.write_text(
-        "#!/bin/sh\nset -eu\nrmdir reference/test\n"
-        "printf 'late collision\\n' > reference/test\n"
+        "#!/bin/sh\nset -eu\nrmdir reference\nprintf 'late collision\\n' > reference\n"
     )
     hook.chmod(0o755)
     run_git(root, "config", "core.hooksPath", str(hooks))
@@ -598,11 +600,11 @@ def test_doctor_rechecks_work_directories_after_repair_commit(
     result = runner.invoke(app, ["doctor"], catch_exceptions=False)
 
     assert result.exit_code == 1
-    assert (root / "reference/test").read_text() == "late collision\n"
+    assert (root / "reference").read_text() == "late collision\n"
     report = terminal_primary_report(result).read_text()
     assert "作業用配置先" in report
     assert f"work-root: {root}" in report
-    assert f"path: {root / 'reference/test'}" in report
+    assert f"path: {root / 'reference'}" in report
 
 
 def test_doctor_sync_preserves_user_changes_and_correlates_logs_and_reports(
@@ -615,7 +617,6 @@ def test_doctor_sync_preserves_user_changes_and_correlates_logs_and_reports(
     expected_config = config_to_dict(CmocConfig())
     expected_config["num_parallel"] = 3
     expected_config["codex"]["model_providers"]["custom"] = {"settings": {}}
-    expected_config["codex"]["num_try_falv_recovery"] = 4
     expected_config["codex"]["agent_calls"]["build_tui_request"] = {
         "model_provider": "custom",
         "model": "CUSTOM",
@@ -1115,7 +1116,7 @@ def test_doctor_repairs_missing_index_without_dropping_tracked_files(
     doctor_module.run_doctor_preprocess(root, explicit_doctor=True)
 
     tracked = set(run_git(root, "ls-files").stdout.splitlines())
-    assert {"README.md", "oracle/spec.md"} <= tracked
+    assert {"README.md", "reference/spec.md"} <= tracked
     assert run_git(root, "status", "--short").stdout == ""
 
 
@@ -1129,7 +1130,7 @@ def test_doctor_preserves_preexisting_index_flags_and_intent_to_add(
     root = initial_repository
     flagged_paths = {
         "README.md": "--assume-unchanged",
-        "oracle/spec.md": "--skip-worktree",
+        "reference/spec.md": "--skip-worktree",
     }
     for relative, flag in flagged_paths.items():
         run_git(root, "update-index", flag, relative)

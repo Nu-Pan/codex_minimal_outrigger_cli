@@ -89,8 +89,7 @@ NONINTERACTIVE_SCENARIO_COMMANDS = {
     ("doctor",),
     ("feedback", "report"),
     ("feedback", "close"),
-    ("oracle", "edit"),
-    ("realization", "apply"),
+    ("decision", "apply"),
     ("realization", "refactor"),
     ("run", "abandon"),
     ("run", "join"),
@@ -101,7 +100,7 @@ NONINTERACTIVE_SCENARIO_COMMANDS = {
 
 TUI_SCENARIOS = (
     (("tui",), "tui codex"),
-    (("oracle", "investigation"), "oracle investigation"),
+    (("decision", "plan"), "decision plan"),
 )
 
 RESUME_COMMAND = ("resume",)
@@ -314,13 +313,13 @@ def isolated_cmoc_installation(tmp_path_factory: pytest.TempPathFactory) -> Path
         return installation
     parent = tmp_path_factory.mktemp("cmoc-installation")
     installation = make_repo(parent)
-    for directory in ("src", "oracle", "bin"):
+    for directory in ("src", "reference", "bin"):
         shutil.copytree(
             _WORK_ROOT / directory, installation / directory, dirs_exist_ok=True
         )
     shutil.copy2(_WORK_ROOT / "pyproject.toml", installation / "pyproject.toml")
     (installation / ".venv").symlink_to(Path(sys.executable).parents[1])
-    run_git(installation, "add", "src", "oracle", "bin", "pyproject.toml")
+    run_git(installation, "add", "src", "reference", "bin", "pyproject.toml")
     run_git(installation, "commit", "-m", "isolated cmoc installation")
     return installation
 
@@ -526,7 +525,10 @@ def _assert_real_codex_call(path: Path, *, tui: bool = False) -> dict[str, objec
         assert "--enable" not in argv
     assert override["model_reasoning_effort"] == call_config.reasoning_effort
     search_server = override["mcp_servers"]["cmoc_document_search"]
+    validation = override["mcp_servers"]["cmoc_decision_validation"]
+    assert validation["enabled"] is (agent_call_kind == "build_decision_format_request")
     if agent_call_kind in {
+        "build_decision_format_request",
         "build_primary_report_review_request",
         "build_quota_availability_probe_request",
     }:
@@ -931,59 +933,6 @@ def test_all_noninteractive_leaf_commands_use_production_process_paths(
     session_branch = current_branch(root)
     assert session_branch.startswith("cmoc/session/")
 
-    # {{work-root}}/spec/app_spec/sub_command/oracle_edit.md
-    # oracle edit は同じ入力の編集を独立した exec agent call で直列実行する。
-    _state_path, oracle_edit_state_before = _load_session_state(root, session_branch)
-    oracle_edit_calls_before = _codex_call_logs(root)
-    oracle_edit_result = run_production("oracle", "edit")
-    oracle_edit_calls = _codex_call_logs(root) - oracle_edit_calls_before
-    oracle_edit_payloads: dict[str, list[dict[str, object]]] = {}
-    for call_path in sorted(oracle_edit_calls):
-        payload = _assert_real_codex_call(call_path)
-        purpose = str(payload["purpose"])
-        oracle_edit_payloads.setdefault(purpose, []).append(payload)
-    assert "oracle edit first" in oracle_edit_payloads
-    assert "oracle edit second" in oracle_edit_payloads
-    first_payload = oracle_edit_payloads["oracle edit first"][0]
-    second_payload = oracle_edit_payloads["oracle edit second"][0]
-    assert first_payload["agent_call_id"] != second_payload["agent_call_id"]
-    assert "resume" not in first_payload["argv"]
-    assert "resume" not in second_payload["argv"]
-
-    # 各 agent call の stdin に直接渡した完全 prompt 本文を追跡する。
-    first_prompt = Path(str(first_payload["prompt_log_path"])).read_text()
-    assert EDITOR_PROMPT.strip() in first_prompt
-    assert "{{original-prompt-here}}" not in first_prompt
-    second_prompt = Path(str(second_payload["prompt_log_path"])).read_text()
-    assert EDITOR_PROMPT.strip() in second_prompt
-    assert second_prompt == first_prompt
-    for key in (
-        "agent_call_kind",
-        "model_provider",
-        "model",
-        "reasoning_effort",
-        "cwd",
-    ):
-        assert first_payload[key] == second_payload[key]
-    for key in ("codex_call_id", "prompt_log_path", "stdout_log_path", "output_path"):
-        assert first_payload[key] != second_payload[key]
-    session_ids = []
-    for payload in (first_payload, second_payload):
-        events = Path(str(payload["stdout_log_path"])).read_text().splitlines()
-        session_ids.append(
-            next(
-                event["thread_id"]
-                for line in events
-                if (event := json.loads(line)).get("type") == "thread.started"
-            )
-        )
-    assert session_ids[0] != session_ids[1]
-    _state_path, oracle_edit_state_after = _load_session_state(root, session_branch)
-    assert oracle_edit_state_after == oracle_edit_state_before
-    assert oracle_edit_result.stdout.count("# 完了: cmoc oracle edit") == 1
-    assert "- result:" not in oracle_edit_result.stdout
-    assert "- completion_reason:" not in oracle_edit_result.stdout
-
     feedback_report_dir = root / ".cmoc" / "gu" / "report" / "feedback"
     feedback_reports = set(feedback_report_dir.rglob("*.md"))
     # 先行する実推論が受理した pending observation があれば remediation call が
@@ -1095,7 +1044,7 @@ def test_all_noninteractive_leaf_commands_use_production_process_paths(
     # {{work-root}}/spec/app_spec/sub_command/editing_run.md
     # workload の正常終了は、同じ invocation での取り込みと回収まで含む。
     for command, kind in [
-        (("realization", "apply"), "decision_apply"),
+        (("decision", "apply"), "decision_apply"),
         (("realization", "refactor"), "realization_refactor"),
     ]:
         before_calls = _codex_call_logs(root)
@@ -1259,6 +1208,15 @@ def test_tui_leaf_commands_and_resume_use_real_codex_response_over_production_pt
     assert len(tui_calls) == 1
     tui_payload = _assert_real_codex_call(next(iter(tui_calls)), tui=True)
     assert tui_payload["purpose"] == tui_purpose
+    if command == ("decision", "plan"):
+        (format_call,) = (
+            path
+            for path in exec_calls
+            if json.loads(path.read_text())["agent_call_kind"]
+            == "build_decision_format_request"
+        )
+        _assert_real_codex_call(format_call)
+        exec_calls.remove(format_call)
     assert len(exec_calls) == 1
     initial_payload = _assert_real_codex_call(next(iter(exec_calls)))
     assert initial_payload["agent_call_kind"] == tui_payload["agent_call_kind"]

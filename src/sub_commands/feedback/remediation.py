@@ -494,6 +494,9 @@ def _remediation_output_issues(
 
     if result.get("issue_id") != identity:
         mismatch("issue_id", identity, result.get("issue_id"))
+    if "error" in result:
+        # 作業失敗には変更パスの申告も判定結果の検証も要求しない。
+        return tuple(issues)
     paths = result.get("changed_paths")
     if not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
         return tuple(issues)
@@ -599,6 +602,8 @@ def _remediate_issue(
         ) -> tuple[StructuredOutputValidationIssue, ...]:
             """runtime が算出した論理 call の net 差分を照合する。"""
             issues = _remediation_output_issues(output, changed, identity)
+            if "error" in output["result"]:
+                return issues
             if (
                 recheck
                 and recheck["cycle_states"]
@@ -636,6 +641,20 @@ def _remediate_issue(
             != 0
         ):
             raise _failure("feedback remediation agent が Git index を変更しました。")
+        value = result.output_json
+        if not report._structured_output_matches_schema(value, schema):
+            raise _failure("feedback remediation output が schema と一致しません。")
+        if "error" in value["result"]:
+            failure = value["result"]
+            if failure["issue_id"] != identity:
+                raise _failure("feedback の作業失敗報告の issue ID が一致しません。")
+            logger = current_subcommand_logger()
+            if logger is not None:
+                logger.event("feedback_issue_failed", result=failure)
+            raise _failure(
+                "feedback issue の作業を完了できませんでした。",
+                detail=json.dumps(failure, ensure_ascii=False),
+            )
         actual = worktree_change_paths(
             context.run_worktree, include_rename_sources=True
         )
@@ -644,12 +663,10 @@ def _remediate_issue(
         )
         if unexpected:
             raise _failure(
-                "feedback remediation が realization file 以外を変更しました。",
+                "feedback remediation が spec・realization 以外を変更しました。",
                 detail="\n".join(unexpected),
             )
-        if not report._structured_output_matches_schema(
-            result.output_json, schema
-        ) or postcondition(result.output_json, frozenset(actual)):
+        if postcondition(value, frozenset(actual)):
             raise _failure(
                 "feedback remediation output と実差分または verification が一致しません。"
             )
@@ -747,6 +764,13 @@ def _remediate_issue(
             except BaseException as cleanup_error:
                 cleanup_errors.append(f"Codex child stop failed: {cleanup_error!r}")
             try:
+                if (
+                    cleanup_errors
+                    or current_branch(context.run_worktree) != context.run_branch
+                ):
+                    raise _failure(
+                        "書き込み元の停止と run branch の帰属を確認できません。"
+                    )
                 # checkpoint が durable になる前の commit は未確定なので、
                 # 処理単位の開始 HEAD まで戻す。
                 run_git(["reset", "--hard", before], context.run_worktree)

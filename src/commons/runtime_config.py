@@ -237,7 +237,6 @@ def config_to_dict(config: CmocConfig) -> dict[str, Any]:
         "codex": {
             "model_providers": model_providers,
             "agent_calls": agent_calls,
-            "num_try_falv_recovery": _config_int(config.codex.num_try_falv_recovery),
         },
         "document_search": search_data,
     }
@@ -388,7 +387,6 @@ def _config_from_dict(
             codex=CmocConfigCodex(
                 model_providers=model_providers,
                 agent_calls=agent_calls,
-                num_try_falv_recovery=_config_int(codex_data["num_try_falv_recovery"]),
             ),
         )
     except (RecursionError, TypeError, ValueError) as exc:

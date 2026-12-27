@@ -74,7 +74,11 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
     assert parameter.prompt is not None
     assert parameter.agent_call_kind == "build_merge_conflict_resolution_request"
     assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
-    assert parameter.structured_output_schema_path is None
+    from _request_builder_support import reference_schema_path
+
+    assert parameter.structured_output_schema_path == reference_schema_path(
+        "common", "conflict_resolution.json"
+    )
     assert parameter.agent_call_cwd == merge_worktree.resolve()
     assert (
         f"- {{{{repo-root}}}} = {merge_worktree.parent.resolve()}" in parameter.prompt
@@ -87,7 +91,7 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
     )[0]
     assert "# task" in objective
     assert "`{{source_commit}}` を `{{target_commit}}` にマージ" in objective
-    assert "編集できる範囲で解決し、未解決の箇所を報告" in objective
+    assert "編集できる範囲で解決すること" in objective
     assert "競合解消とそれに伴う編集の対象は spec と realization に限る" in objective
     assert "共通祖先以降の変更" in objective
     assert "進行中の競合状態" in objective
@@ -130,9 +134,7 @@ def test_join_conflict_resolution_preserves_original_access_limits(
     assert prompt is not None
     assert "decision, reference は書き込み禁止" in prompt
     assert "`{{work-root}}/memo` は読み書き禁止" in prompt
-    assert "読み取りを許された範囲で対応する原文を読んで確認" in _policy(
-        prompt, "routing"
-    )
+    assert "読み取りを許された範囲で現在の原文を確認" in _policy(prompt, "routing")
     policy = _policy(prompt, "conflict resolution")
     assert "内容を読む前に、共通祖先と両 branch" in policy
     assert "進行中の競合状態と照合" in policy
@@ -179,8 +181,9 @@ def test_join_reports_unresolved_conflicts_within_read_limits(
     assert "内容と配置（削除を含む）を決めて作業ツリーに反映" in policy
     assert "staging 待ちは未解決に含めない" in policy
     assert "競合マーカーの有無や Git の index の状態だけで" in policy
-    assert "未解決の競合ごとに、該当箇所と理由を最終回答で報告" in policy
-    assert "読み取りを許され、実際に確認できた範囲で両案の違いと決めるべき点" in policy
+    schema = join_request.structured_output_schema_path.read_text()
+    assert "未解決の競合ごとに箇所と理由" in schema
+    assert "読み取りを許され、実際に確認できた範囲で両案の違いと決めるべき点" in schema
     assert "memo など読み取りの許可を確認できない対象" in policy
     assert "確認できたパス・競合状態と未解決の理由だけ" in policy
     assert "確認できない内容を推測で補ってはいけない" in policy

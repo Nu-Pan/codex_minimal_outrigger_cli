@@ -14,7 +14,7 @@ from _codex_support import (
     stub_codex_overrides,
 )
 from _git_support import init_repo, run_git
-from _request_builder_support import oracle_schema_path
+from _request_builder_support import reference_schema_path
 from reference.other.cmoc_config import DocumentSearchConfig
 
 import cmoc_runtime
@@ -365,9 +365,9 @@ def test_run_codex_exec_restores_artifacts_changed_by_correction(
     """補正 turn が変動させた成果物を初回 call 完了時へ戻して失敗する。"""
     root = cli_repository
     (root / "README.md").write_text("# repo\n")
-    (root / "oracle").mkdir()
-    (root / "oracle" / "spec.md").write_text("# spec\n")
-    run_git(root, "add", "README.md", "oracle/spec.md")
+    (root / "reference").mkdir()
+    (root / "reference" / "spec.md").write_text("# spec\n")
+    run_git(root, "add", "README.md", "reference/spec.md")
     nested = root / "nested"
     nested.mkdir()
     init_repo(nested)
@@ -384,7 +384,7 @@ def test_run_codex_exec_restores_artifacts_changed_by_correction(
             (root / "README.md").write_text("correction change\n")
             nested_file.write_text("correction-only\n")
             (root / "extra.py").write_text("correction-only\n")
-            (root / "oracle" / "spec.md").unlink()
+            (root / "reference" / "spec.md").unlink()
 
     # Git 差分取得・復元は実行し、process の入出力は schema 補正の結合に残す。
     stdout = (
@@ -444,7 +444,7 @@ def test_run_codex_exec_restores_artifacts_changed_by_correction(
     assert (root / "README.md").read_text() == "first call change\n"
     assert nested_file.read_text() == "nested initial\n"
     assert not (root / "extra.py").exists()
-    assert (root / "oracle" / "spec.md").read_text() == "# spec\n"
+    assert (root / "reference" / "spec.md").read_text() == "# spec\n"
     # 初回状態の固定、補正後の検出、復元確認を保ち、復元直前の重複取得を防ぐ。
     assert len(snapshot_reads) <= 3
     events = [json.loads(line) for line in logger.path.read_text().splitlines()]
@@ -454,7 +454,7 @@ def test_run_codex_exec_restores_artifacts_changed_by_correction(
         "output_correction_failed",
     ]
     assert (
-        "changed paths: ['README.md', 'extra.py', 'nested/tracked.txt', 'oracle/spec.md']"
+        "changed paths: ['README.md', 'extra.py', 'nested/tracked.txt', 'reference/spec.md']"
         in codex_events[-1]["error"]
     )
 
@@ -617,12 +617,12 @@ def test_run_codex_exec_rechecks_schema_source_and_each_output(
     snapshot = Mock(side_effect=AssertionError("no artifact snapshot is needed"))
     monkeypatch.setattr(runtime_codex_exec, "capture_worktree_snapshot", snapshot)
     schema = tmp_path / "schema.json"
-    schema_text = oracle_schema_path(
+    schema_text = reference_schema_path(
         "feedback", "report", "normalize_issue.json"
     ).read_text(encoding="utf-8")
     schema.write_text(schema_text, encoding="utf-8")
-    valid = {"result": {"decision": "new", "existing_issue_id": None}}
-    invalid = {"result": {"decision": "existing", "existing_issue_id": None}}
+    valid = {"existing_issue_id": None}
+    invalid = {"existing_issue_id": "invalid"}
     updated = {**valid, "new_field": None}
     calls = script_codex_calls(
         monkeypatch,

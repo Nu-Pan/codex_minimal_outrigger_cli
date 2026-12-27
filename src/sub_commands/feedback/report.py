@@ -5,7 +5,7 @@ normalization、全 candidate の verification、正常 publication、および 
 診断を一つの transaction として扱う。各段階を分散すると中断後の checkpoint 再利用と
 固定入力の対応を重複管理するため、サブコマンド固有の状態機械としてまとめる。
 
-対応する oracle file:
+対応する仕様:
 - `{{work-root}}/spec/app_spec/feedback_state.md`
 - `{{work-root}}/spec/app_spec/sub_command/feedback_report.md`
 """
@@ -873,7 +873,15 @@ def _merge_observation(
     payload = observation.get("payload")
     if isinstance(payload, dict):
         # bounded な表示用 evidence に入りきらない追加根拠も再確認を必要とする。
-        # 受付 context、時刻、hint だけの差は判定入力の差に数えない。
+        # 元の worktree と raw 消費後も、権限上限と申告された制約を別々に残す。
+        # 呼び出しごとの ID、時刻、hint は判定の差に数えない。
+        workload = {
+            key: context[key]
+            for key in ("subcommand", "agent_call_kind", "file_access_mode")
+            if isinstance(context, dict) and key in context
+        }
+        if "workload_limitation" in payload:
+            workload["workload_limitation"] = payload["workload_limitation"]
         decision_evidence = candidate.setdefault("decision_evidence", [])
         digest = sha256_bytes(
             canonical_json_bytes(
@@ -883,6 +891,7 @@ def _merge_observation(
                         for key, value in payload.items()
                         if key != "deduplication_hint"
                     },
+                    "workload": workload,
                     "fingerprints": observation.get("evidence_fingerprints", []),
                 }
             )
@@ -898,7 +907,11 @@ def _merge_observation(
             candidate["representative_evidence"] = _bounded_objects(
                 [
                     *candidate.get("representative_evidence", []),
-                    *[item for item in evidence if isinstance(item, dict)],
+                    *[
+                        dict(item, workload=workload) if workload else item
+                        for item in evidence
+                        if isinstance(item, dict)
+                    ],
                 ],
                 5,
             )
@@ -923,6 +936,17 @@ def _merge_observation(
         )
 
 
+def _observed_relative_path(context: _JsonObject, path: str) -> str:
+    """観測時の worktree を優先し、削除済みでもリポジトリ相対名へ写す。"""
+    # raw の正規化済みパスを、現在の別の worktree から再解決しない。
+    candidate = Path(path)
+    for key in ("work_root", "repo_root"):
+        root = context.get(key)
+        if isinstance(root, str) and candidate.is_relative_to(root):
+            return candidate.relative_to(root).as_posix()
+    return path
+
+
 def _observation_reference_targets(
     repo: Path, observation: _JsonObject
 ) -> list[_JsonObject]:
@@ -944,7 +968,11 @@ def _observation_reference_targets(
             evidence_path = evidence.get("path")
             if not isinstance(evidence_path, str):
                 continue
-            candidate = _repository_path(repo, fingerprints.get(index, evidence_path))
+            path = fingerprints.get(index, evidence_path)
+            context = observation.get("context")
+            if isinstance(context, dict):
+                path = _observed_relative_path(context, path)
+            candidate = _repository_path(repo, path)
             if candidate is not None:
                 targets.append(
                     {
@@ -1095,7 +1123,6 @@ def _observation_evidence_subjects(
         or not isinstance(fingerprints, list)
     ):
         return set()
-    repo_root = Path(str(context["repo_root"]))
     evidence = payload["evidence"]
     subjects: set[tuple[str, str]] = set()
     for fingerprint in fingerprints:
@@ -1115,10 +1142,7 @@ def _observation_evidence_subjects(
             evidence_item.get("kind"), str
         ):
             continue
-        try:
-            relative_path = Path(normalized_path).relative_to(repo_root).as_posix()
-        except ValueError:
-            relative_path = normalized_path
+        relative_path = _observed_relative_path(context, normalized_path)
         subjects.add((relative_path, evidence_item["kind"]))
     return subjects
 
@@ -1245,30 +1269,22 @@ def _normalize_issue_identity(
     structured_output = checkpoint.get("structured_output")
     if not isinstance(structured_output, dict):
         raise ValueError("normalization checkpoint output must be an object")
-    result_value = structured_output.get("result")
-    if not isinstance(result_value, dict):
-        raise ValueError("normalization result must be an object")
-    return (
-        str(result_value["existing_issue_id"])
-        if result_value.get("decision") == "existing"
-        else None
-    )
+    existing_id = structured_output["existing_issue_id"]
+    return str(existing_id) if existing_id is not None else None
 
 
 def _normalization_output_issues(
     output: object, allowed: set[str]
 ) -> tuple[StructuredOutputValidationIssue, ...]:
     """normalization result が入力 candidate だけを選ぶか検査する。"""
-    if not isinstance(output, dict) or not isinstance(output.get("result"), dict):
+    if not isinstance(output, dict):
         return ()
-    result = output["result"]
-    assert isinstance(result, dict)
-    existing_id = result.get("existing_issue_id")
-    if result.get("decision") == "existing" and existing_id not in allowed:
+    existing_id = output.get("existing_issue_id")
+    if isinstance(existing_id, str) and existing_id not in allowed:
         return (
             StructuredOutputValidationIssue(
                 "candidate issue ID",
-                "$.result.existing_issue_id",
+                "$.existing_issue_id",
                 f"one of {sorted(allowed)!r}",
                 repr(existing_id),
             ),

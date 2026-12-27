@@ -83,3 +83,4 @@ class CodexExecResult:
     quota_wait_sec: float = 0.0
     transient_wait_sec: float = 0.0
     quota_polls: int = 0
+    validation_record_path: Path | None = None

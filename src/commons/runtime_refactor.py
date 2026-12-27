@@ -46,7 +46,7 @@ def write_refactor_state(root: Path, state: RefactorState) -> None:
     validated = _validated_state(path, state)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        # {{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md
+        # {{work-root}}/spec/app_spec/file_enumeration.md
         # の「回帰検証」
         # JSON の ASCII escape で surrogateescape された filesystem path も UTF-8
         # の state file へ保存し、列挙結果の entry を失わないようにする。
@@ -65,7 +65,7 @@ def sync_refactor_state(
 
     Args:
         root: state と対象 file を所有する worktree。
-        sync_entries: 現在の oracle/realization file 集合と同期するか。
+        sync_entries: 現在の 四区分の file 集合と同期するか。
         investigated_target: 調査日時を更新する起点。省略時は日時を保持する。
     """
     # 中間の同期結果を書かず、日時更新を含む最終 state だけを保存する。
@@ -135,15 +135,16 @@ def _parse_state(path: Path, content: str) -> RefactorState:
 
 
 def enumerate_refactor_targets(root: Path) -> list[str]:
-    """現在存在する全 oracle file と realization file を列挙する。"""
-    # {{work-root}}/spec/app_spec/cmoc_basic_instruction_file_enumeration.md
+    """現在存在する四区分の全 file を列挙する。"""
+    # {{work-root}}/spec/app_spec/file_enumeration.md
     # の「分類結果」
     # doctor preprocess と refactor workload は、共通の full-tree 分類結果で
     # state entry を同期する。
-    oracle_files, realization_files = enumerate_cmoc_basic_instruction_files(root)
+    inventory = enumerate_cmoc_basic_instruction_files(root)
     return sorted(
         path.relative_to(root.absolute()).as_posix()
-        for path in [*oracle_files, *realization_files]
+        for files in inventory
+        for path in files
     )
 
 

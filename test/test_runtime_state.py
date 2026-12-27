@@ -17,7 +17,6 @@ from commons.runtime_state import (
     SessionState,
     active_session_for_home,
     branch_session_id,
-    load_session_part_for_branch,
     load_state_for_branch,
     run_branch_session_id,
     session_fork_lock,
@@ -257,7 +256,7 @@ def test_ready_run_requires_null_payload() -> None:
 
 
 def test_oracle_edit_is_not_a_run_kind() -> None:
-    """oracle edit を editing run kind として受け入れない。"""
+    """旧コマンド名を editing run kind として受け入れない。"""
     data = _valid_state().to_dict()
     data["run"] = {
         "state": "running",
@@ -270,43 +269,12 @@ def test_oracle_edit_is_not_a_run_kind() -> None:
         SessionState.from_dict(data)
 
 
-def test_load_session_part_does_not_validate_run_section(tmp_path: Path) -> None:
-    """session 部分の読み込みが未検証の run 部分に依存しない。"""
-    path = state_path(tmp_path, SESSION_ID)
-    path.parent.mkdir(parents=True)
-    session = SessionPart("active", "main", "abc", None)
-    path.write_text(
-        json.dumps(
-            {
-                "session": {
-                    "state": session.state,
-                    "session_home_branch": session.session_home_branch,
-                    "session_fork_commit": session.session_fork_commit,
-                    "last_joined_apply_fork_commit": None,
-                },
-                "run": {"not_inspected": True},
-            }
-        )
-    )
-
-    session_id, loaded_path, loaded = load_session_part_for_branch(
-        tmp_path, SESSION_BRANCH
-    )
-
-    assert session_id == SESSION_ID
-    assert loaded_path == path
-    assert loaded == session
-
-
 @pytest.mark.parametrize("mutation", ["missing_run", "unknown_top_level"])
-def test_load_session_part_rejects_invalid_top_level(
-    tmp_path: Path, mutation: str
-) -> None:
-    """session 部分だけを読む場合も state の top-level schema を守る。"""
+def test_load_state_rejects_invalid_top_level(tmp_path: Path, mutation: str) -> None:
+    """保存済み state の top-level schema を守る。"""
     path = state_path(tmp_path, SESSION_ID)
     path.parent.mkdir(parents=True)
     data = _valid_state().to_dict()
-    data["run"] = {"not_inspected": True}
     if mutation == "missing_run":
         del data["run"]
     else:
@@ -314,7 +282,7 @@ def test_load_session_part_rejects_invalid_top_level(
     path.write_text(json.dumps(data))
 
     with pytest.raises(CmocError) as exc_info:
-        load_session_part_for_branch(tmp_path, SESSION_BRANCH)
+        load_state_for_branch(tmp_path, SESSION_BRANCH)
 
     assert "top-level" in exc_info.value.detail
 
@@ -332,19 +300,16 @@ def test_session_state_requires_session_identity(field: str) -> None:
 
 
 @pytest.mark.parametrize("field", ["session_home_branch", "session_fork_commit"])
-def test_load_session_part_requires_session_identity(
-    tmp_path: Path, field: str
-) -> None:
-    """session 部分の読み込みでも session identity を要求する。"""
+def test_load_state_requires_session_identity(tmp_path: Path, field: str) -> None:
+    """ファイルからの読み込みでも session identity を要求する。"""
     path = state_path(tmp_path, SESSION_ID)
     path.parent.mkdir(parents=True)
     data = _valid_state().to_dict()
     data["session"][field] = None
-    data["run"] = {"not_inspected": True}
     path.write_text(json.dumps(data))
 
     with pytest.raises(CmocError) as exc_info:
-        load_session_part_for_branch(tmp_path, SESSION_BRANCH)
+        load_state_for_branch(tmp_path, SESSION_BRANCH)
 
     assert f"`session.{field}` は string" in exc_info.value.detail
 
@@ -431,8 +396,6 @@ def test_session_state_rejects_symlinked_path_without_writing_target(
     with pytest.raises(CmocError, match="session state path"):
         load_state_for_branch(tmp_path, SESSION_BRANCH)
     with pytest.raises(CmocError, match="session state path"):
-        load_session_part_for_branch(tmp_path, SESSION_BRANCH)
-    with pytest.raises(CmocError, match="session state path"):
         active_session_for_home(tmp_path, "main")
 
     if target == "existing":
@@ -455,8 +418,6 @@ def test_state_operations_reject_non_regular_path(tmp_path: Path, kind: str) -> 
         write_state(path, _valid_state())
     with pytest.raises(CmocError, match="通常の file"):
         load_state_for_branch(tmp_path, SESSION_BRANCH)
-    with pytest.raises(CmocError, match="通常の file"):
-        load_session_part_for_branch(tmp_path, SESSION_BRANCH)
 
 
 @pytest.mark.parametrize("location", ["parent", "ancestor"])
@@ -475,8 +436,6 @@ def test_state_operations_reject_non_directory_parent(
         write_state(path, _valid_state())
     with pytest.raises(CmocError, match="通常の directory"):
         load_state_for_branch(tmp_path, SESSION_BRANCH)
-    with pytest.raises(CmocError, match="通常の directory"):
-        load_session_part_for_branch(tmp_path, SESSION_BRANCH)
     with pytest.raises(CmocError, match="通常の directory"):
         active_session_for_home(tmp_path, "main")
 

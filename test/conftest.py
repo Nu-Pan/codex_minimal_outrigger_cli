@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 from _git_support import SESSION_BRANCH, SESSION_ID, current_branch, init_repo, run_git
-from _request_builder_support import oracle_schema_path
+from _request_builder_support import reference_schema_path
 from reference.mcp.editor_input_handoff.body import EditorInputHandoffSource
 
 import commons.prompt_editor_input as prompt_editor_input_module
@@ -84,14 +84,14 @@ def _prepare_run_session(
     # doctor と公開 CLI の session 作成は統合 test に残し、ここでは前提だけ作る。
     init_repo(root)
     (root / ".gitignore").write_text("/.cmoc/gu/\n")
-    for relative in ("spec", "reference/src", "reference/test", "src", "test"):
+    for relative in ("decision", "reference", "spec"):
         (root / relative).mkdir(parents=True, exist_ok=True)
     if with_content:
         # 初期内容を session fork 後に追加する履歴は利用側の検査に不要。
         # apply の比較範囲は test_decision_apply_fork_and_run_join_use_common_state で検査する。
         (root / "README.md").write_text("# repo\n")
-        (root / "oracle").mkdir()
-        (root / "oracle/spec.md").write_text("# spec\n")
+        (root / "reference").mkdir(exist_ok=True)
+        (root / "reference/spec.md").write_text("# spec\n")
     # CLI preflight が必要とする設定を正規の型で用意し、doctor 修復は本処理に残す。
     write_config(root / ".cmoc/gt/config.json", CmocConfig())
     if with_managed_files:
@@ -146,7 +146,7 @@ def ready_run_session(
 
 @pytest.fixture(scope="session")
 def _ready_content_session_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """oracle・realization の初期内容を含む履歴も一度だけ作る。"""
+    """reference・realization の初期内容を含む履歴も一度だけ作る。"""
     return _prepare_run_session(
         tmp_path_factory.mktemp("content-session-seed"), with_content=True
     )
@@ -156,7 +156,7 @@ def _ready_content_session_seed(tmp_path_factory: pytest.TempPathFactory) -> Pat
 def ready_content_session(
     tmp_path: Path, _ready_content_session_seed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Path, str, Path]:
-    """run の検査に使う oracle と realization の初期内容を用意する。"""
+    """run の検査に使う reference と realization の初期内容を用意する。"""
     return _copy_run_session(_ready_content_session_seed, tmp_path, monkeypatch)
 
 
@@ -185,7 +185,7 @@ def feedback_remediation_request_stub(monkeypatch: pytest.MonkeyPatch) -> None:
     """fake 応答の state 検査には、issue 入力・cwd・正本 schema だけを渡す。"""
     # prompt と起動設定は test_feedback.py の builder 専用ケース、実 Git と
     # remediation 呼び出しの結合は後続 wave test に残す。応答は正本 schema で検査する。
-    schema = oracle_schema_path("feedback", "report", "remediate_issue.json")
+    schema = reference_schema_path("feedback", "report", "remediate_issue.json")
     monkeypatch.setattr(
         remediation_module,
         "build_feedback_issue_remediation_request",
@@ -361,7 +361,9 @@ def document_repository(tmp_path, monkeypatch):
 
     def enumerate_documents(work_root):
         assert work_root == root
-        return sorted(docs.glob("*.md")), []
+        from commons.runtime_git import FileInventory
+
+        return FileInventory([], [], sorted(docs.glob("*.md")), [])
 
     # Git 分類・root 解決・非追跡検査は実 repository の同期・再利用 test に残す。
     # 本文・位置の再確認、索引 identity・lease・保存・検索と MCP 応答は製品経路を通す。
@@ -593,7 +595,7 @@ def real_stdio_reporter_probe(monkeypatch):
 def handoff_source(tmp_path, monkeypatch):
     """実行中の送信側 TUI に結び付いた MCP context を用意する。"""
     source = EditorInputHandoffSource(
-        "oracle investigation",
+        "decision plan",
         "exec_000002_2026-09-29_15-04",
         "cc_000011_2026-09-29_15-04",
         tmp_path / "sender.jsonl",

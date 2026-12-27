@@ -8,7 +8,7 @@ cleanup 判定は同じ EditingRunContext と lifecycle lock を共有する一�
 責務である。分割すると、run branch の不変条件と差分許可範囲を複数 file で追う必要が
 生じるため、現状は editing run lifecycle として一箇所に保つ。
 
-根拠: {{work-root}}/spec/app_spec/cmoc_basic_instruction.md の
+根拠: {{work-root}}/spec/app_spec/file_roles.md の
 「realization file を扱う判断基準」
 """
 
@@ -20,12 +20,13 @@ from pathlib import Path
 from .runtime_codex_profile import process_start_time
 from .runtime_errors import CmocError
 from .runtime_git import (
+    FileRole,
     branch_exists,
+    classified_file_paths,
     create_run_worktree,
     current_branch,
     delete_branch,
     head_commit,
-    realization_file_paths,
     remove_worktree,
     require_clean_worktree,
     require_cmoc_ignored,
@@ -424,23 +425,30 @@ def worktree_change_paths(
 def unexpected_agent_paths(
     context: EditingRunContext,
     changed_paths: Collection[str],
+    *,
+    apply_role: FileRole | None = None,
 ) -> list[str]:
-    """agent call が realization file 以外へ生じさせた差分を返す。
+    """agent call が担当区分以外へ生じさせた差分を返す。
 
     根拠: {{work-root}}/spec/app_spec/sub_command/decision_apply.md
     {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
     """
     # 同じ検査の候補を一括判定し、child 停止後の再検査へ判定結果を持ち越さない。
-    if context.kind not in {
-        "decision_apply",
-        "realization_refactor",
-        "feedback_report",
-    }:
-        return sorted(set(changed_paths))
+    roles: set[FileRole]
+    match context.kind:
+        case "decision_apply" if apply_role in {"decision", "spec", "realization"}:
+            roles = {apply_role}
+        case "realization_refactor":
+            roles = {"realization"}
+        case "feedback_report":
+            roles = {"spec", "realization"}
+        case _:
+            return sorted(set(changed_paths))
     root = context.run_worktree
-    expected = realization_file_paths(
+    expected = classified_file_paths(
         root,
         [root / path for path in changed_paths],
+        roles,
         branch=context.run_branch,
         fallback_branch=context.run_fork_commit,
     )
@@ -507,6 +515,19 @@ def unexpected_run_paths(
             for path in paths
             if not _is_refactor_state_path(context.run_worktree, path)
         }
+    if context.kind == "decision_apply":
+        # join では三つの処理単位で確定した成果の和集合を検査する。
+        root = context.run_worktree
+        expected = classified_file_paths(
+            root,
+            [root / path for path in paths],
+            {"decision", "spec", "realization"},
+            branch=context.run_branch,
+            fallback_branch=context.run_fork_commit,
+        )
+        return sorted(
+            path for path in paths if (root / path).absolute() not in expected
+        )
     return unexpected_agent_paths(context, paths)
 
 

@@ -255,6 +255,7 @@ def _run_codex_tui_process(
             codex_call_id=codex_call_id,
             codex_session_id=parameter.tui_resume_session_id,
             log_paths=[call_path],
+            file_access_mode=parameter.file_access_mode.value,
             enable_feedback_reporting=parameter.enable_feedback_reporting,
         )
         environment = feedback_call.subprocess_env(codex_subprocess_env(codex_home))
@@ -674,9 +675,9 @@ def _validated_resume_record(
         kind = record.get("tui_kind")
         builder = _BUILDERS[kind]
         command = record.get("subcommand")
-        if command not in {"tui", "oracle investigation", "resume"} or (
+        if command not in {"tui", "decision plan", "resume"} or (
             command != "resume"
-            and kind != {"tui": "tui", "oracle investigation": "decision_plan"}[command]
+            and kind != {"tui": "tui", "decision plan": "decision_plan"}[command]
         ):
             raise ValueError("subcommand and workload are inconsistent")
         if (

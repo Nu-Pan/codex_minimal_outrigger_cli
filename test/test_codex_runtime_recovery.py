@@ -243,9 +243,9 @@ def test_reason_changes_preserve_settings_session_and_work(
             config.codex.agent_calls[parameter.agent_call_kind] = CodexCallConfig(
                 "openai", "changed-model", "low"
             )
-            config.codex.model_providers["custom"].settings[
-                "base_url"
-            ] = "https://changed.invalid"
+            config.codex.model_providers["custom"].settings["base_url"] = (
+                "https://changed.invalid"
+            )
             headers["X-Test"] = "changed"
 
     calls = script_codex_calls(

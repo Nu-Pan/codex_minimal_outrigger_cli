@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .runtime_cli import start_subcommand_step
 from .runtime_doctor import run_doctor_preprocess
-from .runtime_errors import CmocError
+from .runtime_errors import CmocError, error_detail
 from .runtime_git import (
     branch_exists,
     current_branch,
@@ -193,6 +193,8 @@ def merge_run(
 
     record = join_record(context)
     if not confirm_import(record):
+        # 未取り込みの再試行だけ今回の開始状態を記録する。後処理再開時は上書きしない。
+        record.context = context
         record.target_head = session_head_before_join
     prepare_and_import(
         record,
@@ -209,7 +211,7 @@ def merge_run(
         record.hook = "none"
         if context.kind == "decision_apply":
             record.hook = "session.last_joined_apply_fork_commit preserved"
-            if context.state_before == "joinable":
+            if record.context.state_before == "joinable":
                 last_apply = context.run_fork_commit
                 record.hook = "session.last_joined_apply_fork_commit updated"
                 write_state(
@@ -678,7 +680,7 @@ def join_editing_run(
             details.update(
                 join_status="error",
                 failure_stage=phase,
-                error=repr(exc),
+                error=error_detail(exc),
                 remaining_resources=remaining_run_resources(original),
             )
             if phase == "join preconditions":
@@ -726,7 +728,7 @@ def join_editing_run(
             raise CmocError(
                 "run join または必要な後処理に失敗しました。",
                 list(actions),
-                repr(exc),
+                error_detail(exc),
                 terminal_result=TerminalResult(
                     primary_report=(
                         report

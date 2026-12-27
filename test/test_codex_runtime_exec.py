@@ -123,8 +123,8 @@ def test_run_codex_exec_injects_provider_overrides_and_keeps_invalid_utf8_output
     monkeypatch.setattr(
         path_model_module, "_resolve_git_worktree_roots", lambda _cwd: (root, root)
     )
-    (root / "oracle").mkdir()
-    # .agents の実在 path を権限設定へ注入しない検証も同じ REPO_WRITE の起動で行う。
+    (root / "reference").mkdir()
+    # .agents の実在 path を権限設定へ注入しない検証も同じ SPEC_AND_REALIZATION_WRITE の起動で行う。
     agents_file = root / ".agents" / "nested" / "instructions.md"
     agents_file.parent.mkdir(parents=True)
     agents_file.write_text("agent instructions\n")
@@ -146,7 +146,7 @@ def test_run_codex_exec_injects_provider_overrides_and_keeps_invalid_utf8_output
             "args = sys.argv[1:]",
             "output = pathlib.Path(args[args.index('--output-last-message') + 1])",
             f"output.write_bytes({output_bytes!r})",
-            "pathlib.Path('oracle/created.md').write_text('created\\n')",
+            "pathlib.Path('reference/created.md').write_text('created\\n')",
             "pathlib.Path('src').mkdir(exist_ok=True)",
             "pathlib.Path('src/created.py').write_text('created\\n')",
             "pathlib.Path('.gitignore').write_text('memo\\n')",
@@ -176,7 +176,7 @@ def test_run_codex_exec_injects_provider_overrides_and_keeps_invalid_utf8_output
         "local.provider", "local-model", "low"
     )
     parameter = replace(
-        codex_parameter(FileAccessMode.REPO_WRITE, agent_call_cwd=root),
+        codex_parameter(FileAccessMode.SPEC_AND_REALIZATION_WRITE, agent_call_cwd=root),
         agent_call_kind="test_agent_call",
         enable_feedback_reporting=False,
     )
@@ -237,7 +237,7 @@ def test_run_codex_exec_injects_provider_overrides_and_keeps_invalid_utf8_output
     assert "default_permissions" not in override_config
     assert "permissions" not in override_config
     assert all(str(agents_file.resolve()) not in arg for arg in record["args"])
-    assert (root / "oracle" / "created.md").read_text() == "created\n"
+    assert (root / "reference" / "created.md").read_text() == "created\n"
     assert (root / "src" / "created.py").read_text() == "created\n"
     assert (root / ".gitignore").read_text() == "memo\n"
     _assert_no_codex_home_config(codex_home)

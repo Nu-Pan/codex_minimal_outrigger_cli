@@ -23,6 +23,7 @@ from unittest.mock import call as mock_call
 import pytest
 from _cli_support import runner, terminal_primary_report
 from _codex_support import (
+    call_decision_validation,
     codex_arg_value,
     codex_override_config,
     script_codex_calls,
@@ -56,12 +57,13 @@ import commons.runtime_run_join_state as join_state_module
 import commons.runtime_run_lifecycle as lifecycle_module
 import commons.runtime_run_report as run_report_module
 import commons.runtime_state as runtime_state_module
-import sub_commands.realization.apply as apply_module
+import sub_commands.decision.apply as apply_module
 import sub_commands.realization.refactor as refactor_module
 import sub_commands.run.abandon as run_abandon_module
 from basic.acp import AgentCallParameter, FileAccessMode
 from commons.runtime_codex_recovery import check_recovery_interruption
 from commons.runtime_config import load_config, write_config
+from commons.runtime_decision_validation import validate_decisions
 from commons.runtime_errors import CmocError
 from commons.runtime_ids import is_common_id
 from commons.runtime_logging import SubcommandLogger
@@ -103,7 +105,7 @@ pytestmark = pytest.mark.usefixtures(
     "feedback_without_transport", "nonpersistent_execution_ids"
 )
 
-_WORK_DIRECTORIES = ("spec", "reference/src", "reference/test", "src", "test")
+_WORK_DIRECTORIES = ("decision", "reference", "spec")
 
 
 @pytest.mark.parametrize(
@@ -129,13 +131,13 @@ def test_ready_session_is_independent_of_seed(
         f".git/refs/heads/{branch}",
     ]
     assert (root / "README.md").exists() is with_content
-    assert (root / "oracle/spec.md").exists() is with_content
+    assert (root / "reference/spec.md").exists() is with_content
     assert (root / ".agents/.gitkeep").exists() is with_managed_files
     assert (root / ".cmoc/gt/realization/refactor/state.json").exists() is (
         with_managed_files
     )
     if with_content:
-        relative_paths += ["README.md", "oracle/spec.md"]
+        relative_paths += ["README.md", "reference/spec.md"]
     if with_managed_files:
         relative_paths += [
             ".agents/.gitkeep",
@@ -193,6 +195,22 @@ def automatic_join_after_preprocess(monkeypatch):
         preprocess.assert_called_once_with(
             Path.cwd().resolve(), sync_refactor_entries=False
         )
+
+
+def _apply_output(parameter):
+    """各段階の正式な返却値を用意し、形式修正時は保存内容を検査する。"""
+    root = parameter.agent_call_cwd
+    record = root / ".cmoc/gu/validation.json"
+    if getattr(parameter, "enable_decision_validation_mcp", False):
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps(validate_decisions(root)))
+    return SimpleNamespace(
+        returncode=0,
+        output_json={"status": "completed", "report": "完了"},
+        output_text="形式修正完了",
+        call_log_path=root / "call.json",
+        validation_record_path=record,
+    )
 
 
 @pytest.fixture
@@ -452,7 +470,7 @@ def test_run_reports_keep_execution_ids_generated_time_and_content(
     fork_paths = [
         run_report_module.write_workload_report(
             context,
-            "realization/apply",
+            "decision/apply",
             summary=ReportSummary("完了"),
             state_after="joinable",
             completion_reason="completed",
@@ -556,11 +574,11 @@ def test_worktree_change_paths_returns_normalized_relative_paths(
 
 
 @pytest.mark.usefixtures("apply_after_preprocess")
-def test_apply_rolls_back_unexpected_oracle_change(
+def test_apply_rolls_back_unexpected_reference_change(
     ready_run_session: tuple[Path, str, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """agent が追加した想定外 oracle file を commit 前に rollback する。"""
+    """agent が追加した想定外 reference file を commit 前に rollback する。"""
     # 追加 file の除去を検査するため、内容比較用の初期 file・commit は準備しない。
     root, _session_branch, state_path = ready_run_session
 
@@ -568,17 +586,17 @@ def test_apply_rolls_back_unexpected_oracle_change(
         parameter: AgentCallParameter,
         **kwargs: object,
     ) -> SimpleNamespace:
-        """apply agent が oracle file を変更した状態を再現する。"""
+        """apply agent が reference file を変更した状態を再現する。"""
         worktree = parameter.agent_call_cwd
         assert "cwd" not in kwargs
-        (worktree / "oracle" / "unexpected.md").write_text("unexpected\n")
-        return SimpleNamespace(returncode=0, output_json=None)
+        (worktree / "reference" / "unexpected.md").write_text("unexpected\n")
+        return _apply_output(parameter)
 
     monkeypatch.setattr(apply_module, "run_codex_exec", fake_apply)
 
     result = runner.invoke(
         app,
-        ["realization", "apply"],
+        ["decision", "apply"],
         catch_exceptions=False,
     )
 
@@ -587,7 +605,7 @@ def test_apply_rolls_back_unexpected_oracle_change(
     assert state["run"]["state"] == "error"
     parts = state["run"]["branch"].split("/")
     run_worktree = root / ".cmoc" / "gu" / "worktree" / parts[2] / parts[3]
-    assert not (run_worktree / "oracle" / "unexpected.md").exists()
+    assert not (run_worktree / "reference" / "unexpected.md").exists()
 
 
 @pytest.mark.usefixtures("apply_after_preprocess")
@@ -607,18 +625,18 @@ def test_apply_rejects_agent_commit_and_rolls_back_unit(
         (worktree / "README.md").write_text("agent commit\n")
         run_git(worktree, "add", "README.md")
         run_git(worktree, "commit", "-m", "agent commit")
-        return SimpleNamespace(returncode=0, output_json=None)
+        return _apply_output(parameter)
 
     monkeypatch.setattr(apply_module, "run_codex_exec", fake_apply)
 
     result = runner.invoke(
         app,
-        ["realization", "apply"],
+        ["decision", "apply"],
         catch_exceptions=False,
     )
 
     assert result.exit_code == 1
-    assert "realization apply agent が git commit を実行しました。" in result.output
+    assert "decision apply agent が git commit を実行しました。" in result.output
     assert _state(state_path)["run"]["state"] == "error"
     parts = _state(state_path)["run"]["branch"].split("/")
     worktree = root / ".cmoc" / "gu" / "worktree" / parts[2] / parts[3]
@@ -758,9 +776,9 @@ def test_decision_apply_automatically_joins_changes_and_noop(
     """apply は一度の call で取り込みと回収まで終え、次回の比較範囲も保つ。"""
     root, session_branch, state_path = ready_content_session
     expected_base = _state(state_path)["session"]["session_fork_commit"]
-    (root / "oracle/reference_only.md").write_text("oracle payload\n" * 1000)
-    run_git(root, "add", "oracle/reference_only.md")
-    run_git(root, "commit", "-m", "oracle change")
+    (root / "reference/reference_only.md").write_text("reference payload\n" * 1000)
+    run_git(root, "add", "reference/reference_only.md")
+    run_git(root, "commit", "-m", "reference change")
     original_builder = apply_module.build_decision_apply_realization_request
     built: list[AgentCallParameter] = []
     calls: list[tuple[Path, str]] = []
@@ -778,12 +796,14 @@ def test_decision_apply_automatically_joins_changes_and_noop(
 
     def fake_apply(parameter, **kwargs):
         worktree = parameter.agent_call_cwd
+        if kwargs["purpose"] != "decision apply realization":
+            return _apply_output(parameter)
         assert parameter is built[-1]
         assert "cwd" not in kwargs
         assert all((worktree / relative).is_dir() for relative in _WORK_DIRECTORIES)
         calls.append((worktree, run_git(worktree, "rev-parse", "HEAD").stdout.strip()))
         (worktree / "README.md").write_text("# repo\n\nrealized\n")
-        return SimpleNamespace(returncode=0, output_json=None)
+        return _apply_output(parameter)
 
     monkeypatch.setattr(
         apply_module,
@@ -793,17 +813,17 @@ def test_decision_apply_automatically_joins_changes_and_noop(
     monkeypatch.setattr(apply_module, "run_codex_exec", fake_apply)
     for index in range(2):
         if index:
-            (root / "oracle/spec.md").write_text("pending oracle change\n")
-            run_git(root, "add", "oracle/spec.md")
-            run_git(root, "commit", "-m", "pending oracle change")
-        result = runner.invoke(app, ["realization", "apply"], catch_exceptions=False)
+            (root / "reference/spec.md").write_text("pending reference change\n")
+            run_git(root, "add", "reference/spec.md")
+            run_git(root, "commit", "-m", "pending reference change")
+        result = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
         assert result.exit_code == 0, result.output
         worktree, fork_commit = calls[index]
         parameter = built[index]
         assert parameter.file_access_mode == FileAccessMode.REALIZATION_WRITE
         assert f"- 始点: `{expected_base}`" in parameter.prompt
         assert f"- 終点: `{fork_commit}`" in parameter.prompt
-        assert "oracle payload" not in parameter.prompt
+        assert "reference payload" not in parameter.prompt
         assert "reference_only.md" not in parameter.prompt
         state = _state(state_path)
         assert state["run"] == SessionState().to_dict()["run"]
@@ -813,8 +833,8 @@ def test_decision_apply_automatically_joins_changes_and_noop(
         assert current_branch(root) == session_branch
         report = terminal_primary_report(result)
         metadata = report_metadata(report.read_text())
-        assert report.parent == root / ".cmoc/gu/report/realization/apply"
-        assert metadata["command"] == "cmoc realization apply"
+        assert report.parent == root / ".cmoc/gu/report/decision/apply"
+        assert metadata["command"] == "cmoc decision apply"
         assert metadata["state_before"] == "ready"
         assert metadata["state_after"] == "ready"
         assert metadata["cleanup"] == "completed"
@@ -826,7 +846,7 @@ def test_decision_apply_automatically_joins_changes_and_noop(
         assert_report_layout(report.read_text())
         expected_base = fork_commit
     assert len(calls) == len(built) == 2
-    assert notifications == [("realization apply", "completed")] * 2
+    assert notifications == [("decision apply", "completed")] * 2
 
 
 @pytest.mark.parametrize("run_state", ["joinable", "error"])
@@ -887,10 +907,10 @@ def test_apply_join_hook_runs_after_merge_or_noop(
     previous = state.session.session_fork_commit
     state.session.last_joined_apply_fork_commit = previous
     write_state(state_path, state)
-    # 空 commit の代わりに既存 oracle の変更で比較始点と fork を区別する。
+    # 空 commit の代わりに既存 reference の変更で比較始点と fork を区別する。
     # error run の merge 後も未追従差分が残る検査を、同じ join にまとめる。
-    (root / "oracle/spec.md").write_text("pending oracle change\n")
-    run_git(root, "commit", "-am", "pending oracle change")
+    (root / "reference/spec.md").write_text("pending reference change\n")
+    run_git(root, "commit", "-am", "pending reference change")
     context = _prepare_run(join_after_preprocess, run_state=run_state)
     if has_run_change:
         (context.run_worktree / "result.txt").write_text("result\n")
@@ -919,15 +939,17 @@ def test_apply_join_hook_runs_after_merge_or_noop(
         assert (root / "result.txt").read_text() == "result\n"
     # 保存された比較始点からの実 Git 差分も確認し、未追従変更の除外を検出する。
     # 次回 fork の始点選択は fork→join 統合 test に残す。
-    oracle_diff = run_git(
+    reference_diff = run_git(
         root,
         "diff",
         saved["session"]["last_joined_apply_fork_commit"],
         "HEAD",
         "--",
-        "oracle",
+        "reference",
     )
-    assert ("pending oracle change" in oracle_diff.stdout) is (run_state == "error")
+    assert ("pending reference change" in reference_diff.stdout) is (
+        run_state == "error"
+    )
 
 
 def test_run_join_report_tracks_cleanup_and_child_stop_warnings(
@@ -1179,15 +1201,15 @@ def test_apply_report_fields_include_accepted_feedback_paths(
         lambda: observations,
     )
 
-    token = start_primary_report_context("realization apply")
+    token = start_primary_report_context("decision apply")
     try:
         fields = apply_module._apply_report_fields("base-commit")
 
-        logger = SubcommandLogger(tmp_path, "realization apply")
+        logger = SubcommandLogger(tmp_path, "decision apply")
         result = ensure_primary_report(
             tmp_path,
-            "realization apply",
-            ("cmoc", "realization", "apply"),
+            "decision apply",
+            ("cmoc", "decision", "apply"),
             "error",
             1,
             TerminalResult(),
@@ -1329,7 +1351,9 @@ def test_run_abandon_preserves_resources_and_reports_stop_on_cleanup_retries(
 
 
 @pytest.mark.usefixtures("apply_after_preprocess")
-@pytest.mark.parametrize("late_path", [None, "late-realization.md", "oracle/spec.md"])
+@pytest.mark.parametrize(
+    "late_path", [None, "late-realization.md", "reference/spec.md"]
+)
 def test_apply_fork_checks_stopped_children_before_commit(
     ready_join_session: tuple[Path, str, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -1346,13 +1370,15 @@ def test_apply_fork_checks_stopped_children_before_commit(
 
     def fake_apply(parameter: AgentCallParameter, **_kwargs: object) -> SimpleNamespace:
         worktree = parameter.agent_call_cwd
+        if _kwargs["purpose"] != "decision apply realization":
+            return _apply_output(parameter)
         run_worktrees.append(worktree)
         (worktree / "README.md").write_text("realized\n")
-        return SimpleNamespace(returncode=0, output_json=None)
+        return _apply_output(parameter)
 
     def stop_child(process: object) -> str | None:
         stopped.append(process)
-        if late_path is not None:
+        if late_path is not None and run_worktrees:
             (run_worktrees[0] / late_path).write_text("late child edit\n")
             return None
         return "run child process already stopped: 123"
@@ -1371,7 +1397,7 @@ def test_apply_fork_checks_stopped_children_before_commit(
 
     result = runner.invoke(
         app,
-        ["realization", "apply"],
+        ["decision", "apply"],
         catch_exceptions=False,
     )
 
@@ -1385,7 +1411,7 @@ def test_apply_fork_checks_stopped_children_before_commit(
         assert (root / "README.md").read_text() == "realized\n"
         # warning の保存も同じ成功 fork で検査し、run 作成を重複させない。
         reports = list(
-            (root / ".cmoc" / "gu" / "report" / "realization" / "apply").glob("*.md")
+            (root / ".cmoc" / "gu" / "report" / "decision" / "apply").glob("*.md")
         )
         assert len(reports) == 1
         assert terminal_primary_report(result) == reports[0]
@@ -1398,7 +1424,7 @@ def test_apply_fork_checks_stopped_children_before_commit(
         assert stopped and all(process == child for process in stopped)
         assert _state(state_path)["run"]["state"] == "error"
         assert (worktree / "README.md").read_text() == "# repo\n"
-        assert (worktree / "oracle" / "spec.md").read_text() == "# spec\n"
+        assert (worktree / "reference" / "spec.md").read_text() == "# spec\n"
         assert not (worktree / "late-realization.md").exists()
     assert (
         run_git(worktree if worktree.exists() else root, "status", "--porcelain").stdout
@@ -1467,7 +1493,7 @@ def test_refactor_fork_moves_unresolved_target_after_rename(
         "rewrite.md",
         "with-extra.md",
         "previous.md",
-        "oracle/spec.md",
+        "reference/spec.md",
     ]
     previous_call_log = (tmp_path / "unresolved_call.json").resolve()
     previous_call_log.write_text("{}\n")
@@ -1490,7 +1516,7 @@ def test_refactor_fork_moves_unresolved_target_after_rename(
         worktree = parameter.agent_call_cwd
         target = str(kwargs["purpose"]).removeprefix("realization refactor: ")
         reviewed.append(target)
-        source = "previous.md" if target == "oracle/spec.md" else target
+        source = "previous.md" if target == "reference/spec.md" else target
         changed_paths = []
         add_unrelated_file = False
         if target != "previous.md":
@@ -1500,7 +1526,7 @@ def test_refactor_fork_moves_unresolved_target_after_rename(
                 (worktree / destination).write_text("completely different content\n")
             changed_paths = [source, destination]
         # 後続単位では fixed の別所見を返し、前の unresolved 所見と log の追従を検査する。
-        later_rename = target == "oracle/spec.md"
+        later_rename = target == "reference/spec.md"
         findings = [
             {
                 "title": "previous rename" if later_rename else f"deferred {source}",
@@ -1723,7 +1749,7 @@ def test_refactor_rejects_unreported_changed_paths_despite_evidences(
                         },
                     ],
                     "changed_paths": ["README.md"],
-                    "oracle_requirement": "README を正しく扱う",
+                    "reference_requirement": "README を正しく扱う",
                     "observed_implementation": "README に問題がある",
                     "reason": "修正が必要",
                     "resolution": {
@@ -1891,7 +1917,7 @@ def test_apply_report_failure_after_joinable_publication_sets_error_state(
     monkeypatch.setattr(
         apply_module,
         "run_codex_exec",
-        lambda *_args, **_kwargs: SimpleNamespace(returncode=0, output_json=None),
+        lambda parameter, **_kwargs: _apply_output(parameter),
     )
     original_write_report = apply_module.write_workload_report
     report_states = []
@@ -1907,7 +1933,7 @@ def test_apply_report_failure_after_joinable_publication_sets_error_state(
 
     result = runner.invoke(
         app,
-        ["realization", "apply"],
+        ["decision", "apply"],
         catch_exceptions=False,
     )
 
@@ -1971,10 +1997,15 @@ def test_apply_error_preserves_unreadable_process_tracking(
     monkeypatch.setattr(apply_module, "tree_changes", lambda *_args: [])
 
     report = apply_module._record_error(
-        context, context.session_fork_commit, None, RuntimeError("agent failed")
+        context,
+        context.session_fork_commit,
+        None,
+        RuntimeError("agent failed"),
+        agent_head=context.run_fork_commit,
     )
 
-    assert rolled_back == [context.run_worktree]
+    # 停止を確認できない書き込み元がある間は作業先を保つ。
+    assert rolled_back == []
     assert _state(context.state_path)["run"]["state"] == "error"
     assert tracking_path.read_bytes() == b"\xff"
     report_text = report.read_text()
@@ -2101,7 +2132,7 @@ def test_apply_error_cleanup_rejects_delayed_agent_commit_when_inspection_fails(
 
     result = runner.invoke(
         app,
-        ["realization", "apply"],
+        ["decision", "apply"],
         catch_exceptions=False,
     )
 
@@ -2116,7 +2147,7 @@ def test_apply_error_cleanup_rejects_delayed_agent_commit_when_inspection_fails(
     )
     report_path = terminal_primary_report(result)
     reports = list(
-        (root / ".cmoc" / "gu" / "report" / "realization" / "apply").glob("*.md")
+        (root / ".cmoc" / "gu" / "report" / "decision" / "apply").glob("*.md")
     )
     assert reports == [report_path]
     report_text = report_path.read_text()
@@ -2162,14 +2193,14 @@ def test_apply_start_failure_after_run_publish_is_reported(
 
     result = runner.invoke(
         app,
-        ["realization", "apply"],
+        ["decision", "apply"],
         catch_exceptions=False,
     )
 
     assert result.exit_code == 1
     assert _state(state_path)["run"]["state"] == "error"
     reports = list(
-        (root / ".cmoc" / "gu" / "report" / "realization" / "apply").glob("*.md")
+        (root / ".cmoc" / "gu" / "report" / "decision" / "apply").glob("*.md")
     )
     assert len(reports) == 1
     assert terminal_primary_report(result) == reports[0]
@@ -2212,7 +2243,7 @@ def test_workload_start_failure_does_not_recover_existing_error_run(
 
     result = runner.invoke(
         app,
-        ["realization", workload],
+        ["decision" if workload == "apply" else "realization", workload],
         catch_exceptions=False,
     )
 
@@ -2334,17 +2365,17 @@ def test_recover_started_run_rejects_unreadable_process_tracking(
     assert context.run_worktree.exists()
 
 
-def test_run_join_accepts_realization_changes_with_session_oracle_change(
+def test_run_join_accepts_realization_changes_with_session_reference_change(
     ready_join_session: tuple[Path, str, Path],
 ) -> None:
-    """run の変更・rename・削除を受理し、session の oracle 更新も保持する。"""
+    """run の変更・rename・削除を受理し、session の reference 更新も保持する。"""
     # 想定内の差分を同じ run に揃え、repository・doctor・merge の準備を共有する。
     # rename 元と削除対象は fork 前に追跡し、欠落 path の分類も実 Git で検査する。
     root, _session_branch, state_path = ready_join_session
     (root / "rename.md").write_text("rename source\n")
     (root / "delete.md").write_text("delete source\n")
     commit_work_unit(root, "seed rename and delete sources")
-    _mark_refactor_target_investigated(root, "oracle/spec.md")
+    _mark_refactor_target_investigated(root, "reference/spec.md")
     context = _prepare_run(ready_join_session)
     (context.run_worktree / "README.md").write_text("realized\n")
     (context.run_worktree / "rename.md").rename(context.run_worktree / "renamed.md")
@@ -2352,9 +2383,9 @@ def test_run_join_accepts_realization_changes_with_session_oracle_change(
     commit_work_unit(
         context.run_worktree, "modify, rename and delete realization files"
     )
-    (root / "oracle" / "spec.md").write_text("session oracle change\n")
-    run_git(root, "add", "oracle/spec.md")
-    run_git(root, "commit", "-m", "session oracle change")
+    (root / "reference" / "spec.md").write_text("session reference change\n")
+    run_git(root, "add", "reference/spec.md")
+    run_git(root, "commit", "-m", "session reference change")
 
     result = runner.invoke(app, ["run", "join"], catch_exceptions=False)
 
@@ -2363,12 +2394,12 @@ def test_run_join_accepts_realization_changes_with_session_oracle_change(
     assert not (root / "rename.md").exists()
     assert (root / "renamed.md").read_text() == "rename source\n"
     assert not (root / "delete.md").exists()
-    assert (root / "oracle" / "spec.md").read_text() == "session oracle change\n"
+    assert (root / "reference" / "spec.md").read_text() == "session reference change\n"
     diff_base = _state(state_path)["session"]["last_joined_apply_fork_commit"]
     assert diff_base == context.run_fork_commit
     assert (
-        "session oracle change"
-        in run_git(root, "diff", diff_base, "HEAD", "--", "oracle/spec.md").stdout
+        "session reference change"
+        in run_git(root, "diff", diff_base, "HEAD", "--", "reference/spec.md").stdout
     )
 
 
@@ -2663,8 +2694,8 @@ def test_run_join_force_resolve_reverts_only_run_unexpected_paths(
     """想定外追加と rename を戻し、rename 元と許可された成果を保持する。"""
     # 通常名・glob 文字・rename を同じ run に揃え、Git 準備と join を共有する。
     # realization の変更・rename・削除の受理は accepts_realization_changes_* に残す。
-    unexpected_additions = ("oracle/unexpected.md", "oracle/unexpected[1].md")
-    rename_destination = "oracle/renamed.md"
+    unexpected_additions = ("reference/unexpected.md", "reference/unexpected[1].md")
+    rename_destination = "reference/renamed.md"
     unexpected_paths = (*unexpected_additions, rename_destination)
     root, _session_branch, state_path = join_after_preprocess
     context = _prepare_run(join_after_preprocess)
@@ -2908,13 +2939,14 @@ def test_run_join_rolls_back_preparation_when_sync_fails(
     [
         ("decision/spec.md", False, "統合しました。\n"),
         (".cmoc/gt/realization/refactor/state.json", False, ""),
-        ("decision/spec.md", True, "未解消が残っています。テストに失敗しました。\n"),
+        ("reference/input", True, "統合しました。"),
+        ("spec/related.md", True, "未解消が残っています。テストに失敗しました。\n"),
     ],
 )
-def test_merge_resolution_accepts_reports_without_extra_postvalidation(
+def test_merge_resolution_checks_permissions_and_uses_structured_status(
     tmp_path, monkeypatch, incidental, already_modified, agent_report
 ):
-    """自由文と差分を記録し、回答解析や file access 違反による受理拒否を加えない。"""
+    """編集禁止対象を拒否し、正式な status と自由文を区別する。"""
     # {{work-root}}/spec/app_spec/codex_common_rule.md の「agent call の差分検証」
     # Fake の違反編集で cmoc の検証境界を確認する。agent の編集権限は拡張しない。
     # Git 境界は double にし、snapshot の実際の本文比較と marker 検査を通す。
@@ -2932,7 +2964,7 @@ def test_merge_resolution_accepts_reports_without_extra_postvalidation(
     unchanged.write_text("unchanged\n")
     parameter = AgentCallParameter(
         agent_call_kind="test_merge_resolution",
-        file_access_mode=FileAccessMode.REALIZATION_WRITE,
+        file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         prompt="merge result",
         structured_output_schema_path=None,
         agent_call_cwd=root,
@@ -2942,7 +2974,8 @@ def test_merge_resolution_accepts_reports_without_extra_postvalidation(
         conflict.write_text("resolved\n")
         changed.write_text("{}\n")
         return SimpleNamespace(
-            output_text=agent_report, call_log_path=root / "call.json"
+            output_json={"status": "resolved", "report": agent_report},
+            call_log_path=root / "call.json",
         )
 
     commands = []
@@ -2975,14 +3008,23 @@ def test_merge_resolution_accepts_reports_without_extra_postvalidation(
     monkeypatch.setattr(merge_conflict_module, "repo_root", lambda _root: root)
     monkeypatch.setattr(merge_conflict_module, "status_path_statuses", status)
     monkeypatch.setattr(merge_conflict_module, "run_git", git)
-    result = merge_conflict_module.resolve_merge_conflicts(
-        root,
-        lambda: parameter,
-        codex_exec=resolved_codex,
-        purpose="test merge resolution",
-        initial_conflicts=[conflict_relative],
-    )
 
+    def resolve():
+        return merge_conflict_module.resolve_merge_conflicts(
+            root,
+            lambda: parameter,
+            codex_exec=resolved_codex,
+            purpose="test merge resolution",
+            initial_conflicts=[conflict_relative],
+        )
+
+    if not incidental.startswith("spec/"):
+        with pytest.raises(CmocError, match="編集禁止"):
+            resolve()
+        assert not any(args[0] in {"add", "commit"} for args in commands)
+        return
+    result = resolve()
+    assert result["resolution_status"] == "resolved"
     assert result["agent_status"] == "completed"
     assert result["agent_report"] == agent_report
     assert result["call_log"] == str(root / "call.json")
@@ -3031,6 +3073,13 @@ def test_run_join_conflict_launch_uses_shared_settings(
 
     def during_call(index, call):
         if automatic and index == 1:
+            assert call_decision_validation(call["argv"]) == {
+                "status": "ok",
+                "problems": [],
+            }
+        elif automatic and index == 2:
+            return
+        elif automatic and index == 3:
             conflict(Path(call["cwd"]))
         else:
             run_worktree = Path(call["cwd"])
@@ -3038,10 +3087,17 @@ def test_run_join_conflict_launch_uses_shared_settings(
             (run_worktree / "README.md").write_text("session change\nrun change\n")
 
     completed = '{"type":"turn.completed"}\n'
-    replies = [(0, completed, "done")] if automatic else []
-    replies.append((0, completed, "両側の変更を統合しました。"))
+    edited = (0, completed, json.dumps({"status": "completed", "report": "変更完了"}))
+    replies = [(0, completed, "validated"), edited, edited] if automatic else []
+    replies.append(
+        (
+            0,
+            completed,
+            json.dumps({"status": "resolved", "report": "両側の変更を統合しました。"}),
+        )
+    )
     calls = script_codex_calls(monkeypatch, replies, on_call=during_call)
-    command = ["realization", "apply"] if automatic else ["run", "join"]
+    command = ["decision", "apply"] if automatic else ["run", "join"]
 
     result = runner.invoke(app, command, catch_exceptions=False)
 
@@ -3050,7 +3106,7 @@ def test_run_join_conflict_launch_uses_shared_settings(
         preprocess.assert_called_once_with(root)
     else:
         preprocess.assert_not_called()
-    assert len(calls) == (2 if automatic else 1)
+    assert len(calls) == (4 if automatic else 1)
     assert (root / "README.md").read_text() == "session change\nrun change\n"
     assert _state(state_path)["run"]["state"] == "ready"
     call = calls[-1]
@@ -3070,7 +3126,9 @@ def test_run_join_conflict_launch_uses_shared_settings(
     ]
     expected_kinds = {"build_merge_conflict_resolution_request"}
     if automatic:
-        expected_kinds.add("realization_edit")
+        expected_kinds.update(
+            ("build_decision_format_request", "spec_edit", "realization_edit")
+        )
     assert {log["agent_call_kind"] for log in logs} == expected_kinds
     assert len({log["agent_call_id"] for log in logs}) == len(calls)
 
@@ -3098,7 +3156,10 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
         (context.run_worktree / "src" / "incidental.py").parent.mkdir(exist_ok=True)
         (context.run_worktree / "src" / "incidental.py").write_text("value = 1\n")
         return SimpleNamespace(
-            output_text="検証不足: 人間意図を確認できず、未解消が残っています。\n"
+            output_json={
+                "status": "unresolved",
+                "report": "検証不足: 人間意図を確認できず、未解消が残っています。\n",
+            }
         )
 
     monkeypatch.setattr(merge_conflict_module, "run_codex_exec", unresolved_codex)
@@ -3108,7 +3169,7 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
     assert failed.exit_code == 1
     failed_report = terminal_primary_report(failed).read_text()
     assert "検証不足: 人間意図を確認できず、未解消が残っています。" in failed_report
-    assert "conflict marker が残っています。" in failed_report
+    assert "未解決の競合があります。" in failed_report
     assert "src/incidental.py" in failed_report
     assert run_git(root, "rev-parse", "HEAD").stdout.strip() == session_head
     assert (root / "README.md").read_text() == "session change\n"
@@ -3131,7 +3192,12 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
         (context.run_worktree / "README.md").write_text("session change\nrun change\n")
         (context.run_worktree / "src" / "related.py").parent.mkdir(exist_ok=True)
         (context.run_worktree / "src" / "related.py").write_text("value = 1\n")
-        return SimpleNamespace(output_text="検証: 両側の内容を確認しました。\n")
+        return SimpleNamespace(
+            output_json={
+                "status": "resolved",
+                "report": "検証: 両側の内容を確認しました。\n",
+            }
+        )
 
     monkeypatch.setattr(merge_conflict_module, "run_codex_exec", resolved_codex)
     result = runner.invoke(app, ["run", "join"], catch_exceptions=False)
@@ -3346,7 +3412,7 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
     refactor_state = load_refactor_state(worktree)
     assert reviewed == sorted(refactor_state)
     assert reviewed.count("README.md") == 1
-    assert reviewed.index("oracle/spec.md") > reviewed.index("README.md")
+    assert reviewed.index("reference/spec.md") > reviewed.index("README.md")
     assert all(
         entry["last_investigated_at"] is not None for entry in refactor_state.values()
     )
@@ -3360,7 +3426,7 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
     report_text = report.read_text()
     assert cleanup_warning in report_text
     assert "- `.gitignore`: 0 finding(s)" in report_text
-    assert "- `oracle/spec.md`: 0 finding(s)" in report_text
+    assert "- `reference/spec.md`: 0 finding(s)" in report_text
     assert "- `README.md`: 1 finding(s)" in report_text
     assert 'command: "cmoc realization refactor"' in report_text
     assert 'terminal_classification: "user_interruption"' in report_text
@@ -3471,10 +3537,10 @@ def test_start_run_directory_conflict_cleans_unpublished_resources(
 ):
     """配置先の衝突で開始に失敗した場合、session の内容と ready state を保つ。"""
     root, session_branch, state_path = ready_run_session
-    collision = root / "src"
+    collision = root / "decision"
     collision.rmdir()
     collision.write_text("kept tracked collision\n")
-    run_git(root, "add", "src")
+    run_git(root, "add", "decision")
     run_git(root, "commit", "-m", "track conflicting placement")
     state_before = state_path.read_bytes()
     original_target = lifecycle_module.new_run_target
@@ -3496,7 +3562,7 @@ def test_start_run_directory_conflict_cleans_unpublished_resources(
         [(run_branch, run_worktree)] = targets
         assert "作業用配置先" in exc_info.value.summary, kind
         assert f"work-root: {run_worktree}" in exc_info.value.detail, kind
-        assert f"path: {run_worktree / 'src'}" in exc_info.value.detail, kind
+        assert f"path: {run_worktree / 'decision'}" in exc_info.value.detail, kind
         assert state_path.read_bytes() == state_before, kind
         assert collision.read_text() == "kept tracked collision\n", kind
         assert not run_worktree.exists(), kind
@@ -3814,7 +3880,7 @@ def test_refactor_interrupt_after_unit_commit_reports_confirmed_unit(
     monkeypatch.setattr(
         refactor_module,
         "refactor_cycle_targets",
-        lambda _state: ["README.md", "oracle/spec.md"],
+        lambda _state: ["README.md", "reference/spec.md"],
     )
     reviewed = []
     interruptions = []
@@ -4001,6 +4067,8 @@ def test_apply_auto_join_rechecks_session_changes(
     user_diff = []
 
     def apply(parameter, **_kwargs):
+        if _kwargs["purpose"] != "decision apply realization":
+            return _apply_output(parameter)
         (parameter.agent_call_cwd / "result.txt").write_text("committed result\n")
         (root / "README.md").write_text("user edit during apply\n")
         if staged:
@@ -4008,10 +4076,10 @@ def test_apply_auto_join_rechecks_session_changes(
         user_diff.append(
             run_git(root, "diff", "--cached" if staged else "--", "README.md").stdout
         )
-        return SimpleNamespace(returncode=0)
+        return _apply_output(parameter)
 
     monkeypatch.setattr(apply_module, "run_codex_exec", apply)
-    result = runner.invoke(app, ["realization", "apply"], catch_exceptions=False)
+    result = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
     assert result.exit_code == 1, result.output
     state = _state(state_path)
     assert state["run"]["state"] == "error"
@@ -4082,7 +4150,10 @@ def test_refactor_interruption_allows_only_join_conflict_call(
         )
         return SimpleNamespace(
             returncode=0,
-            output_text="Both intents retained; verification passed.",
+            output_json={
+                "status": "resolved",
+                "report": "Both intents retained; verification passed.",
+            },
         )
 
     monkeypatch.setattr(refactor_module, "run_codex_exec", review)
@@ -4383,6 +4454,7 @@ def test_refactor_summary_distinguishes_net_artifacts_from_unit_history(
             target for target in ("README.md", deleted_path) if target in state
         ],
     )
+    (root / deleted_path).parent.mkdir(exist_ok=True)
     (root / deleted_path).write_text("VALUE = 1\n")
     run_git(root, "add", deleted_path)
     run_git(root, "commit", "-m", "add deletion target")
@@ -4556,14 +4628,14 @@ def test_refactor_repeats_cycles_with_oldest_timestamp_priority(
     initial_targets = set(load_refactor_state(root))
     reviewed = []
     classified = Counter()
-    classify = lifecycle_module.realization_file_paths
+    classify = lifecycle_module.classified_file_paths
 
-    def record_classification(root, paths, **kwargs):
+    def record_classification(root, paths, roles, **kwargs):
         classified.update(path.relative_to(root).as_posix() for path in paths)
-        return classify(root, paths, **kwargs)
+        return classify(root, paths, roles, **kwargs)
 
     monkeypatch.setattr(
-        lifecycle_module, "realization_file_paths", record_classification
+        lifecycle_module, "classified_file_paths", record_classification
     )
 
     def review(parameter, **kwargs):
@@ -4572,6 +4644,7 @@ def test_refactor_repeats_cycles_with_oldest_timestamp_priority(
         findings = []
         if len(reviewed) == 1:
             assert target == ".gitignore"
+            (parameter.agent_call_cwd / "src").mkdir(exist_ok=True)
             (parameter.agent_call_cwd / "src/new.py").write_text("VALUE = 1\n")
             (parameter.agent_call_cwd / "README.md").write_text("related edit\n")
             findings = [
@@ -4608,11 +4681,11 @@ def test_refactor_repeats_cycles_with_oldest_timestamp_priority(
     assert set(classified) == {"README.md", "src/new.py"}
     assert reviewed == [
         ".gitignore",
-        "oracle/spec.md",
+        "reference/spec.md",
         "README.md",
         "src/new.py",
         ".gitignore",
-        "oracle/spec.md",
+        "reference/spec.md",
         "README.md",
     ]
     state = load_refactor_state(root)
@@ -4856,13 +4929,13 @@ def test_refactor_interrupted_agent_commit_rolls_back_remaining_untracked_files(
 def test_join_prepares_and_syncs_run_before_import(
     join_after_preprocess, monkeypatch, kind
 ):
-    """session の oracle も run 上で統合・同期し、その tree を一度取り込む。"""
+    """session の reference も run 上で統合・同期し、その tree を一度取り込む。"""
     root, _, state_path = join_after_preprocess
     context = _prepare_run(join_after_preprocess, kind=kind)
     (context.run_worktree / "result.txt").write_text("run result\n")
     original = commit_work_unit(context.run_worktree, "workload result")
-    (root / "oracle/new.md").write_text("session oracle\n")
-    baseline = commit_work_unit(root, "session oracle")
+    (root / "reference/new.md").write_text("session reference\n")
+    baseline = commit_work_unit(root, "session reference")
     sync = merge_module.merge_refactor_states
     observed = []
 
@@ -4887,7 +4960,7 @@ def test_join_prepares_and_syncs_run_before_import(
     def sync_run(worktree, refs):
         assert worktree == context.run_worktree
         assert run_git(root, "rev-parse", "HEAD").stdout.strip() == baseline
-        assert (worktree / "oracle/new.md").read_text() == "session oracle\n"
+        assert (worktree / "reference/new.md").read_text() == "session reference\n"
         observed.append(worktree)
         return sync(worktree, refs)
 
@@ -4907,7 +4980,7 @@ def test_join_prepares_and_syncs_run_before_import(
         root, "show", "-s", "--format=%P", record.join_commit
     ).stdout.split() == [baseline, record.prepared_head]
     assert observed == [context.run_worktree]
-    assert "oracle/new.md" in load_refactor_state(root)
+    assert "reference/new.md" in load_refactor_state(root)
     assert 0 < len(head_queries) <= 5
 
 
@@ -4941,11 +5014,11 @@ def test_join_merges_committed_timestamps_before_sync(
     write_refactor_state(run_root, state)
     commit_work_unit(run_root, "run investigations and deletion")
 
-    (root / "oracle/new.md").write_text("session oracle\n")
+    (root / "reference/new.md").write_text("session reference\n")
     state = refactor_module.sync_refactor_state(root)
     state["README.md"]["last_investigated_at"] = newer
     state[".gitignore"]["last_investigated_at"] = older
-    state["oracle/new.md"]["last_investigated_at"] = older
+    state["reference/new.md"]["last_investigated_at"] = older
     write_refactor_state(root, state)
     commit_work_unit(root, "session investigations")
     monkeypatch.setattr(
@@ -4973,8 +5046,8 @@ def test_join_merges_committed_timestamps_before_sync(
     assert state["README.md"] == {"last_investigated_at": newer}
     assert state[".gitignore"] == {"last_investigated_at": newer}
     assert state["result.txt"] == {"last_investigated_at": newer}
-    assert state["oracle/new.md"] == {"last_investigated_at": older}
-    assert state["oracle/spec.md"] == {"last_investigated_at": None}
+    assert state["reference/new.md"] == {"last_investigated_at": older}
+    assert state["reference/spec.md"] == {"last_investigated_at": None}
     assert "retired.txt" not in state
     assert not worktree_change_paths(root)
 
@@ -4985,7 +5058,7 @@ def test_join_force_and_sync_commits_roll_back_to_original_result(
     """同期 commit 後の失敗でも、force 取消を含む準備全体だけを戻す。"""
     root, _, state_path = join_after_preprocess
     context = _prepare_run(join_after_preprocess)
-    (context.run_worktree / "oracle/invalid.md").write_text("unexpected\n")
+    (context.run_worktree / "reference/invalid.md").write_text("unexpected\n")
     (context.run_worktree / "result.txt").write_text("result\n")
     original = commit_work_unit(context.run_worktree, "workload result")
     baseline = run_git(root, "rev-parse", "HEAD").stdout.strip()
@@ -5006,14 +5079,14 @@ def test_join_force_and_sync_commits_roll_back_to_original_result(
     assert failed.exit_code == 1
     assert run_git(context.run_worktree, "rev-parse", "HEAD").stdout.strip() == original
     assert run_git(context.run_worktree, "status", "--porcelain").stdout == ""
-    assert (context.run_worktree / "oracle/invalid.md").exists()
+    assert (context.run_worktree / "reference/invalid.md").exists()
     assert run_git(root, "rev-parse", "HEAD").stdout.strip() == baseline
     assert _state(state_path)["session"]["last_joined_apply_fork_commit"] is None
     joined = runner.invoke(
         app, ["run", "join", "--force-resolve"], catch_exceptions=False
     )
     assert joined.exit_code == 0, joined.output
-    assert not (root / "oracle/invalid.md").exists()
+    assert not (root / "reference/invalid.md").exists()
     assert (root / "result.txt").read_text() == "result\n"
 
 
@@ -5029,7 +5102,7 @@ def test_join_preserves_session_updates_during_preparation(
 
     def concurrent_update(worktree, refs):
         result = sync(worktree, refs)
-        (root / "oracle/later.md").write_text("later oracle\n")
+        (root / "reference/later.md").write_text("later reference\n")
         commit_work_unit(root, "concurrent session update")
         (root / "human.txt").write_text("uncommitted human input\n")
         return result
@@ -5039,7 +5112,7 @@ def test_join_preserves_session_updates_during_preparation(
         failed = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert failed.exit_code == 1
     assert (root / "human.txt").read_text() == "uncommitted human input\n"
-    assert (root / "oracle/later.md").read_text() == "later oracle\n"
+    assert (root / "reference/later.md").read_text() == "later reference\n"
     assert run_git(context.run_worktree, "rev-parse", "HEAD").stdout.strip() == original
     commit_work_unit(root, "keep human input")
     joined = runner.invoke(app, ["run", "join"], catch_exceptions=False)
@@ -5092,7 +5165,11 @@ def test_join_recovers_import_after_missing_receipt_and_partial_cleanup(
     assert metadata["run_join_commit"] == imported
     assert metadata["join_recovery"] == "post_join"
     assert run_git(root, "rev-parse", "HEAD").stdout.strip() == imported
-    assert _state(state_path)["session"]["last_joined_apply_fork_commit"] is None
+    # 取り込みが成立した join の開始時点は joinable と記録されている。
+    assert (
+        _state(state_path)["session"]["last_joined_apply_fork_commit"]
+        == context.run_fork_commit
+    )
 
 
 @pytest.mark.parametrize("needs_sync", [False, True])
@@ -5102,7 +5179,7 @@ def test_initial_reachable_run_checks_sync_before_noop(
     """元の成果が到達可能でも同期を行い、差分がない場合だけ no-op とする。"""
     root, _, _ = join_after_preprocess
     context = _prepare_run(join_after_preprocess)
-    (root / "oracle/new.md").write_text("new oracle\n")
+    (root / "reference/new.md").write_text("new reference\n")
     if not needs_sync:
         refactor_module.sync_refactor_state(root)
     baseline = commit_work_unit(root, "session advances")
@@ -5215,9 +5292,283 @@ def test_explicit_doctor_keeps_normal_sync_after_pending_join(
         )
         failed = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert failed.exit_code == 1
-    (root / "oracle/later.md").write_text("later oracle\n")
-    commit_work_unit(root, "later oracle")
+    (root / "reference/later.md").write_text("later reference\n")
+    commit_work_unit(root, "later reference")
     from commons.runtime_doctor import run_doctor_preprocess
 
     run_doctor_preprocess(root, explicit_doctor=True)
-    assert "oracle/later.md" in load_refactor_state(root)
+    assert "reference/later.md" in load_refactor_state(root)
+
+
+@pytest.mark.parametrize("failed", ["decision", "spec", "realization", None])
+def test_apply_confirms_only_complete_units_and_reuses_original_baseline(
+    ready_join_session, monkeypatch, failed
+):
+    """各終点を進め、手動で途中成果を取り込んだ後も比較始点を保つ。"""
+    root, _, state_path = ready_join_session
+    base = _state(state_path)["session"]["session_fork_commit"]
+    (root / "decision/input.md").write_text("# 要求\n")
+    refactor_module.sync_refactor_state(root)
+    fork = commit_work_unit(root, "commit human decision")
+    calls = []
+    ends = {}
+
+    def execute(parameter, **kwargs):
+        worktree = parameter.agent_call_cwd
+        role = kwargs["purpose"].split()[-1]
+        calls.append(role)
+        head = run_git(worktree, "rev-parse", "HEAD").stdout.strip()
+        ends[role] = head
+        if role == "decision":
+            assert head == fork
+            (worktree / "decision/input.md").write_text("# [DEC-000001] 要求\n")
+        else:
+            assert f"- 始点: `{base}`" in parameter.prompt
+            assert f"- 終点: `{head}`" in parameter.prompt
+            if role == "spec":
+                assert head != fork
+                assert parameter.file_access_mode == FileAccessMode.SPEC_WRITE
+                (worktree / "spec/result.md").write_text(
+                    "# [SPC-000001] 仕様 [DEC-000001]\n"
+                )
+            else:
+                assert head != ends["spec"]
+                assert parameter.file_access_mode == FileAccessMode.REALIZATION_WRITE
+                (worktree / "result.txt").write_text("実装\n")
+        output = _apply_output(parameter)
+        if failed == role:
+            if role == "decision":
+                (worktree / "decision/input.md").write_text(
+                    "# [DEC-000002] 検証後の変更\n"
+                )
+            else:
+                output.output_json = {
+                    "status": "incomplete",
+                    "report": "今回の確認は未完了です。",
+                }
+        return output
+
+    monkeypatch.setattr(apply_module, "run_codex_exec", execute)
+    result = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
+    assert result.exit_code == (1 if failed else 0), result.output
+    report = terminal_primary_report(result).read_text()
+    metadata = report_metadata(report)
+    stages = metadata["apply_stages"]
+    order = ["decision", "spec", "realization"]
+    count = order.index(failed) if failed else 3
+    assert calls == order[: count + 1]
+    assert metadata["diff_base_commit"] == base
+    for index, role in enumerate(order):
+        stage = stages[role]
+        if index < count:
+            assert stage["confirmed"] and stage["commit"]
+        if role not in calls:
+            assert stage["status"] == "not_started"
+        elif role != "decision":
+            assert (
+                stage["diff_end_commit"]
+                == stages[order[index - 1]]["commit"]
+                == ends[role]
+            )
+    if failed:
+        assert _state(state_path)["run"]["state"] == "error"
+        assert run_git(root, "rev-parse", "HEAD").stdout.strip() == fork
+        if failed != "decision":
+            assert stages[failed]["status"] == "incomplete"
+            assert "今回の確認は未完了です。" in report
+        worktree = Path(metadata["run_worktree"])
+        assert run_git(worktree, "status", "--porcelain").stdout == ""
+        joined = runner.invoke(app, ["run", "join"], catch_exceptions=False)
+        assert joined.exit_code == 0, joined.output
+    assert _state(state_path)["session"]["last_joined_apply_fork_commit"] == (
+        None if failed else fork
+    )
+    assert (root / "decision/input.md").read_text() == (
+        "# [DEC-000001] 要求\n" if count >= 1 else "# 要求\n"
+    )
+    assert (root / "spec/result.md").exists() == (count >= 2)
+    assert (root / "result.txt").exists() == (count == 3)
+    if failed == "realization":
+        # spec に追加変更のない次回でも、既に取り込んだ spec を始点から比較する。
+        retry_head = run_git(root, "rev-parse", "HEAD").stdout.strip()
+        retry = []
+
+        def verify_retry(parameter, **kwargs):
+            retry.append(parameter.agent_call_kind)
+            if len(retry) > 1:
+                assert f"- 始点: `{base}`" in parameter.prompt
+                assert f"- 終点: `{retry_head}`" in parameter.prompt
+                assert (parameter.agent_call_cwd / "spec/result.md").is_file()
+            return _apply_output(parameter)
+
+        monkeypatch.setattr(apply_module, "run_codex_exec", verify_retry)
+        result = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
+        assert result.exit_code == 0, result.output
+        assert retry == [
+            "build_decision_format_request",
+            "spec_edit",
+            "realization_edit",
+        ]
+        assert (
+            _state(state_path)["session"]["last_joined_apply_fork_commit"] == retry_head
+        )
+
+
+@pytest.mark.parametrize(
+    ("role", "forbidden"),
+    [
+        ("decision", "spec/forbidden.md"),
+        ("spec", "decision/forbidden.md"),
+        ("spec", "spec/code.py"),
+        ("realization", "spec/forbidden.md"),
+        ("realization", "reference/forbidden"),
+    ],
+)
+def test_apply_rejects_cross_role_edits_before_each_commit(
+    ready_run_session, apply_after_preprocess, monkeypatch, role, forbidden
+):
+    """後続段階の許可を先取りせず、違反した単位を戻す。"""
+    _, _, state_path = ready_run_session
+    calls = []
+
+    def edit(parameter, **kwargs):
+        stage = kwargs["purpose"].split()[-1]
+        calls.append(stage)
+        if stage == role:
+            (parameter.agent_call_cwd / forbidden).write_text("# [DEC-000001] edit\n")
+        return _apply_output(parameter)
+
+    monkeypatch.setattr(apply_module, "run_codex_exec", edit)
+    failed = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
+    assert failed.exit_code == 1
+    assert calls[-1] == role
+    report = terminal_primary_report(failed).read_text()
+    assert forbidden in report
+    assert _state(state_path)["run"]["state"] == "error"
+    assert not (Path(report_metadata(report)["run_worktree"]) / forbidden).exists()
+
+
+@pytest.mark.parametrize(
+    "case", ["duplicate", "dangling", "existing", "conflict", "move", "unchanged_move"]
+)
+def test_join_validates_automatic_merges_and_human_owned_conflicts(
+    join_after_preprocess, monkeypatch, case
+):
+    """Git が自動統合した文書・移動と人間所有の競合を取り込み前に検査する。"""
+    root, _, state_path = join_after_preprocess
+    source_path = "spec/original.md"
+    (root / "spec").mkdir(exist_ok=True)
+    (root / "decision").mkdir(exist_ok=True)
+    original = "# [SPC-000001] Item\n" + "本文です。\n" * 12
+    (root / source_path).write_text(original)
+    (root / "decision/a.md").write_text("# [DEC-000001] Human\n")
+    if case == "existing":
+        (root / "spec/old.md").write_text("# [SPC-000003] Old [DEC-000007]\n")
+    commit_work_unit(root, "common content")
+    context = _prepare_run(join_after_preprocess)
+    worktree = context.run_worktree
+    expected = ""
+    if case == "duplicate":
+        (worktree / "spec/left.md").write_text("# [SPC-000002] Left\n")
+        (root / "spec/right.md").write_text("# [SPC-000002] Right\n")
+        expected = "duplicate [SPC-000002]"
+    elif case == "dangling":
+        (worktree / "spec/new.md").write_text("# [SPC-000003] refers [DEC-000001]\n")
+        (root / "decision/a.md").unlink()
+        expected = "[SPC-000003] -> missing [DEC-000001]"
+    elif case == "existing":
+        (worktree / "spec/old.md").unlink()
+        (worktree / "spec/new.md").write_text(
+            "# [SPC-000003] New [DEC-000007]\n`[DEC-000008]`\n"
+        )
+        (root / "decision/extra.md").write_text("# [DEC-000003] unrelated\n")
+    elif case == "conflict":
+        (root / "decision/a.md").write_text("# [DEC-000001] human edit\n")
+        (worktree / "decision/a.md").write_text("# [DEC-000001] format edit\n")
+        expected = "decision/a.md"
+    else:
+        (root / "reference").mkdir(exist_ok=True)
+        (root / source_path).rename(root / "reference/moved.md")
+        if case == "move":
+            (worktree / source_path).write_text(original + "other side\n")
+            expected = "reference/moved.md"
+        else:
+            (worktree / "result.txt").write_text("independent edit\n")
+    left = commit_work_unit(worktree, "run edits")
+    right = commit_work_unit(root, "session edits")
+    codex = Mock(side_effect=AssertionError("unexpected merge agent"))
+    monkeypatch.setattr(merge_conflict_module, "run_codex_exec", codex)
+    result = runner.invoke(app, ["run", "join"], catch_exceptions=False)
+    codex.assert_not_called()
+    if not expected:
+        assert result.exit_code == 0, result.output
+        assert _state(state_path)["run"]["state"] == "ready"
+        return
+    assert result.exit_code == 1, result.output
+    report = terminal_primary_report(result).read_text()
+    assert expected in report
+    assert _state(state_path)["run"]["state"] == "error"
+    for path, original_head in ((root, right), (worktree, left)):
+        assert run_git(path, "rev-parse", "HEAD").stdout.strip() == original_head
+        assert run_git(path, "status", "--porcelain").stdout == ""
+
+
+def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
+    ready_join_session, tmp_path, monkeypatch, nonpersistent_codex_ids
+):
+    """spec 単独の差分でも追従し、未完了の正規回答と次回の検証漏れを別々に扱う。"""
+    root, _, state_path = ready_join_session
+    base = _state(state_path)["session"]["session_fork_commit"]
+    (root / "spec/new.md").write_text("# [SPC-000089] 仕様\n")
+    refactor_module.sync_refactor_state(root)
+    fork = commit_work_unit(root, "spec only")
+    setup_codex_home(tmp_path, monkeypatch)
+    completed = '{"type":"turn.completed"}\n'
+
+    def validate_first_call(index, call):
+        if index == 1:
+            assert call_decision_validation(call["argv"]) == {
+                "status": "ok",
+                "problems": [],
+            }
+
+    calls = script_codex_calls(
+        monkeypatch,
+        [
+            (0, completed, "format verified"),
+            (
+                0,
+                completed,
+                json.dumps({"status": "completed", "report": "追加の同期は不要"}),
+            ),
+            (
+                0,
+                completed,
+                json.dumps({"status": "incomplete", "report": "検証未実施"}),
+            ),
+            (0, completed, "検証済みと申告"),
+        ],
+        on_call=validate_first_call,
+    )
+    first = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
+    assert first.exit_code == 1, first.output
+    assert len(calls) == 3
+    report = terminal_primary_report(first).read_text()
+    metadata = report_metadata(report)
+    assert metadata["diff_base_commit"] == base
+    for role in ("spec", "realization"):
+        stage = metadata["apply_stages"][role]
+        assert stage["diff_end_commit"] == fork
+        assert f"{role} 終点: {fork}" in report
+        assert stage["commit"] is None
+    assert metadata["apply_stages"]["realization"]["status"] == "incomplete"
+    assert _state(state_path)["session"]["last_joined_apply_fork_commit"] is None
+    assert _state(state_path)["run"]["state"] == "error"
+    abandon = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
+    assert abandon.exit_code == 0, abandon.output
+    second = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
+    assert second.exit_code == 1 and len(calls) == 4
+    assert (
+        "検証 MCP の実行結果がありません" in terminal_primary_report(second).read_text()
+    )
+    assert _state(state_path)["session"]["last_joined_apply_fork_commit"] is None

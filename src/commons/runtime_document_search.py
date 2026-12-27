@@ -1,4 +1,4 @@
-"""許可された oracle 文書の差分同期と検索を行う。"""
+"""許可された decision・reference・spec 文書の差分同期と検索を行う。"""
 
 import fcntl
 import hashlib
@@ -47,7 +47,7 @@ from .runtime_logging import current_subcommand_logger
 from .runtime_paths import cmoc_root, repo_root
 
 _INDEX_FORMAT = 5
-_CLASSIFICATION_CONTRACT = "oracle-file-inventory-v2"
+_CLASSIFICATION_CONTRACT = "decision-reference-spec-v1"
 _LOCK_POLL_SECONDS = 0.05
 
 
@@ -213,7 +213,7 @@ def _root_identity(root: Path) -> tuple[int, int]:
     return info.st_dev, info.st_ino
 
 
-def _secure_read(root: Path, relative: str) -> bytes:
+def read_document_bytes(root: Path, relative: str) -> bytes:
     """各 component の symlink を拒否し、確認した regular file だけを読む。"""
     parts = relative.split("/")
     descriptors: list[int] = []
@@ -276,7 +276,7 @@ def scan_documents(
     check: Callable[[], None] | None = None,
     only_path: str | None = None,
 ) -> dict[str, SourceDocument]:
-    """全体を分類し、spec の Markdown を指定時は一文書だけ読む。"""
+    """全体を分類し、検索対象の指定時は該当する一文書だけを読む。"""
     # 本文を絞る場合も、全体の分類・安全性検査と root の実体確認は省略しない。
     root = root.absolute()
     initial_root = _root_identity(root)
@@ -285,24 +285,28 @@ def scan_documents(
     if deadline is not None:
         _deadline_check(deadline, cancelled)
     try:
-        oracle_files, _ = enumerate_cmoc_basic_instruction_files(root)
+        inventory = enumerate_cmoc_basic_instruction_files(root)
     except Exception as exc:
         raise SearchError("ENUMERATION_FAILED", "document enumeration failed") from exc
     documents: dict[str, SourceDocument] = {}
-    for candidate in oracle_files:
+    for candidate in (*inventory.decision, *inventory.reference, *inventory.spec):
         if check is not None:
             check()
         if deadline is not None:
             _deadline_check(deadline, cancelled)
         relative = candidate.relative_to(root).as_posix()
-        if not (relative.startswith("spec/") and relative.endswith(".md")):
-            continue
         if only_path is not None and relative != only_path:
             continue
-        content = _secure_read(root, relative)
+        content = read_document_bytes(root, relative)
+        # reference には画像などのバイナリも置ける。文書区分の復号失敗は扱いを分ける。
+        is_reference = relative.startswith("reference/")
+        if is_reference and b"\0" in content:
+            continue
         try:
             text = content.decode("utf-8")
         except UnicodeError as exc:
+            if is_reference:
+                continue
             raise SearchError("READ_FAILED", "document is not UTF-8") from exc
         documents[relative] = SourceDocument(text, hashlib.sha256(content).hexdigest())
     if _root_identity(root) != initial_root:

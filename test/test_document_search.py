@@ -262,7 +262,7 @@ def test_heading_ranges_follow_markdown_structure(body: str, parts: list[str]) -
     assert [body[start:end] for start, end in _heading_ranges(body)] == parts
 
 
-def test_search_only_reads_oracle_doc_markdown(
+def test_search_reads_all_document_roles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """分類と spec・拡張子の条件を本文の open より前に適用する。"""
@@ -270,8 +270,8 @@ def test_search_only_reads_oracle_doc_markdown(
     for relative in (
         "spec/AGENTS.md",
         "spec/note.txt",
-        "reference/src/code.md",
-        "specument/other.md",
+        "decision/note.txt",
+        "specification/other.md",
         "realization.md",
     ):
         target = root / relative
@@ -279,17 +279,29 @@ def test_search_only_reads_oracle_doc_markdown(
         target.write_text("対象外の本文\n")
     from commons import runtime_document_search as module
 
-    original = module._secure_read
+    expected = {
+        "spec/allowed.md",
+        "decision/a.md",
+        "reference/src/code.py",
+        "reference/schema",
+        "reference/readme.md",
+    }
+    for relative in expected - {"spec/allowed.md"}:
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("検索対象")
+    (root / "reference/icon").write_bytes(b"\0binary")
+    original = module.read_document_bytes
     opened: list[str] = []
 
     def tracked_read(work_root: Path, relative: str) -> bytes:
         opened.append(relative)
         return original(work_root, relative)
 
-    monkeypatch.setattr(module, "_secure_read", tracked_read)
+    monkeypatch.setattr(module, "read_document_bytes", tracked_read)
     result = scan_documents(root)
-    assert set(result) == {"spec/allowed.md"}
-    assert opened == ["spec/allowed.md"]
+    assert set(result) == expected
+    assert set(opened) == expected | {"reference/icon"}
 
 
 def test_search_syncs_edits_and_reuses_unchanged_embeddings(
@@ -335,6 +347,43 @@ def test_search_syncs_edits_and_reuses_unchanged_embeddings(
         assert sync.deleted == 1 and sync.chunk_count == 0
 
 
+def test_search_follows_moved_ids_and_drops_former_document_paths(
+    tmp_path, unsynced_search_storage
+):
+    """同じ ID の移動で原文の位置を更新し、区分を外れたファイルを返さない。"""
+    root = _repo_with_docs(tmp_path)
+    (root / "spec/allowed.md").unlink()
+    (root / "decision").mkdir()
+    (root / "reference").mkdir()
+    old = root / "decision/original.md"
+    old.write_text("# [DEC-000031] 人間の要求\n規則\n")
+    query = "[DEC-000031]"
+    with closing(
+        DocumentSearch(
+            root, _tuning(), worker=_InferenceDouble(), installation_root=tmp_path
+        )
+    ) as search:
+        assert [hit["path"] for hit in search.search(query)["hits"]] == [
+            "decision/original.md"
+        ]
+        moved = old.rename(root / "decision/moved.md")
+        result = search.search(query)
+        (hit,) = result["hits"]
+        assert hit["path"] == "decision/moved.md"
+        assert (
+            query
+            in (root / hit["path"])
+            .read_text()
+            .splitlines()[hit["ranges"][0]["start_line"] - 1]
+        )
+        moved.rename(root / "decision/moved.txt")
+        assert search.search(query)["hits"] == []
+        (root / "reference/schema").write_text("参照先 [DEC-000031]\n")
+        assert [hit["path"] for hit in search.search(query)["hits"]] == [
+            "reference/schema"
+        ]
+
+
 @pytest.mark.parametrize(
     "edit_at", [None, "document_prepared", "chunk", "document_complete", "after_stream"]
 )
@@ -349,13 +398,13 @@ def test_sync_rechecks_event_source_without_rereading_other_documents(
     docs = root / "spec"
     (docs / "second.md").write_text("# second\n本文\n")
     opened = []
-    secure_read = module._secure_read
+    secure_read = module.read_document_bytes
 
     def tracked_read(work_root, relative):
         opened.append(relative)
         return secure_read(work_root, relative)
 
-    monkeypatch.setattr(module, "_secure_read", tracked_read)
+    monkeypatch.setattr(module, "read_document_bytes", tracked_read)
 
     class ObservedWorker(_InferenceDouble):
         def stream_chunks(self, documents, resumes, on_event, **kwargs):
@@ -1726,7 +1775,7 @@ def test_stdio_mcp_discovers_only_search_and_reports_not_ready(
         "config": None,
         "log_context": {
             "path": str(log_path),
-            "command": "oracle investigation",
+            "command": "decision plan",
             "execution_id": "exec_test",
             "codex_call_id": "cc_test",
         },
@@ -1806,7 +1855,7 @@ def test_stdio_mcp_discovers_only_search_and_reports_not_ready(
     assert events[-1]["failure_code"] == "NOT_READY"
     assert events[-1]["decision_seconds"]["post_sync_search"] is None
     assert all(event["codex_call_id"] == "cc_test" for event in events)
-    assert all(event["command"] == "oracle investigation" for event in events)
+    assert all(event["command"] == "decision plan" for event in events)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")

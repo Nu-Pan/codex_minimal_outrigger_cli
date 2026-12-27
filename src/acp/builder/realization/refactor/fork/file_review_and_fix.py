@@ -1,6 +1,6 @@
 """realization refactor の file review 正本 builder を再公開する adapter。
 
-対応する oracle file:
+対応する仕様:
 `{{work-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py`
 `{{work-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.json`。
 """
