@@ -67,11 +67,11 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 
 apply の両段階、両 join の競合解消、feedback の同一性判定・修正、realization の調査と改善、重要事項の確認で使う Structured Output の形式と各項目の意味は、各関数が指定する JSON Schema 全体に委ねる。「出力 schema」は、対応する Python ファイルの拡張子を `.json` に替えたファイルを指す。
 
-- **形式検証・修正**　[format.py](../reference/src/reference/request_builder/decision/format.py)\
+- **apply の形式検証・修正**　[format.py](../reference/src/reference/request_builder/decision/format.py)\
   `build_decision_format_request`
 
-- **調査・提案と再開**　[decision/plan/launch_tui.py](../reference/src/reference/request_builder/decision/plan/launch_tui.py)\
-  `build_decision_plan_request`
+- **決定の相談・編集と再開**　[decision/assist/launch_tui.py](../reference/src/reference/request_builder/decision/assist/launch_tui.py)\
+  `build_decision_assist_request`
 
 - **spec 同期と realization 追従**　[launch_exec.py](../reference/src/reference/request_builder/decision/apply/launch_exec.py)（[出力 schema](../reference/src/reference/request_builder/decision/apply/launch_exec.json)）\
   `build_decision_apply_spec_request`\

@@ -34,10 +34,11 @@ def build_cmoc_basic_policy(
                 分類の対象に残ったファイルを次のように分ける。`**/` は途中にディレクトリがない場合も含む。
 
                 - decision file（`{{work-root}}/decision/**/*.md`）には、人間が今後も守りたい要求や判断を書く。
-                - reference file（`{{work-root}}/reference` 配下）は人間が保守する自由形式の資料やコードである。decision が対象箇所と委ねる事項を特定した範囲だけを要求として扱う。
+                - reference file（`{{work-root}}/reference` 配下）は自由形式の資料やコードである。decision が対象箇所と委ねる事項を特定した範囲だけを要求として扱う。
                 - spec file（`{{work-root}}/spec/**/*.md`）には、エージェントが要求を具体化した仕様を書く。エージェントが補った条件は、spec に書かれただけでは人間の決定にならない。
                 - realization file（残りすべて）は、要求と現行の spec を満たす実装・テスト・補助ファイルである。実装の現状から人間の要求を逆算しない。
 
+                decision・reference の編集をエージェントが担当する場合も、何を要求として採用するかは人間が決める。
                 decision と spec は GitHub Flavored Markdown で記述し、見出し一つを一項目とする。
                 各区分の説明は読み書きの許可を意味しない。今回の作業範囲と file access policy に従うこと。
                 """,

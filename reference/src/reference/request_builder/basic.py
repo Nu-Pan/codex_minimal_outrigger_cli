@@ -15,7 +15,7 @@ class FileAccessMode(StrEnum):
     """
 
     READONLY = auto()
-    DECISION_PLAN = auto()
+    DECISION_ASSIST = auto()
     DECISION_WRITE = auto()
     SPEC_WRITE = auto()
     REALIZATION_WRITE = auto()
@@ -73,7 +73,7 @@ class AgentCallParameter:
     # 完全 prompt を構築する場合も同じ有効化状態を渡す。
     enable_document_search_mcp: bool = False
 
-    # decision 形式修正 call に cmoc_decision_validation MCP server を提供する。
+    # assist の初回・対話・再開と apply の形式修正で decision の検証 MCP を提供する。
     enable_decision_validation_mcp: bool = False
 
     # feedback reporter の提供判断。完全 prompt を構築する場合も同じ値を渡す。

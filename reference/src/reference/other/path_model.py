@@ -13,8 +13,8 @@
 ## パスの表記例
 
 - ユーザーは `{{repo-root}}` をカレントとして `{{cmoc-root}}/bin/cmoc` を呼び出す
-- `cmoc decision plan` と `cmoc tui` の初回は所属 repository の main worktree を agent call の cwd とし、再開時は保存済みの cwd を使う
-- decision の形式検証・修正は plan では main worktree、apply では run worktree の root を cwd とする
+- `cmoc decision assist` と `cmoc tui` の初回は所属 repository の main worktree を agent call の cwd とし、再開時は保存済みの cwd を使う
+- decision の検証 MCP は assist では対話と同じ main worktree、apply の形式検証・修正では run worktree を対象とする
 - `cmoc decision apply`、`cmoc realization refactor`、feedback report の同一性判定と修正では、隔離用の linked worktree の `{{run-root}}` を cwd とする
 - 編集 run の自動 join と明示 join の競合解消 call は、session を統合中の run worktree を agent call の cwd とする
 - session join の競合解消 call は、home を統合中の session worktree の root を cwd とする
