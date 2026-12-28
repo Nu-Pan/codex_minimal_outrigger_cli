@@ -102,63 +102,59 @@ class CmocConfigCodex:
     # agent_call_kind --> 直接設定
     # NOTE
     #   同じ呼び出し種別には一つの設定を使う [DEC-000094]。
+    #   定額の利用枠に余裕がある前提で、判断の精度を優先し、作業ごとに推論量を調整する。
     agent_calls: dict[str, CodexCallConfig] = field(
         default_factory=lambda: {
             # decision apply の spec 同期は、実装を読まずに一度の呼び出しで判断するため品質を優先する。
             "spec_edit": CodexCallConfig(
                 model_provider="openai",
-                model="gpt-6-astra",
+                model="gpt-6.3-astra",
                 reasoning_effort="max",
             ),
             # realization 追従・refactor・feedback の修正で共有する [DEC-000126]。
-            # 編集方針の揺れを抑え、反復時の費用も考慮する。編集範囲は各リクエストで指定する。
+            # 調査から検証までの精度と巡回の処理時間を考慮する。編集範囲は各リクエストで指定する。
             "realization_edit": CodexCallConfig(
                 model_provider="openai",
-                model="gpt-6.1-sol",
+                model="gpt-6.3-astra",
                 reasoning_effort="xhigh",
             ),
-            # NOTE
-            #   ここでミスるとブランチ上の作業結果がぶち壊しになる
-            #   リスクを鑑みて、品質が至上命題
+            # 競合解消では両ブランチの変更意図を保つため、推論量を最大にする。
             "build_merge_conflict_resolution_request": CodexCallConfig(
                 model_provider="openai",
-                model="gpt-6-astra",
+                model="gpt-6.3-astra",
                 reasoning_effort="max",
             ),
-            # NOTE
-            #   人間が直接読む文章を出すので、品質が至上命題
+            # 人間の判断材料になるため、要求の照合と提案の精度を優先する。
             "build_decision_plan_request": CodexCallConfig(
                 model_provider="openai",
-                model="gpt-6-astra",
+                model="gpt-6.3-astra",
                 reasoning_effort="max",
             ),
-            # NOTE
-            #   plan と apply に共通する decision の形式検証・修正用。
-            #   decision の形式修正は、半分機械的な修正なので、性能は妥協可能
+            # plan と apply の形式修正では、機械検証だけでは確認できない参照の意図を保つ。
             "build_decision_format_request": CodexCallConfig(
                 model_provider="openai",
-                model="gpt-6.1-sol",
-                reasoning_effort="max",
+                model="gpt-6.3-astra",
+                reasoning_effort="high",
             ),
-            # feedback の同一性判定。修正とは別の呼び出し種別を使う。
+            # feedback の同一性判定では、機械的な完全一致で判別できない報告の根拠を照合する。
             "build_feedback_issue_normalization_request": CodexCallConfig(
                 model_provider="openai",
-                model="gpt-6.1-sol",
-                reasoning_effort="max",
+                model="gpt-6.3-astra",
+                reasoning_effort="xhigh",
             ),
-            # NOTE TUI で人間とターンを回すので品質が至上命題
+            # 汎用 TUI では複雑な依頼への対応力と対話の応答性を両立する。
             "build_tui_request": CodexCallConfig(
                 model_provider="openai",
-                model="gpt-6-astra",
-                reasoning_effort="max",
+                model="gpt-6.3-astra",
+                reasoning_effort="xhigh",
             ),
-            # NOTE report 全文の重要事項確認を独立した call 種別として調整する。
+            # 重要事項の確認では、固定された report 全文の途中経過と最終結果を照合する。
             "build_primary_report_review_request": CodexCallConfig(
                 model_provider="openai",
-                model="gpt-6.1-sol",
-                reasoning_effort="max",
+                model="gpt-6.3-astra",
+                reasoning_effort="high",
             ),
-            # NOTE 終了結果だけを使う probe なので、一番安いモデルなら何でも良い
+            # quota だけの回復確認では、指定された短い応答を求めるため推論量を抑える。
             "build_quota_availability_probe_request": CodexCallConfig(
                 model_provider="openai",
                 model="gpt-6-luna",
