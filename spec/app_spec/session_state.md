@@ -107,7 +107,7 @@ apply の両段階で共用する比較の始点 [SPC-000314]。初期値は `nu
 
 ### [SPC-000307] `run.kind`
 
-active な編集 run の workload [SPC-000338] を表し、join と abandon はこの値から workload を解決する。`decision_apply` は形式検証・修正から realization 追従まで共通とする。`cmoc decision plan` は形式修正を行っても run を作らず、この field の値にならない。
+active な編集 run の workload [SPC-000338] を表し、join と abandon はこの値から workload を解決する。`decision_apply` は形式検証・修正から realization 追従まで共通とする。`cmoc decision assist` は編集を任された場合も run を作らず、この field の値にならない。
 
 各 kind の自動 join と復旧の境界は、編集 run の対象 [SPC-000338]、run の join 失敗と復旧 [SPC-000355] に従う。
 
