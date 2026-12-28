@@ -161,10 +161,10 @@
   "reference/src/reference/request_builder/decision/apply/launch_exec.py": {
     "last_investigated_at": null
   },
-  "reference/src/reference/request_builder/decision/format.py": {
+  "reference/src/reference/request_builder/decision/assist/launch_tui.py": {
     "last_investigated_at": null
   },
-  "reference/src/reference/request_builder/decision/plan/launch_tui.py": {
+  "reference/src/reference/request_builder/decision/format.py": {
     "last_investigated_at": null
   },
   "reference/src/reference/request_builder/feedback/report/normalize_issue.json": {
