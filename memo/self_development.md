@@ -2,7 +2,7 @@
 
 ## 前提
 
-- Ubuntu 24.04 LTS + bash 環境を想定
+- Ubuntu 24.04 LTS + Bash 環境を想定。補完には `bash-completion` を使う
 - cmoc を stage0, stage1 に分けて、 cmoc-stage0 を使って cmoc-stage1 の開発を行う
 
 ## セットアップ
@@ -18,7 +18,7 @@ exec "$HOME/codex_minimal_outrigger_cli_stage0/bin/cmoc" "$@"
 EOF
 chmod +x ~/bin/cmoc-stage0
 ```
-4. `~/.bashrc` を手動で編集し、以下を追加する
+4. `~/bin` が `PATH` にない場合は、以下を `~/.bashrc` に追加し、`source ~/.bashrc` で反映する
 ```bash
 # cmoc stage0 path
 case ":$PATH:" in
@@ -26,23 +26,20 @@ case ":$PATH:" in
   *) PATH="$HOME/bin:$PATH" ;;
 esac
 export PATH
-
-# cmoc stage0 completion
-_cmoc_stage0_completion() {
-    local IFS=$'\n'
-    COMPREPLY=( $( env COMP_WORDS="${COMP_WORDS[*]}" \
-                   COMP_CWORD=$COMP_CWORD \
-                   _CMOC_COMPLETE=complete_bash cmoc-stage0 ) )
-    return 0
-}
-complete -o default -F _cmoc_stage0_completion cmoc-stage0
 ```
-5. `~/.bashrc` を再ロード (ターミナル再起動とかで良い)
+5. `cmoc-stage0 --install-completion` は転送先の `cmoc` にだけ補完を登録する。`cmoc-stage0` 用の補完はリポジトリのルートで以下を実行して登録する。
 
+```bash
+completion_file="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/cmoc-stage0"
+install -Dm644 memo/cmoc_stage0_completion.bash "$completion_file"
+source "$completion_file"
+```
+
+新しい Bash では初回の補完時に自動で読み込まれる。`cmoc-stage0 decision ap` まで入力し、Tab キーで `apply` に補完されることを確認する。
 
 ## 基本的なワークフロー
 
-1. `cmoc-stage0` を使って stage1 上で cmoc 開発フローを１周 (e.g. `cmoc-stage0 branch` から `cmoc-stage0-merge` まで) 回す
+1. stage1 上で `cmoc-stage0 session fork` から `cmoc-stage0 session join` までの開発フローを１周する
 2. stage1 上で master branch を remote へ push
 3. stage0 側で remote の master branch を pull
 4. 先頭に戻る
