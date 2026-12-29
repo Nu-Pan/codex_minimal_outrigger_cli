@@ -14,6 +14,7 @@ import signal
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NoReturn
@@ -260,7 +261,7 @@ def refactor_after_preprocess(
     automatic_join_after_preprocess,
     monkeypatch,
 ):
-    """開始・所見追従・終了・復旧は、修復・同期済みの session から検査する。"""
+    """開始・調査結果の確定・終了・復旧は、修復・同期済みの session から検査する。"""
     # doctor の修復・索引同期・中断は test_doctor_cli.py、fork との結合は
     # test_refactor_fork_commits_mixed_results_until_user_interruption に残す。
     # 管理 file は ready_join_session の初期 commit に揃え、前処理を重ねない。
@@ -706,30 +707,28 @@ def test_run_join_doctor_defers_sync_for_all_run_kinds(
     assert calls == [(tmp_path, expected_sync)]
 
 
-@pytest.mark.parametrize(
-    ("changed_paths", "expected"),
-    [
-        ([], ["- none"]),
-        (["new.md"], ["- rename: file renamed", "  - `new.md`"]),
-    ],
-)
-def test_refactor_change_summary_keeps_only_actual_changed_paths(
-    changed_paths: list[str], expected: list[str]
-) -> None:
-    """change summaryのpathを実際の変更対象へ制限する。"""
-    assert (
-        refactor_module._render_summary(
-            [
-                {
-                    "category": "rename",
-                    "summary": "file renamed",
-                    "changed_paths": ["old.md", "new.md", "outside.md"],
-                }
-            ],
-            changed_paths,
-        )
-        == expected
+def _confirmed_review(target, paths):
+    return refactor_module._ConfirmedUnit(
+        cycle=1,
+        target=target,
+        output={
+            "status": "completed_with_unresolved",
+            "changed_paths": paths,
+            "report": "file renamed\n## reason",
+        },
+        actual_paths=tuple(paths),
+        commit="abc",
+        call_log=Path("log`|<&.md"),
     )
+
+
+def test_refactor_change_summary_keeps_only_actual_changed_paths():
+    """変更が取り消されたパスは変更要約に含めない。"""
+    units = [_confirmed_review("old.md", ["old.md", "new.md", "outside.md"])]
+    assert refactor_module._render_summary(units, []) == ["- none"]
+    summary = refactor_module._render_summary(units, ["new.md"])
+    assert summary[:2] == ["- confirmed: `abc`", "  - `new.md`"]
+    assert "file renamed" in summary[2]
 
 
 @pytest.mark.parametrize(
@@ -746,31 +745,17 @@ def test_refactor_change_summary_keeps_only_actual_changed_paths(
 )
 def test_refactor_change_summary_preserves_special_changed_paths(path, display):
     """path の記号は文字参照にせず保持し、改行を含んでも一覧の構造を壊さない。"""
-    summary = refactor_module._render_summary(
-        [
-            {
-                "category": "rename",
-                "summary": "file renamed",
-                "changed_paths": [path],
-            }
-        ],
-        [path],
-    )
-    committed = refactor_module._render_summary(None, [path])
-    unresolved = refactor_module._render_unresolved_findings(
-        {path: [("title", "reason", Path("log`|<&.md"))]}
-    )
+    unit = _confirmed_review(path, [path])
+    summary = refactor_module._render_summary([unit], [path])
+    unresolved = refactor_module._render_unresolved_reports({path: unit})
     for lines, expected in (
-        (summary, f"rename: file renamed\n{display}"),
-        (committed, f"committed path: {display}"),
-        (
-            unresolved,
-            f"{display}: title\nresolution.summary: reason\nCodex call log: log`|<&.md",
-        ),
+        (summary, f"confirmed: abc\n{display}"),
+        (unresolved, f"{display}\nCodex call log: log`|<&.md"),
     ):
         rendered = "\n".join(lines)
         assert display in rendered
         assert report_text(rendered) == expected
+        assert "\nfile renamed\n## reason\n" in rendered
 
 
 def test_decision_apply_automatically_joins_changes_and_noop(
@@ -1477,15 +1462,14 @@ def test_refactor_fork_stops_tracked_codex_children_before_joinable(
     assert _state(state_path)["run"]["state"] == "ready"
 
 
-def test_refactor_fork_moves_unresolved_target_after_rename(
+def test_refactor_fork_keeps_original_investigation_target_after_rename(
     refactor_after_preprocess: tuple[Path, str, Path],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """同一・後続単位の rename 後も unresolved と state・report を揃える。"""
+    """移動後の巡回日時は新規とし、未解決事項は調査時の起点に記録する。"""
     root, _session_branch, state_path = refactor_after_preprocess
-    # 内容を保つ rename、Git が delete/add とする置換、別所見の追加 file による
-    # 候補の曖昧さと、後続単位の rename を一つの run で検証する。
+    # Git が移動を検出できる場合も、全書き換えや別ファイルの追加を伴う場合も扱う。
     cases = {
         "README.md": ("renamed.md", False, False),
         "rewrite.md": ("rewritten.md", True, False),
@@ -1516,7 +1500,7 @@ def test_refactor_fork_moves_unresolved_target_after_rename(
         parameter: AgentCallParameter,
         **kwargs: object,
     ) -> SimpleNamespace:
-        """同一単位の rename と、未解決所見を残した後の別単位の rename を再現する。"""
+        """同一単位と後続の作業単位での rename を再現する。"""
         worktree = parameter.agent_call_cwd
         target = str(kwargs["purpose"]).removeprefix("realization refactor: ")
         reviewed.append(target)
@@ -1529,43 +1513,16 @@ def test_refactor_fork_moves_unresolved_target_after_rename(
             if replace_content:
                 (worktree / destination).write_text("completely different content\n")
             changed_paths = [source, destination]
-        # 後続単位では fixed の別所見を返し、前の unresolved 所見と log の追従を検査する。
-        later_rename = target == "reference/spec.md"
-        findings = [
-            {
-                "title": "previous rename" if later_rename else f"deferred {source}",
-                "changed_paths": changed_paths,
-                "resolution": {
-                    "status": "fixed" if later_rename else "unresolved",
-                    "summary": (
-                        "rename completed" if later_rename else "needs follow-up"
-                    ),
-                },
-            }
-        ]
         if add_unrelated_file:
-            # {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
-            # rename 判定の候補を増やしても unresolved の changed_paths から
-            # rename 先を特定できることを検証する。
             (worktree / "extra.md").write_text("extra realization\n")
-            findings.append(
-                {
-                    "title": "extra update",
-                    "changed_paths": ["extra.md"],
-                    "resolution": {
-                        "status": "fixed",
-                        "summary": "updated extra file",
-                    },
-                }
-            )
+            changed_paths.append("extra.md")
+        later_rename = target == "reference/spec.md"
         return SimpleNamespace(
             returncode=0,
             output_json={
-                "findings": findings,
-                "verification": {
-                    "status": "passed",
-                    "summary": "fake full quality gate passed",
-                },
+                "status": "completed" if later_rename else "completed_with_unresolved",
+                "changed_paths": changed_paths,
+                "report": "rename completed" if later_rename else f"要確認 {source}",
             },
             call_log_path=(
                 previous_call_log
@@ -1599,15 +1556,16 @@ def test_refactor_fork_moves_unresolved_target_after_rename(
     report = reports[0].read_text()
     assert_report_layout(report)
     assert "中断完了" in report_section(report, "実行結果")
-    assert "保留対象: 4 件" in report_section(report, "要注意事項")
+    assert "未解決事項が残った起点: 4 件" in report_section(report, "要注意事項")
     assert "## Completion\n\nuser_interruption" in report
-    destinations = sorted(destination for destination, *_flags in cases.values())
-    expected_targets = "\n".join(f"  - `{path}`" for path in destinations)
+    expected_targets = "\n".join(f"  - `{path}`" for path in sorted(cases))
     assert (
         f"## Unresolved targets\n\n- count: 4\n- paths:\n{expected_targets}" in report
     )
-    for source, (destination, _replace_content, _add_unrelated_file) in cases.items():
-        assert f"- `{destination}`: deferred {source}" in report
+    unresolved = report_section(report, "Latest unresolved reports")
+    for source, (destination, *_flags) in cases.items():
+        assert f"- `{source}`" in unresolved and f"要確認 {source}" in unresolved
+        assert f"- `{destination}`" not in unresolved
     assert 'completion_reason: "user_interruption"' in report
     assert f"Codex call log: `{previous_call_log}`" in report
 
@@ -1641,8 +1599,9 @@ def test_refactor_state_refresh_rejects_unexpected_processing_unit_changes(
         lambda *_args, **_kwargs: SimpleNamespace(
             returncode=0,
             output_json={
-                "findings": [],
-                "verification": {"status": "not_required", "summary": "no changes"},
+                "status": "completed",
+                "changed_paths": [],
+                "report": "no changes",
             },
         ),
     )
@@ -1653,7 +1612,9 @@ def test_refactor_state_refresh_rejects_unexpected_processing_unit_changes(
         if not target_exists:
             (context.run_worktree / "README.md").unlink()
         with pytest.raises(CmocError, match="想定外差分") as error:
-            refactor_module._run_refactor_unit(context, "README.md", [], {}, [])
+            refactor_module._run_refactor_unit(
+                context, "README.md", [], progress=refactor_module._RefactorProgress()
+            )
 
         assert "memo/unexpected.md" in error.value.detail
         assert "late-realization.md" in error.value.detail
@@ -1663,142 +1624,85 @@ def test_refactor_state_refresh_rejects_unexpected_processing_unit_changes(
         refactor_module.rollback_work_unit(context.run_worktree)
 
 
+@pytest.fixture
+def refactor_cli(
+    refactor_after_preprocess,
+    real_refactor_builder,
+    monkeypatch,
+    tmp_path,
+    nonpersistent_codex_ids,
+):
+    """実際の依頼・出力検証・巡回処理に Fake Codex CLI を接続する。"""
+    setup_codex_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        refactor_module, "build_realization_refactor_request", real_refactor_builder
+    )
+    return refactor_after_preprocess
+
+
+def _review_reply(status, paths, report):
+    stdout = (
+        '{"type":"thread.started","thread_id":"019efe07-4886-7423-b252-625febbe31eb"}\n'
+        '{"type":"turn.completed"}\n'
+    )
+    return (
+        0,
+        stdout,
+        json.dumps({"status": status, "changed_paths": paths, "report": report}),
+    )
+
+
 def test_refactor_rejects_agent_changes_to_cmoc_managed_files(
-    refactor_after_preprocess: tuple[Path, str, Path],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """refactor agent が cmoc 管理 file を変更した場合は commit しない。"""
-    root, _session_branch, state_path = refactor_after_preprocess
+    refactor_cli, monkeypatch
+):
+    """申告と realization の実差分が一致しても管理領域の変更を別に拒否する。"""
+    root, _, state_path = refactor_cli
     managed_path = ".cmoc/gt/realization/refactor/state.json"
 
-    def fake_refactor(
-        parameter: AgentCallParameter,
-        **kwargs: object,
-    ) -> SimpleNamespace:
-        """agent が refactor state を直接変更する状態を再現する。"""
-        worktree = parameter.agent_call_cwd
-        managed = worktree / managed_path
+    def edit(_index, call):
+        managed = call["cwd"] / managed_path
         managed.write_text(managed.read_text() + "\n")
-        return SimpleNamespace(
-            returncode=0,
-            output_json={
-                "findings": [
-                    {
-                        "title": "managed file change",
-                        "changed_paths": [],
-                        "resolution": {"status": "fixed"},
-                    }
-                ],
-                "verification": {
-                    "status": "passed",
-                    "summary": "fake full quality gate passed",
-                },
-            },
-        )
+        (call["cwd"] / "README.md").write_text("changed")
 
-    monkeypatch.setattr(refactor_module, "run_codex_exec", fake_refactor)
-    _stop_after_cycles(monkeypatch)
-
-    result = runner.invoke(
-        app,
-        ["realization", "refactor"],
-        catch_exceptions=False,
+    calls = script_codex_calls(
+        monkeypatch,
+        [_review_reply("completed", ["README.md"], "確認済み")],
+        on_call=edit,
     )
-
-    assert result.exit_code == 1
+    result = runner.invoke(app, ["realization", "refactor"], catch_exceptions=False)
+    assert result.exit_code == 1 and len(calls) == 1
     assert "refactor agent が realization file 以外を変更しました" in result.output
     assert _state(state_path)["run"]["state"] == "error"
-    parts = _state(state_path)["run"]["branch"].split("/")
-    run_worktree = root / ".cmoc" / "gu" / "worktree" / parts[2] / parts[3]
-    restored = run_worktree / managed_path
-    original = root / managed_path
-    assert restored.exists() == original.exists()
-    if original.exists():
-        assert restored.read_text() == original.read_text()
-    assert not worktree_change_paths(run_worktree)
+    worktree = calls[0]["cwd"]
+    assert (worktree / managed_path).read_bytes() == (root / managed_path).read_bytes()
+    assert not worktree_change_paths(worktree)
 
 
-def test_refactor_rejects_unreported_changed_paths_despite_evidences(
-    refactor_after_preprocess: tuple[Path, str, Path],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """evidences でなく changed_paths の申告漏れにより差分を拒否する。"""
-    root, _session_branch, state_path = refactor_after_preprocess
+def test_refactor_rejects_unreported_changed_paths(refactor_cli, monkeypatch):
+    """本文中の変更説明では申告漏れを補えず、補正を使い切ると取り消す。"""
+    root, _, state_path = refactor_cli
 
-    def fake_refactor(
-        parameter: AgentCallParameter,
-        **kwargs: object,
-    ) -> SimpleNamespace:
-        """evidences には全差分を載せ、changed_paths では一部だけ申告する。"""
-        # 起点以外の関連 file も編集できるため、README の順番まで巡回しない。
-        worktree = parameter.agent_call_cwd
-        (worktree / "README.md").write_text("fixed\n")
-        (worktree / "unattributed.py").write_text("unexpected\n")
-        output = {
-            "findings": [
-                {
-                    "title": "README finding",
-                    "evidences": [
-                        {
-                            "path": str(worktree / "README.md"),
-                            "line_start": 1,
-                            "line_end": 1,
-                            "summary": "README の変更行",
-                        },
-                        {
-                            "path": str(worktree / "unattributed.py"),
-                            "line_start": 1,
-                            "line_end": 1,
-                            "summary": "追加した realization file",
-                        },
-                    ],
-                    "changed_paths": ["README.md"],
-                    "reference_requirement": "README を正しく扱う",
-                    "observed_implementation": "README に問題がある",
-                    "reason": "修正が必要",
-                    "resolution": {
-                        "status": "fixed",
-                        "summary": "README を修正した",
-                        "verification": "確認済み",
-                    },
-                },
-            ],
-            "verification": {
-                "status": "passed",
-                "summary": "fake full quality gate passed",
-            },
-        }
-        postcondition = kwargs["structured_output_postcondition"]
-        assert callable(postcondition)
-        issues = postcondition(output, frozenset({"README.md", "unattributed.py"}))
-        if issues:
-            raise CmocError(
-                "Codex CLI の Structured Output 検証に失敗しました。",
-                ["Codex call log を確認してください。"],
-                repr(issues),
-            )
-        return SimpleNamespace(
-            returncode=0,
-            output_json=output,
-        )
+    def edit(index, call):
+        if index == 1:
+            (call["cwd"] / "README.md").write_text("fixed\n")
+            (call["cwd"] / "unattributed.py").write_text("unexpected\n")
 
-    monkeypatch.setattr(refactor_module, "run_codex_exec", fake_refactor)
-    _stop_after_cycles(monkeypatch)
-
-    result = runner.invoke(
-        app,
-        ["realization", "refactor"],
-        catch_exceptions=False,
+    calls = script_codex_calls(
+        monkeypatch,
+        [_review_reply("completed", ["README.md"], "unattributed.py も変更")] * 3,
+        on_call=edit,
     )
-
-    assert result.exit_code == 1
-    assert "Structured Output 検証に失敗しました" in result.output
+    result = runner.invoke(app, ["realization", "refactor"], catch_exceptions=False)
+    assert result.exit_code == 1 and len(calls) == 3, result.output
+    assert all("unattributed.py" in call["prompt"] for call in calls[1:])
     assert _state(state_path)["run"]["state"] == "error"
-    parts = _state(state_path)["run"]["branch"].split("/")
-    worktree = root / ".cmoc" / "gu" / "worktree" / parts[2] / parts[3]
+    worktree = calls[0]["cwd"]
     assert (worktree / "README.md").read_text() == "# repo\n"
     assert not (worktree / "unattributed.py").exists()
     assert not worktree_change_paths(worktree)
+    report = terminal_primary_report(result).read_text()
+    assert "Accepted incomplete report" not in report
+    assert "- committed processing units: 0" in report
 
 
 def test_refactor_changed_path_postcondition_reports_mismatch(
@@ -1814,25 +1718,23 @@ def test_refactor_changed_path_postcondition_reports_mismatch(
     issues = refactor_module._changed_path_postcondition(
         SimpleNamespace(),
         {
-            "findings": [{"changed_paths": ["README.md"]}],
-            "verification": {
-                "status": "passed",
-                "summary": "fake full quality gate passed",
-            },
+            "status": "incomplete",
+            "changed_paths": ["README.md"],
+            "report": "検証未完了",
         },
         frozenset({"README.md", "added.py"}),
     )
 
     assert len(issues) == 1
-    assert issues[0].location == "findings[*].changed_paths"
+    assert issues[0].location == "changed_paths"
     assert issues[0].expected == "['README.md', 'added.py']"
     assert issues[0].observed == "['README.md']"
 
 
-def test_refactor_changed_path_postcondition_uses_deduplicated_union(
+def test_refactor_changed_path_postcondition_compares_sets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """複数所見で重複する changed_paths を集合として照合する。"""
+    """changed_paths の順序や重複によらず集合として照合する。"""
     monkeypatch.setattr(
         refactor_module,
         "unexpected_agent_paths",
@@ -1842,14 +1744,9 @@ def test_refactor_changed_path_postcondition_uses_deduplicated_union(
     issues = refactor_module._changed_path_postcondition(
         SimpleNamespace(),
         {
-            "findings": [
-                {"changed_paths": ["README.md"]},
-                {"changed_paths": ["README.md", "added.py"]},
-            ],
-            "verification": {
-                "status": "passed",
-                "summary": "fake full quality gate passed",
-            },
+            "status": "completed",
+            "changed_paths": ["README.md", "added.py", "README.md"],
+            "report": "確認済み",
         },
         frozenset({"README.md", "added.py"}),
     )
@@ -1879,11 +1776,9 @@ def test_refactor_rejects_agent_commit_and_rolls_back_unit(
         return SimpleNamespace(
             returncode=0,
             output_json={
-                "findings": [],
-                "verification": {
-                    "status": "passed",
-                    "summary": "fake full quality gate passed",
-                },
+                "status": "completed",
+                "changed_paths": ["README.md"],
+                "report": "fake full quality gate passed",
             },
         )
 
@@ -3309,7 +3204,7 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
     monkeypatch: pytest.MonkeyPatch,
     real_refactor_builder,
 ) -> None:
-    """各結果の停止・確定順序と、正規化・unresolved・warning の保存を検証する。"""
+    """各結果の停止・確定順序と、作業報告・未解決事項・warning の保存を検証する。"""
     # 変更のない一巡を共有し、停止順序・警告保存のためだけの巡回を重複させない。
     root, _session_branch, state_path = ready_content_session
     reviewed: list[str] = []
@@ -3343,7 +3238,7 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
         parameter: AgentCallParameter,
         **kwargs: object,
     ) -> SimpleNamespace:
-        """差分のない fixed、unresolved、所見なしを別 target へ返す。"""
+        """差分のない作業単位で、状態と紛らわしい語を報告に含める。"""
         purpose = str(kwargs["purpose"])
         target = purpose.removeprefix("realization refactor: ")
         run_branch = _state(state_path)["run"]["branch"]
@@ -3354,39 +3249,16 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
         assert f"- {{{{target-path}}}} = {worktree / target}" in parameter.prompt
         reviewed.append(target)
         events.append("review")
-        if target == ".gitignore":
-            findings = [
-                {
-                    "title": "差分のない fixed 自己申告",
-                    "changed_paths": [],
-                    "resolution": {
-                        "status": "fixed",
-                        "summary": "agent は修正済みと申告した",
-                    },
-                }
-            ]
-        elif target == "README.md":
-            findings = [
-                {
-                    "title": "README unresolved finding",
-                    "changed_paths": [],
-                    "resolution": {
-                        "status": "unresolved",
-                        "summary": "人間の判断が必要",
-                    },
-                },
-            ]
-        else:
-            findings = []
+        unresolved = target == "README.md"
         return SimpleNamespace(
             returncode=0,
             call_log_path=call_log,
             output_json={
-                "findings": findings,
-                "verification": {
-                    "status": "passed",
-                    "summary": "fake full quality gate passed",
-                },
+                "status": "completed_with_unresolved" if unresolved else "completed",
+                "changed_paths": [],
+                "report": "completed にするには人間の判断が必要"
+                if unresolved
+                else "incomplete の例を確認。変更不要。",
             },
         )
 
@@ -3429,9 +3301,10 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
     assert list(report.parent.glob("*.md")) == [report]
     report_text = report.read_text()
     assert cleanup_warning in report_text
-    assert "- `.gitignore`: 0 finding(s)" in report_text
-    assert "- `reference/spec.md`: 0 finding(s)" in report_text
-    assert "- `README.md`: 1 finding(s)" in report_text
+    assert "- `.gitignore`: completed" in report_text
+    assert "- `reference/spec.md`: completed" in report_text
+    assert "- `README.md`: completed_with_unresolved" in report_text
+    assert "- cycle changed units: 0" in report_text
     assert 'command: "cmoc realization refactor"' in report_text
     assert 'terminal_classification: "user_interruption"' in report_text
     assert 'completion_reason: "user_interruption"' in report_text
@@ -3440,8 +3313,8 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
     assert f"- processed targets: {len(refactor_state)}" in report_text
     assert "- uninvestigated targets: 0" in report_text
     assert "- count: 1" in report_text
-    assert "README unresolved finding" in report_text
-    assert "resolution.summary: 人間の判断が必要" in report_text
+    unresolved = report_section(report_text, "Latest unresolved reports")
+    assert "人間の判断が必要" in unresolved and "変更不要" not in unresolved
     assert f"Codex call log: `{call_log}`" in report_text
     assert "## Change summary\n\n- none\n" in report_text
     assert "## Refactor state" not in report_text
@@ -3893,7 +3766,7 @@ def test_refactor_interrupt_after_unit_commit_reports_confirmed_unit(
         parameter: AgentCallParameter,
         **kwargs: object,
     ) -> SimpleNamespace:
-        """README の commit 済み処理単位に unresolved finding を返す。"""
+        """README の調査で変更と未解決事項を残す。"""
         assert kwargs["purpose"] == "realization refactor: README.md"
         reviewed.append("README.md")
         worktree = parameter.agent_call_cwd
@@ -3902,26 +3775,14 @@ def test_refactor_interrupt_after_unit_commit_reports_confirmed_unit(
             returncode=0,
             call_log_path=call_log,
             output_json={
-                "findings": [
-                    {
-                        "title": "README unresolved finding",
-                        "changed_paths": ["README.md"],
-                        "resolution": {
-                            "status": "unresolved",
-                            "summary": "人間の判断が必要",
-                        },
-                    }
-                ],
-                "verification": {
-                    "status": "passed",
-                    "summary": "fake full quality gate passed",
-                },
+                "status": "completed_with_unresolved",
+                "changed_paths": ["README.md"],
+                "report": "検証済み。残る問題は人間の判断が必要",
             },
         )
 
     original_commit = refactor_module.commit_work_unit
-    original_tree_changes = refactor_module.tree_changes
-    tree_interrupted = False
+    emit = refactor_module._emit_refactor_progress
 
     def commit_then_interrupt(
         worktree: Path,
@@ -3938,28 +3799,21 @@ def test_refactor_interrupt_after_unit_commit_reports_confirmed_unit(
             raise KeyboardInterrupt()
         return result
 
-    def interrupt_during_recording(
-        worktree: Path,
-        base: str,
-        end: str = "HEAD",
-    ) -> list[GitChange]:
-        """commit 済み処理単位の差分記録中断を再現する。"""
-        nonlocal tree_interrupted
-        changes = original_tree_changes(worktree, base, end)
-        if (
-            interrupt_point == "post_commit_record"
-            and not tree_interrupted
-            and any("README.md" in change.paths for change in changes)
+    def interrupt_after_recording(progress):
+        """確定記録を保存した直後、次の起点に移る前に中断する。"""
+        if interrupt_point == "post_commit_record" and progress.phase.startswith(
+            "confirmed:"
         ):
-            tree_interrupted = True
             interruptions.append("post_commit_record")
             raise KeyboardInterrupt()
-        return changes
+        emit(progress)
 
     monkeypatch.setattr(refactor_module, "run_codex_exec", fake_refactor)
     _stop_after_cycles(monkeypatch)
     monkeypatch.setattr(refactor_module, "commit_work_unit", commit_then_interrupt)
-    monkeypatch.setattr(refactor_module, "tree_changes", interrupt_during_recording)
+    monkeypatch.setattr(
+        refactor_module, "_emit_refactor_progress", interrupt_after_recording
+    )
 
     result = runner.invoke(
         app,
@@ -3984,9 +3838,20 @@ def test_refactor_interrupt_after_unit_commit_reports_confirmed_unit(
     report_text = report.read_text()
     assert "- processed targets: 1" in report_text
     assert "- completed cycles: 0" in report_text
-    assert "- `README.md`: 1 finding(s)" in report_text
+    assert "- `README.md`: completed_with_unresolved" in report_text
     assert "- count: 1" in report_text
-    assert "README unresolved finding" in report_text
+    assert "人間の判断が必要" in report_section(
+        report_text, "Latest unresolved reports"
+    )
+    metadata = report_metadata(report_text)
+    assert metadata["changed_unit_count"] == metadata["unresolved_target_count"] == 1
+    events = [
+        json.loads(line)
+        for line in Path(metadata["subcommand_log_path"]).read_text().splitlines()
+    ]
+    finished = next(event for event in events if event["event"] == "command_finished")
+    assert finished["changed_unit_count"] == finished["unresolved_target_count"] == 1
+    assert "- changed units: `1`" in result.output
 
 
 def test_refactor_interrupt_cleanup_failure_sets_error_and_reports(
@@ -4123,24 +3988,20 @@ def test_refactor_interruption_allows_only_join_conflict_call(
             (parameter.agent_call_cwd / "README.md").write_text("refactor result\n")
             (root / "README.md").write_text("session result\n")
             commit_work_unit(root, "concurrent session change")
-            findings = [
-                {
-                    "title": "update",
-                    "changed_paths": ["README.md"],
-                    "resolution": {"status": "fixed", "summary": "verified"},
-                }
-            ]
+            changed_paths = ["README.md"]
         elif "README.md" in reviewed:
             stopped = True
             signal.raise_signal(signal.SIGINT)
             pytest.fail("work resumed after interruption")
         else:
-            findings = []
+            changed_paths = []
         return SimpleNamespace(
             returncode=0,
+            call_log_path=root / "call.json",
             output_json={
-                "findings": findings,
-                "verification": {"status": "passed", "summary": "full gate passed"},
+                "status": "completed",
+                "changed_paths": changed_paths,
+                "report": "full gate passed",
             },
         )
 
@@ -4475,18 +4336,13 @@ def test_refactor_summary_distinguishes_net_artifacts_from_unit_history(
         else:
             change_kind = "revert"
             path.write_text("changed\n" if reviewed[target] == 1 else "# repo\n")
-        findings = [
-            {
-                "title": change_kind,
-                "changed_paths": [target],
-                "resolution": {"status": "fixed", "summary": "confirmed change"},
-            }
-        ]
         return SimpleNamespace(
             returncode=0,
+            call_log_path=root / "call.json",
             output_json={
-                "findings": findings,
-                "verification": {"status": "passed", "summary": "full gate passed"},
+                "status": "completed",
+                "changed_paths": [target],
+                "report": f"{change_kind}: confirmed change, full gate passed",
             },
         )
 
@@ -4502,11 +4358,10 @@ def test_refactor_summary_distinguishes_net_artifacts_from_unit_history(
     assert not (worktree / deleted_path).exists()
     assert (worktree / "README.md").read_text() == "# repo\n"
     assert reviewed == {"README.md": 2, deleted_path: 1}
-    assert summary.strip() == (
-        f"- confirmed: delete: fixed: confirmed change\n  - `{deleted_path}`"
-    )
-    assert "revert: fixed: confirmed change" in report
-    assert "- resolutions:" in report
+    assert f"  - `{deleted_path}`" in summary
+    assert "delete: confirmed change" in summary
+    assert "revert:" not in summary and "README.md" not in summary
+    assert "revert: confirmed change" in report_section(report, "Processing units")
     assert "full gate passed" in report
 
 
@@ -4560,7 +4415,7 @@ def test_refactor_cycle_interruption_respects_state_commit_boundary(
     assert "- cycle confirmed investigations: 0" in report
 
 
-def test_refactor_keeps_unresolved_findings_when_next_cycle_start_is_interrupted(
+def test_refactor_keeps_unresolved_reports_when_next_cycle_start_is_interrupted(
     refactor_after_preprocess,
     monkeypatch,
     refactor_unit_diff_queries,
@@ -4589,20 +4444,9 @@ def test_refactor_keeps_unresolved_findings_when_next_cycle_start_is_interrupted
             returncode=0,
             call_log_path=parameter.agent_call_cwd / "call.json",
             output_json={
-                "findings": [
-                    {
-                        "title": "deferred",
-                        "changed_paths": [],
-                        "resolution": {
-                            "status": "unresolved",
-                            "summary": "try next cycle",
-                        },
-                    }
-                ],
-                "verification": {
-                    "status": "not_required",
-                    "summary": "no net changes",
-                },
+                "status": "completed_with_unresolved",
+                "changed_paths": [],
+                "report": "try next cycle",
             },
         )
 
@@ -4616,8 +4460,8 @@ def test_refactor_keeps_unresolved_findings_when_next_cycle_start_is_interrupted
     assert "- completed cycles: 1" in report
     assert "- current cycle: 2" in report
     assert "- cycle confirmed investigations: 0" in report
-    assert "- cycle deferred targets: 0" in report
-    assert "## Unresolved findings\n\n- `README.md`: deferred" in report
+    assert "- cycle unresolved targets: 0" in report
+    assert "## Latest unresolved reports\n\n- `README.md`" in report
     assert "try next cycle" in report
 
 
@@ -4645,33 +4489,21 @@ def test_refactor_repeats_cycles_with_oldest_timestamp_priority(
     def review(parameter, **kwargs):
         target = kwargs["purpose"].removeprefix("realization refactor: ")
         reviewed.append(target)
-        findings = []
+        paths = []
         if len(reviewed) == 1:
             assert target == ".gitignore"
             (parameter.agent_call_cwd / "src").mkdir(exist_ok=True)
             (parameter.agent_call_cwd / "src/new.py").write_text("VALUE = 1\n")
             (parameter.agent_call_cwd / "README.md").write_text("related edit\n")
-            findings = [
-                {
-                    "title": "related changes",
-                    "changed_paths": ["src/new.py", "README.md"],
-                    "resolution": {"status": "fixed", "summary": "verified edits"},
-                }
-            ]
-        elif target == "README.md" and reviewed.count(target) == 1:
-            findings = [
-                {
-                    "title": "deferred",
-                    "changed_paths": [],
-                    "resolution": {"status": "unresolved", "summary": "try next cycle"},
-                }
-            ]
+            paths = ["src/new.py", "README.md"]
+        unresolved = target == "README.md" and reviewed.count(target) == 1
         return SimpleNamespace(
             returncode=0,
             call_log_path=parameter.agent_call_cwd / "call.json",
             output_json={
-                "findings": findings,
-                "verification": {"status": "passed", "summary": "full gate passed"},
+                "status": "completed_with_unresolved" if unresolved else "completed",
+                "changed_paths": paths,
+                "report": "try next cycle" if unresolved else "full gate passed",
             },
         )
 
@@ -4703,7 +4535,7 @@ def test_refactor_repeats_cycles_with_oldest_timestamp_priority(
     assert "- completed cycles: 2" in report
     assert "- processed targets: 4" in report
     assert "- committed processing units: 7" in report
-    assert "## Unresolved findings\n\n- none" in report
+    assert "## Latest unresolved reports\n\n- none" in report
     assert "test timing: unavailable" in result.output
 
 
@@ -4718,148 +4550,233 @@ def test_refactor_latest_resolution_survives_commit_inspection_failure(
         refactor_module, "refactor_cycle_targets", lambda _state: ["README.md"]
     )
     reviewed = 0
-    inspect = refactor_module.tree_changes
 
     def review(parameter, **kwargs):
         nonlocal reviewed
         assert kwargs["purpose"] == "realization refactor: README.md"
         reviewed += 1
-        verification = {"status": "not_required", "summary": "no edits"}
-        if reviewed == 1:
-            findings = [
-                {
-                    "title": "old unresolved finding",
-                    "changed_paths": [],
-                    "resolution": {"status": "unresolved", "summary": "defer"},
-                }
-            ]
-        else:
+        if reviewed == 2:
             (parameter.agent_call_cwd / "README.md").write_text("resolved\n")
-            findings = [
-                {
-                    "title": "resolved finding",
-                    "changed_paths": ["README.md"],
-                    "resolution": {"status": "fixed", "summary": "resolved"},
-                }
-            ]
-            verification = {"status": "passed", "summary": "full gate passed"}
         return SimpleNamespace(
             returncode=0,
             call_log_path=parameter.agent_call_cwd / "call.json",
             output_json={
-                "findings": findings,
-                "verification": verification,
+                "status": "completed_with_unresolved" if reviewed == 1 else "completed",
+                "changed_paths": [] if reviewed == 1 else ["README.md"],
+                "report": "未解決" if reviewed == 1 else "resolved",
             },
         )
 
-    def failed_unit_inspection(*args):
-        if reviewed == 2 and len(args) == 3:
-            raise RuntimeError("committed unit inspection failed")
-        return inspect(*args)
+    # 各確定時の rename 追跡は不要。終了報告での net 差分照会だけ失敗させる。
+    def failed_inspection(*args):
+        raise RuntimeError("committed unit inspection failed")
 
     monkeypatch.setattr(refactor_module, "run_codex_exec", review)
-    monkeypatch.setattr(refactor_module, "tree_changes", failed_unit_inspection)
+    monkeypatch.setattr(refactor_module, "tree_changes", failed_inspection)
+    _stop_after_cycles(monkeypatch, cycles=2)
     result = runner.invoke(app, ["realization", "refactor"], catch_exceptions=False)
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 0, result.output
     assert reviewed == 2
-    run = _state(state_path)["run"]
-    worktree = root / ".cmoc/gu/worktree" / Path(*run["branch"].split("/")[2:])
+    assert _state(state_path)["run"]["state"] == "ready"
+    worktree = root
     assert (
         load_refactor_state(worktree)["README.md"]["last_investigated_at"] is not None
     )
     assert (worktree / "README.md").read_text() == "resolved\n"
     assert not worktree_change_paths(worktree)
     report = terminal_primary_report(result).read_text()
-    assert "## Unresolved findings\n\n- none" in report
+    assert "## Latest unresolved reports\n\n- none" in report
     assert "committed unit inspection failed" in report
 
 
-def _unverified_refactor_review(parameter, verification_status):
-    (parameter.agent_call_cwd / "README.md").write_text("unverified change\n")
-    return SimpleNamespace(
-        returncode=0,
-        output_json={
-            "findings": [
-                {
-                    "title": "change",
-                    "changed_paths": ["README.md"],
-                    "resolution": {"status": "fixed", "summary": "changed"},
-                }
-            ],
-            "verification": {
-                "status": verification_status,
-                "summary": "gate not passed",
-            },
-        },
-    )
-
-
-def test_refactor_rejects_unverified_changes_before_state_update(tmp_path, monkeypatch):
-    """未検証の各 status で成果物と調査 state を確定しない。"""
-    # 実 Git の差分分類・HEAD 保持・rollback は次の CLI test に残す。
-    # ここでは検出済みの差分を渡し、status の判定に run worktree を準備しない。
-    context = SimpleNamespace(
-        repo=tmp_path, run_worktree=tmp_path, session_id=SESSION_ID
-    )
-    target = tmp_path / "README.md"
-    target.write_text("# repo\n")
-    before_state = {"README.md": {"last_investigated_at": None}}
-    write_refactor_state(tmp_path, before_state)
-    monkeypatch.setattr(
-        refactor_module, "run_git", lambda *_args: SimpleNamespace(stdout="unit-head\n")
-    )
-    monkeypatch.setattr(refactor_module, "load_config", lambda _root: object())
-    monkeypatch.setattr(
-        refactor_module,
-        "worktree_change_paths",
-        lambda *_args, **_kwargs: ["README.md"],
-    )
-    monkeypatch.setattr(refactor_module, "unexpected_agent_paths", lambda *_args: [])
-    commit = Mock()
-    monkeypatch.setattr(refactor_module, "commit_work_unit", commit)
-    units = []
-    unresolved = {}
-
-    for verification_status in ("failed", "incomplete", "not_required"):
-
-        def review(parameter, **_kwargs):
-            return _unverified_refactor_review(parameter, verification_status)
-
-        monkeypatch.setattr(refactor_module, "run_codex_exec", review)
-        with pytest.raises(CmocError, match="品質検証が完了していません"):
-            refactor_module._run_refactor_unit(
-                context, "README.md", units, unresolved, []
-            )
-
-        assert target.read_text() == "unverified change\n"
-        assert load_refactor_state(tmp_path) == before_state
-        commit.assert_not_called()
-        assert not units
-        assert not unresolved
-
-
-def test_refactor_rejects_unverified_changes_and_rolls_back(
-    refactor_after_preprocess, monkeypatch
+@pytest.mark.parametrize("move", [False, True])
+def test_refactor_corrects_paths_but_never_corrects_accepted_incomplete(
+    refactor_cli, monkeypatch, move
 ):
-    """品質検証の未完了で CLI が停止し、rollback・error state・report を残す。"""
-    root, _, state_path = refactor_after_preprocess
-    calls = []
+    """補正前の移動も照合し、未完了を受理した時点で更新せずに終了する。"""
+    root, _, state_path = refactor_cli
+    paths = ["README.md", "new.md"] if move else []
+    reason = (
+        "completed には通常検証が不足。追加検証の明示なし。" if move else "調査未完了"
+    )
 
-    def review(parameter, **kwargs):
-        calls.append(kwargs["purpose"])
-        return _unverified_refactor_review(parameter, "incomplete")
+    def edit(index, call):
+        if index == 1 and move:
+            (call["cwd"] / "README.md").rename(call["cwd"] / "new.md")
 
-    monkeypatch.setattr(refactor_module, "run_codex_exec", review)
+    # 移動直後に quota 待ちを挟み、再開と補正の両方で初回開始時から比較する。
+    recovery = []
+    if move:
+        monkeypatch.setattr(
+            refactor_module,
+            "run_codex_exec",
+            partial(run_codex_exec, quota_poll_interval_sec=0),
+        )
+        recovery = [
+            (
+                1,
+                '{"type":"thread.started","thread_id":"019efe07-4886-7423-b252-625febbe31eb"}\n'
+                '{"type":"error","message":"Quota exceeded"}\n',
+                "移動済み",
+            ),
+            (0, '{"type":"turn.completed"}\n', "probe"),
+        ]
+    calls = script_codex_calls(
+        monkeypatch,
+        [
+            *recovery,
+            _review_reply("incomplete", paths[1:], reason if move else " \t\n　"),
+            _review_reply("incomplete", [*paths, "extra.py"], reason),
+            _review_reply("incomplete", paths, reason),
+        ],
+        on_call=edit,
+    )
     result = runner.invoke(app, ["realization", "refactor"], catch_exceptions=False)
-    assert result.exit_code == 1
+    assert result.exit_code == 1 and len(calls) == len(recovery) + 3, result.output
+    assert all("resume" in call["argv"] for call in calls[2 if move else 1 :])
+    assert ("README.md" if move else "report") in calls[-2]["prompt"]
+    assert "extra.py" in calls[-1]["prompt"]
     run = _state(state_path)["run"]
     assert run["state"] == "error"
-    worktree = root / ".cmoc/gu/worktree" / Path(*run["branch"].split("/")[2:])
+    worktree = calls[0]["cwd"]
     assert (worktree / "README.md").read_text() == "# repo\n"
+    assert not (worktree / "new.md").exists()
     assert run_git(worktree, "rev-parse", "HEAD").stdout.strip() == run["fork_commit"]
+    assert load_refactor_state(worktree) == load_refactor_state(root)
     assert not worktree_change_paths(worktree)
-    assert len(calls) == 1
-    assert "品質検証が完了していません" in terminal_primary_report(result).read_text()
+    report = terminal_primary_report(result).read_text()
+    assert reason in report_section(
+        report, "Accepted incomplete report (not committed)"
+    )
+    assert "品質検証が完了していません" in report
+    assert report_metadata(report)["completion_reason"] == "error"
+    assert "- committed processing units: 0" in report
+    assert report_section(report, "Change summary").strip() == "- none"
+
+
+def test_refactor_snapshot_failure_rejects_output_without_correction(
+    refactor_cli, monkeypatch
+):
+    """出力時の差分を取得できない場合は、申告が空でも受理せず診断を残す。"""
+    root, _, state_path = refactor_cli
+
+    def fail_snapshot(index, call):
+        assert index == 1
+        (call["cwd"] / "README.md").write_text("unconfirmed")
+        monkeypatch.setattr(
+            "commons.runtime_codex_exec.capture_worktree_snapshot",
+            Mock(side_effect=OSError("snapshot unavailable")),
+        )
+
+    calls = script_codex_calls(
+        monkeypatch,
+        [_review_reply("completed", [], "差分なしと申告")],
+        on_call=fail_snapshot,
+    )
+    result = runner.invoke(app, ["realization", "refactor"], catch_exceptions=False)
+    assert result.exit_code == 1 and len(calls) == 1
+    assert _state(state_path)["run"]["state"] == "error"
+    assert not worktree_change_paths(calls[0]["cwd"])
+    assert load_refactor_state(calls[0]["cwd"]) == load_refactor_state(root)
+    report = terminal_primary_report(result).read_text()
+    metadata = report_metadata(report)
+    events = [
+        json.loads(line)
+        for line in Path(metadata["subcommand_log_path"]).read_text().splitlines()
+    ]
+    [failure] = [
+        event
+        for event in events
+        if event["event"] == "codex.structured_output_validation_exhausted"
+    ]
+    assert failure["last_failure_stage"] == "deterministic_postcondition"
+    assert "差分なしと申告" in report_section(report, "実行記録")
+    assert report_section(report, "Processing units").strip() == "- none"
+
+
+def test_refactor_counts_confirmed_units_and_rechecks_both_unresolved_targets(
+    refactor_cli, monkeypatch
+):
+    """一巡の四通りと次巡で解消・取消した二起点を同じ run で確認する。"""
+    root, _, state_path = refactor_cli
+    (root / "src.py").write_text("before\n")
+    refactor_module.sync_refactor_state(root)
+    commit_work_unit(root, "four targets")
+    targets = [".gitignore", "README.md", "reference/spec.md", "src.py"]
+    reviewed = []
+    first_state = {}
+
+    def edit(index, call):
+        worktree = call["cwd"]
+        target = targets[(index - 1) % len(targets)]
+        assert f"- {{{{target-path}}}} = {worktree / target}" in call["prompt"]
+        reviewed.append(target)
+        if index == 1:
+            (worktree / "README.md").write_text("confirmed\n")
+        elif index == 3:
+            (worktree / "src.py").write_text("verified\n")
+        elif index == 5:
+            first_state.update(load_refactor_state(worktree))
+        elif index == 6:
+            (worktree / "README.md").write_text("rolled back\n")
+
+    calls = script_codex_calls(
+        monkeypatch,
+        [
+            _review_reply(
+                "completed_with_unresolved", ["README.md"], "確認済み。A は資料不足"
+            ),
+            _review_reply("completed_with_unresolved", [], "B は人間の判断待ち"),
+            _review_reply("completed", ["src.py"], "検証済み。incomplete ではない"),
+            _review_reply(
+                "completed", [], "変更不要。completed_with_unresolved の例を調査"
+            ),
+            _review_reply("completed", [], "A は解消済み"),
+            KeyboardInterrupt(),
+        ],
+        on_call=edit,
+    )
+    result = runner.invoke(app, ["realization", "refactor"], catch_exceptions=False)
+    assert result.exit_code == 0 and len(calls) == 6, result.output
+    assert reviewed == targets + targets[:2]
+    assert _state(state_path)["run"]["state"] == "ready"
+    assert (root / "README.md").read_text() == "confirmed\n"
+    assert (root / "src.py").read_text() == "verified\n"
+    assert all(item["last_investigated_at"] for item in first_state.values())
+    assert load_refactor_state(root)["README.md"] == first_state["README.md"]
+    report = terminal_primary_report(result).read_text()
+    metadata = report_metadata(report)
+    events = [
+        json.loads(line)
+        for line in Path(metadata["subcommand_log_path"]).read_text().splitlines()
+    ]
+    cycle = next(
+        event
+        for event in events
+        if event["event"] == "refactor_progress" and event["phase"] == "cycle completed"
+    )
+    assert (cycle["total"], cycle["confirmed"], cycle["pending"]) == (4, 4, 0)
+    assert (cycle["changed_unit_count"], cycle["unresolved_target_count"]) == (2, 2)
+    assert "changed units=2, unresolved targets=2" in result.output
+    committed = report_section(report, "Processing units")
+    assert committed.count("cycle: 1, commit:") == 4
+    assert committed.count("cycle: 2, commit:") == 1
+    assert committed.count(": completed_with_unresolved\n") == 2
+    assert committed.count("actual paths: []") == 3
+    assert (
+        "- processed targets: 4" in report
+        and "- committed processing units: 5" in report
+    )
+    assert "- cycle confirmed investigations: 1" in report
+    assert "- cycle pending targets: 3" in report
+    assert "- cycle unresolved targets: 0" in report
+    latest = report_section(report, "Latest unresolved reports")
+    assert "A は資料不足" not in latest and ".gitignore" not in latest
+    assert "README.md" in latest and "B は人間の判断待ち" in latest
+    assert f"Codex call log: `{root}/" in latest
+    finished = next(event for event in events if event["event"] == "command_finished")
+    assert finished["completion_reason"] == "user_interruption"
+    assert finished["changed_unit_count"] == finished["unresolved_target_count"] == 0
 
 
 def test_refactor_stop_failure_preserves_uncommitted_work(

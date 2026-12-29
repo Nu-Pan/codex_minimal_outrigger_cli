@@ -281,8 +281,9 @@ def _write_noninteractive_fixture_instructions(root: Path) -> None:
     (root / "AGENTS.md").write_text("""# Production-path test fixture
 
 This is an intentionally minimal and internally consistent test repository.
-For a realization-refactor file review, report `findings` as an empty array,
-`verification.status` as `not_required`, and do not modify files.
+For a realization-refactor file review, do not modify files. Return
+`completed` with empty `changed_paths` and a Japanese `report` describing
+the checks and why no changes are needed.
 For feedback remediation of an observation about the
 existence of `README.md`, inspect the file, validate and submit `already_resolved`
 with no changes through the assigned remediation MCP, and do not report

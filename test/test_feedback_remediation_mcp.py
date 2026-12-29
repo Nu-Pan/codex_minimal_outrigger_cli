@@ -189,7 +189,10 @@ def test_retry_resume_proposal_and_receipt(issue_run, monkeypatch):
                     and _payload()["evidence"][0]["text"] not in call["prompt"]
                 )
                 assert Tool.GET_ISSUE.qualified_name in call["prompt"]
-                assert invoke() == build_remediation_tools()
+                tools = invoke()
+                assert len(tools) == 6 and tools == build_remediation_tools()
+                assert "cmoc_feedback.submit_observation" not in call["prompt"]
+                assert "提出状況" in call["prompt"] and "日本語" in call["prompt"]
                 _rejected(invoke(Tool.GET_ISSUE, {"issue_id": identity}))
                 _rejected(invoke(Tool.INSPECT_CHANGES, {"worktree": str(root)}))
                 _rejected(invoke(Tool.GET_EVIDENCE, {"section": "unknown"}))
@@ -382,6 +385,10 @@ def test_unconfirmed_submission_rolls_back(issue_run, monkeypatch, fault):
             operation = Tool.REPORT_FAILURE if reported else Tool.SUBMIT_RESULT
             receipt = invoke(operation, proposal)
             assert receipt["status"] == "accepted"
+            assert invoke(Tool.GET_ISSUE)["submission"] == {
+                "kind": "failure" if reported else "result",
+                **proposal,
+            }
             assert invoke(operation, proposal) == receipt
             if fault == "content":
                 target.write_text("after submission")
@@ -494,9 +501,11 @@ def test_recheck_keeps_first_commit_and_rejects_previous_id(
                 assert evidence["recheck"]["previous_result"] == first["result"]
                 assert evidence["recheck"]["changes"]["evidence_changed"]
                 assert "後着の追加根拠" in str(evidence["observation"])
-                assert invoke(Tool.GET_EVIDENCE, {"section": "recheck"}) == {
-                    "recheck": evidence["recheck"]
-                }
+                for section in ("observation", "recheck"):
+                    assert invoke(Tool.GET_EVIDENCE, {"section": section}) == {
+                        section: evidence[section]
+                    }
+                assert invoke(Tool.GET_EVIDENCE) == evidence
                 _rejected(invoke(Tool.SUBMIT_RESULT, handles[0]))
                 if second == "confirm":
                     value = _remediation_output(identity, "already_resolved")

@@ -472,6 +472,23 @@ def _finalize_subcommand(
                 f"primary report editor launch failed: {type(exc).__name__}: {exc}",
                 emit=False,
             )
+    # run 成立前や自動 join・保存の失敗時も、本命の確定実績だけを表示する。
+    refactor_counts: dict[str, object] = {}
+    if command_name == "realization refactor":
+        fields = current_primary_report_fields()
+        refactor_counts = {
+            "changed_unit_count": fields["changed_unit_count"],
+            "unresolved_target_count": fields["unresolved_target_count"],
+        }
+        terminal_result = replace(
+            terminal_result,
+            completion_reason=classification,
+            details=(
+                *terminal_result.details,
+                ("changed units", refactor_counts["changed_unit_count"]),
+                ("unresolved targets", refactor_counts["unresolved_target_count"]),
+            ),
+        )
     elapsed = logger.elapsed()
     terminal_record = _terminal_result_record(
         terminal_result,
@@ -492,6 +509,7 @@ def _finalize_subcommand(
         "pending_feedback_observation_count": pending,
         "warnings": list(logger.warning_messages),
         "terminal_result": terminal_record,
+        **refactor_counts,
     }
     if terminal_result.primary_report is not None:
         event_payload["primary_report_path"] = str(

@@ -535,7 +535,7 @@ def test_early_error_saves_command_specific_primary_report(
         assert "- processed targets: not_fixed" in rendered
         assert "## Unresolved targets" in rendered
         assert "- count: not_fixed" in rendered
-        assert "## Unresolved findings" in rendered
+        assert "## Latest unresolved reports" in rendered
         assert "## Processing units" in rendered
         assert "## Refactor state" not in rendered
         assert "investigation_required" not in rendered

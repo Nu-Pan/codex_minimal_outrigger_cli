@@ -1217,18 +1217,18 @@ def run_codex_exec(
             )
         if schema_path is not None:
             assert schema_validator is not None
-            # 事後条件の照合がなければ、成果物の固定は補正が必要になるまで待つ。
-            if (
-                artifact_snapshot_before is not None
-                and frozen_artifact_snapshot is None
-            ):
-                frozen_artifact_snapshot = capture_worktree_snapshot(
-                    path_context.work_root
-                )
-                artifact_changed_paths = artifact_snapshot_before.changed_paths(
-                    frozen_artifact_snapshot
-                )
             try:
+                # 事後条件の照合がなければ、成果物の固定は補正が必要になるまで待つ。
+                if (
+                    artifact_snapshot_before is not None
+                    and frozen_artifact_snapshot is None
+                ):
+                    frozen_artifact_snapshot = capture_worktree_snapshot(
+                        path_context.work_root
+                    )
+                    artifact_changed_paths = artifact_snapshot_before.changed_paths(
+                        frozen_artifact_snapshot
+                    )
                 output_text, output_json, validation_issues = (
                     _validate_structured_output(
                         output_path,
