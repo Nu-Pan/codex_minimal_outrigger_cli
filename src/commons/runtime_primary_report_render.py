@@ -758,7 +758,7 @@ def _refactor_fork_body(
         f"- count: {not_fixed}",
         "- paths:",
         f"  - {not_fixed}",
-        "## Unresolved findings",
+        "## Latest unresolved reports",
         f"- {not_fixed}",
         "## Change summary",
         f"- {not_fixed}",

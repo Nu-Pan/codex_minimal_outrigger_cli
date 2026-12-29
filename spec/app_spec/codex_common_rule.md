@@ -358,7 +358,7 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 検索の対象、信頼境界、同期、結果、失敗、および資源管理は、cmoc 専用文書検索 [SPC-000147] を正本とする。本節は call と MCP 接続の責務を所有する。
 
 - 検索 MCP の有効化を `AgentCallParameter` [DEC-000020] で呼び出し単位に指定する。builder が完全 prompt を構築する場合は、検索の有効状態を起動パラメータと一致させる。
-- `decision assist` と汎用 TUI の初回 exec・対話・再開、`decision apply` の spec 同期と realization 追従、refactor の所見調査・修正、feedback の normalization・remediation、および run/session join の競合解消では、関連原文への到達のため検索を提供する。apply の形式検証・修正、短い応答だけで可用性を確認する回復 probe、固定した report 本文だけを読む重要事項確認用 call では検索を無効にする。
+- `decision assist` と汎用 TUI の初回 exec・対話・再開、`decision apply` の spec 同期と realization 追従、refactor の調査・改善、feedback の normalization・remediation、および run/session join の競合解消では、関連原文への到達のため検索を提供する。apply の形式検証・修正、短い応答だけで可用性を確認する回復 probe、固定した report 本文だけを読む重要事項確認用 call では検索を無効にする。
 - 各 call では検索要求時の自動同期を使う。起動時の検索設定・検索用コンポーネントの検査と索引同期は、doctor 前処理の実行手順 [SPC-000128]、検索索引の同期 [SPC-000141] に従う。Structured Output の補正・retry・再開でも検索の有効状態と work-root を維持する。
 - 有効な各 Codex process に local stdio MCP 接続を設ける。検索 server の cwd、実行ファイル、引数、許可 tool、approval behavior、起動・tool 期限、および信頼された context の供給を、呼び出し単位の argv override で管理する。設定の符号化には Codex CLI 引数による設定の上書き [SPC-000011] を使う。
 - 起動管理側は、内側の検索要求の全体上限に停止・回収・返送の余裕を加えて、外側の MCP tool 期限を設定する。有効な設定変更時も、実行途中の動的延長に依存せずこの関係を保つ。内側の期限と停止は、文書検索の排他・期限・終了 [SPC-000155] に従う。余裕の具体値は実装に委ね、文書検索の受入条件 [SPC-000158] で連携を検証する。

@@ -89,7 +89,7 @@ feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema�
 
 自動変換しない成果物には、次のものが含まれる。
 
-- realization refactor の finding、resolution、および unresolved target
+- realization refactor の作業報告と、そこに記された未解決事項・理由 [DEC-000086]
 - agent call 固有の Structured Output
 - 修正用 MCP で検査・提出した案と、その呼び出しの最終回答
 - run、session、および TUI の完了結果

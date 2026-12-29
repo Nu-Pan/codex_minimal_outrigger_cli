@@ -305,7 +305,7 @@ def test_decision_apply_builder_passes_commit_references(
     )
     assert parameter.prompt.count("# realization policy\n") == (target == "realization")
     assert ("変更後の検証と報告" in parameter.prompt) == (target == "realization")
-    assert "# 所見の判断基準" not in parameter.prompt
+    assert "# 改善の判断基準" not in parameter.prompt
     assert "# oracle policy" not in parameter.prompt
     assert "# conflict resolution policy" not in parameter.prompt
     assert "# realization oracle reference policy" not in parameter.prompt
@@ -334,44 +334,36 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
     assert f"- {{{{work-root}}}} = {run_worktree.resolve()}" in review.prompt
     assert str(target_path.resolve()) in review.prompt
     assert review.prompt.count("# realization policy\n") == 1
-    criteria = review.prompt.split("# 所見の判断基準\n", 1)[1].split("\n# ", 1)[0]
-    assert "調査開始時点ですでに解消されている問題は所見に含めない" in criteria
-    assert "この agent call 内で修正して解消した問題は所見に含める" in criteria
+    criteria = review.prompt.split("# 改善の判断基準\n", 1)[1].split("\n# ", 1)[0]
+    assert "テストの負担が減る理由" in criteria
+    assert "必要な境界条件や失敗時挙動" in criteria
     assert "# Structured Output の決定論的事後条件" in review.prompt
-    assert "全所見の `changed_paths` の和集合" in review.prompt
-    assert (
-        "`evidences[].path` は変更 path の申告または照合に使用しない" in review.prompt
-    )
+    assert "この呼び出しの開始時点と出力時点" in review.prompt
+    assert "作業の完了状態にかかわらず、`changed_paths` の集合" in review.prompt
+    assert "実際の変更パスの集合と過不足なく一致" in review.prompt
     # 仕様不適合と致命的な問題の修正は、短縮効果を条件としない。
     objective = objective_sections(review.prompt)
     goal = objective["goal"]
     assert "テスト実行時間の短縮につながるかにかかわらず" in goal
-    assert "仕様不適合と致命的な問題が修正されている" in goal
-    assert "テスト実行時間の短縮につながる改善に具体的な根拠" in goal
+    assert "仕様不適合と致命的な問題を修正する" in goal
+    assert "テスト実行時間の短縮につながる具体的な根拠" in goal
     assert "必要な回帰検出能力" in goal and "テストと実装のムダ" in goal
     assert "{{target-path}}" in objective["scope"]
     assert "無関係な機能の再設計" in objective["scope"]
     assert "一定の短縮率を達成" in objective["non-goals"]
     completion = objective["completion criteria"]
-    assert "修正対象となる問題も、根拠のある改善も見つからない場合" in completion
-    assert "この呼び出し内で修正後の再調査と所定の検証を終えている" in completion
+    assert "修正・改善が不要なら変更しなくてよい" in completion
+    assert "未解決の問題が残る場合も、残す変更全体" in completion
+    assert "この呼び出し内で修正後の再調査を終え、所定の検証に合格" in completion
     assert "# realization oracle reference policy" not in review.prompt
     assert "# realization findings policy" not in review.prompt
     assert "# cmoc basic instruction" in review.prompt
     assert "# routing policy" in review.prompt
     assert "# oracle policy" not in review.prompt
     review_schema = json.loads(review.structured_output_schema_path.read_text())
-    finding_schema = review_schema["properties"]["findings"]["items"]
-    assert "changed_paths" in finding_schema["required"]
-    assert finding_schema["properties"]["changed_paths"]["type"] == "array"
-    assert "verification" in review_schema["required"]
-    assert review_schema["properties"]["verification"]["properties"]["status"][
-        "enum"
-    ] == [
-        "passed",
-        "not_required",
-        "failed",
-        "incomplete",
-    ]
+    assert set(review_schema["required"]) == {"status", "changed_paths", "report"}
+    assert review_schema["additionalProperties"] is False
+    assert "原則日本語" in review_schema["properties"]["report"]["description"]
+    assert "追加検証の指示がなくても必要な通常検証を省かない" in review.prompt
     assert "focused test だけで済ませたり" in review.prompt
     assert "Real Codex CLI を使う test" in review.prompt

@@ -70,11 +70,23 @@ def test_refactor_cycle_initialization_avoids_redundant_io(
     commit = Mock()
     monkeypatch.setattr(refactor_workload, "worktree_change_paths", inspect_changes)
     monkeypatch.setattr(refactor_workload, "commit_work_unit", commit)
+    previous = refactor_workload._ConfirmedUnit(
+        cycle=1,
+        target="previous.md",
+        output={
+            "status": "completed_with_unresolved",
+            "changed_paths": ["previous.md"],
+            "report": "一部のみ修正",
+        },
+        actual_paths=("previous.md",),
+        commit="before",
+        call_log=root / "previous.json",
+    )
     progress = refactor_workload._RefactorProgress(
         cycle=1,
-        targets={"previous.md"},
-        processed={"previous.md"},
-        deferred={"previous.md"},
+        targets={previous.target},
+        processed={previous.target: previous},
+        units=[previous],
     )
 
     pending = refactor_workload._initialize_cycle(
@@ -86,7 +98,8 @@ def test_refactor_cycle_initialization_avoids_redundant_io(
     assert progress.cycle == 2
     assert progress.targets == set(targets)
     assert not progress.processed
-    assert not progress.deferred
+    assert progress.changed_unit_count == progress.unresolved_target_count == 0
+    assert progress.units == [previous]
     inspect_changes.assert_called_once_with(root, include_rename_sources=True)
     assert save.call_count == (1 if initial_state == "new_entries" else 0)
     if initial_state == "new_entries":
@@ -335,31 +348,35 @@ def test_refactor_commit_reuses_verified_head_and_synchronized_state(
         refactor_workload, "commit_work_unit", Mock(return_value="after")
     )
     progress = refactor_workload._RefactorProgress(
-        cycle=1, targets={"README.md", "removed.md"}, deferred={"removed.md"}
+        cycle=1, targets={"README.md", "removed.md"}
     )
-    units = []
-    unresolved = {"removed.md": [("old finding", "reason", tmp_path / "call.json")]}
+    output = refactor_workload._FileReviewOutput(
+        status="completed", changed_paths=["removed.md"], report="不要ファイルを削除"
+    )
+    call_log = tmp_path / "call.json"
 
     refactor_workload._commit_refactor_unit(
         SimpleNamespace(run_worktree=tmp_path),
         "README.md",
-        0,
-        [],
-        units,
-        unresolved,
-        "unit",
+        output,
         before_head="before",
         state=state,
+        actual_paths=("removed.md",),
         progress=progress,
+        call_log=call_log,
     )
 
     read.assert_not_called()
     query.assert_not_called()
-    assert units == [("README.md", 0)]
-    assert progress.targets == progress.processed == {"README.md"}
+    unit = refactor_workload._ConfirmedUnit(
+        1, "README.md", output, ("removed.md",), "after", call_log
+    )
+    assert progress.units == [unit]
+    assert progress.targets == {"README.md"}
+    assert progress.processed == {"README.md": unit}
     assert progress.completed_cycles == 1
-    assert not progress.deferred
-    assert not unresolved
+    assert progress.changed_unit_count == 1
+    assert progress.unresolved_target_count == 0
 
 
 @pytest.mark.parametrize(

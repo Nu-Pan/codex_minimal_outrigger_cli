@@ -2,7 +2,6 @@
 
 import sys
 import time
-from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import NoReturn, TypedDict, cast
@@ -42,7 +41,7 @@ from commons.runtime_refactor import (
     refactor_cycle_targets,
     sync_refactor_state,
 )
-from commons.runtime_report_markdown import ReportSummary, terminal_outcome
+from commons.runtime_report_markdown import ReportSummary, fenced_text, terminal_outcome
 from commons.runtime_results import StructuredOutputValidationIssue
 from commons.runtime_run import (
     read_run_process_id,
@@ -65,35 +64,25 @@ from commons.runtime_run_lifecycle import (
 )
 from commons.runtime_run_report import _render_changed_path, write_workload_report
 
-_UnresolvedFinding = tuple[str, str, Path]
-
-
-class _FindingResolution(TypedDict):
-    status: str
-    summary: str
-    verification: str
-
-
-class _Finding(TypedDict):
-    title: str
-    changed_paths: list[str]
-    resolution: _FindingResolution
-
-
-class _Verification(TypedDict):
-    status: str
-    summary: str
-
 
 class _FileReviewOutput(TypedDict):
-    findings: list[_Finding]
-    verification: _Verification
-
-
-class _ChangeSummary(TypedDict):
-    category: str
-    summary: str
+    status: str
     changed_paths: list[str]
+    report: str
+
+
+@dataclass(frozen=True)
+class _ConfirmedUnit:
+    cycle: int
+    target: str
+    output: _FileReviewOutput
+    actual_paths: tuple[str, ...]
+    commit: str
+    call_log: Path
+
+    @property
+    def unresolved(self) -> bool:
+        return self.output["status"] == "completed_with_unresolved"
 
 
 @dataclass
@@ -102,14 +91,21 @@ class _RefactorProgress:
     completed_cycles: int = 0
     phase: str = "doctor preprocess"
     targets: set[str] = field(default_factory=set)
-    processed: set[str] = field(default_factory=set)
-    deferred: set[str] = field(default_factory=set)
-    records: list[str] = field(default_factory=list)
+    processed: dict[str, _ConfirmedUnit] = field(default_factory=dict)
+    units: list[_ConfirmedUnit] = field(default_factory=list)
+    latest_change: str = "none"
+    incomplete: _FileReviewOutput | None = None
     baseline: str | None = None
     agent_head: str | None = None
     termination_phase: str | None = None
-    summaries: list[_ChangeSummary] = field(default_factory=list)
-    committed_paths: set[str] = field(default_factory=set)
+
+    @property
+    def changed_unit_count(self) -> int:
+        return sum(bool(unit.actual_paths) for unit in self.processed.values())
+
+    @property
+    def unresolved_target_count(self) -> int:
+        return sum(unit.unresolved for unit in self.processed.values())
 
 
 def cmoc_realization_refactor_impl() -> None:
@@ -128,8 +124,6 @@ def cmoc_realization_refactor_impl() -> None:
 def _cmoc_realization_refactor_body() -> TerminalResult:
     """realization file を順に調査・修正し、確定済み成果を中断後に自動 join する。"""
     context: EditingRunContext | None = None
-    units: list[tuple[str, int]] = []
-    unresolved_findings: dict[str, list[_UnresolvedFinding]] = {}
     cleanup_warnings: list[str] = []
     start_attempted = False
     start_was_ready = False
@@ -172,17 +166,15 @@ def _cmoc_realization_refactor_body() -> TerminalResult:
                     check_recovery_interruption()
                     state = load_refactor_state(context.run_worktree)
                     progress.targets.intersection_update(
-                        set(state) | progress.processed
+                        state.keys() | progress.processed.keys()
                     )
-                    if target not in state:
+                    if target not in progress.targets:
                         continue
                     progress.phase = f"review / edit / verify (uncommitted): {target}"
                     _emit_refactor_progress(progress)
                     _run_refactor_unit(
                         context,
                         target,
-                        units,
-                        unresolved_findings,
                         cleanup_warnings,
                         progress=progress,
                     )
@@ -225,8 +217,6 @@ def _cmoc_realization_refactor_body() -> TerminalResult:
             if cleanup_errors:
                 _raise_refactor_interruption_error(
                     context,
-                    units,
-                    unresolved_findings,
                     interruption,
                     [*cleanup_warnings, *cleanup_errors],
                     progress=progress,
@@ -252,9 +242,6 @@ def _cmoc_realization_refactor_body() -> TerminalResult:
                     context,
                     state_after,
                     reason,
-                    units,
-                    unresolved_findings,
-                    summary=None,
                     cleanup_errors=warnings,
                     progress=progress,
                 )
@@ -274,18 +261,6 @@ def _cmoc_realization_refactor_body() -> TerminalResult:
                 save_report=save_report,
                 classification="user_interruption",
             )
-        except CmocError as error:
-            # join の失敗でも、本命作業が確定した未解決件数を終了イベントへ渡す。
-            result = error.terminal_result or TerminalResult()
-            error.terminal_result = replace(
-                result,
-                completion_reason="error",
-                details=(
-                    *result.details,
-                    ("unresolved targets", len(progress.deferred)),
-                ),
-            )
-            raise
         finally:
             restore_interruption()
         mark_current_subcommand_interrupted()
@@ -293,12 +268,10 @@ def _cmoc_realization_refactor_body() -> TerminalResult:
         return replace(
             _completion_result(
                 "user_interruption",
-                unresolved_findings,
                 joined.primary_report,
                 cleanup_warnings,
-                progress=progress,
             ),
-            details=(*joined.details, ("unresolved targets", len(progress.deferred))),
+            details=joined.details,
             next_actions=(
                 "続ける場合は新しい `cmoc realization refactor` を開始してください。",
             ),
@@ -323,8 +296,6 @@ def _cmoc_realization_refactor_body() -> TerminalResult:
             )
             _raise_refactor_error(
                 context,
-                units,
-                unresolved_findings,
                 exc,
                 [*cleanup_warnings, *error_cleanup_errors],
                 progress=progress,
@@ -386,27 +357,32 @@ def _stop_and_rollback(
     except BaseException as exc:
         progress.phase = "rollback failed"
         return [*history_errors, f"rollback failed: {exc!r}"]
-    progress.records.append("- cleanup: children stopped; uncommitted work rolled back")
+    progress.phase = "children stopped; uncommitted work rolled back"
     return history_errors
 
 
 def _emit_refactor_progress(progress: _RefactorProgress) -> None:
     """巡の確定実績と未確定作業、利用可能な計測の状態を表示する。"""
     # 呼出しの所要時間を full test の測定に読み替えない。
-    latest_change = progress.summaries[-1]["summary"] if progress.summaries else "none"
+    pending = len(progress.targets) - len(progress.processed)
+    changed = progress.changed_unit_count
+    unresolved = progress.unresolved_target_count
     print(
         f"# {console_timestamp()} refactor cycle {progress.cycle}: {progress.phase}; "
         f"targets={len(progress.targets)}, confirmed={len(progress.processed)}, "
-        f"pending={len(progress.targets - progress.processed)}, "
-        f"deferred={len(progress.deferred)}; "
-        f"confirmed changes={len(progress.committed_paths)} paths; "
-        f"latest confirmed change={latest_change[:160]!r}; "
+        f"pending={pending}, "
+        f"changed units={changed}, unresolved targets={unresolved}; "
+        f"latest confirmed change={progress.latest_change[:160]!r}; "
         f"test timing: unavailable (no comparable completed measurement); "
         f"baseline={progress.baseline}",
         file=sys.stderr,
         flush=True,
     )
-    update_primary_report_fields(refactor_stage=progress.phase)
+    update_primary_report_fields(
+        refactor_stage=progress.phase,
+        changed_unit_count=changed,
+        unresolved_target_count=unresolved,
+    )
     logger = current_subcommand_logger()
     if logger is not None:
         logger.event(
@@ -415,10 +391,10 @@ def _emit_refactor_progress(progress: _RefactorProgress) -> None:
             phase=progress.phase,
             total=len(progress.targets),
             confirmed=len(progress.processed),
-            pending=len(progress.targets - progress.processed),
-            deferred=len(progress.deferred),
-            confirmed_changed_path_count=len(progress.committed_paths),
-            latest_confirmed_change=latest_change,
+            pending=pending,
+            changed_unit_count=changed,
+            unresolved_target_count=unresolved,
+            latest_confirmed_change=progress.latest_change,
             test_timing="unavailable",
             baseline_revision=progress.baseline,
         )
@@ -426,12 +402,10 @@ def _emit_refactor_progress(progress: _RefactorProgress) -> None:
 
 def _raise_refactor_interruption_error(
     context: EditingRunContext,
-    units: list[tuple[str, int]],
-    unresolved_findings: dict[str, list[_UnresolvedFinding]],
     interruption: BaseException,
     cleanup_errors: list[str],
     *,
-    progress: _RefactorProgress | None = None,
+    progress: _RefactorProgress,
 ) -> NoReturn:
     """中断後の cleanup failure を error state/report へ変換する。"""
     _set_refactor_error_state(
@@ -440,8 +414,6 @@ def _raise_refactor_interruption_error(
     )
     _raise_refactor_error(
         context,
-        units,
-        unresolved_findings,
         interruption,
         cleanup_errors,
         progress=progress,
@@ -450,28 +422,21 @@ def _raise_refactor_interruption_error(
 
 def _raise_refactor_error(
     context: EditingRunContext,
-    units: list[tuple[str, int]],
-    unresolved_findings: dict[str, list[_UnresolvedFinding]],
     error: BaseException,
     cleanup_errors: list[str],
     *,
-    progress: _RefactorProgress | None = None,
+    progress: _RefactorProgress,
 ) -> NoReturn:
     """error state の refactor report と CLI error を一貫して生成する。"""
     report = _write_refactor_report(
         context,
         "error",
         "error",
-        units,
-        unresolved_findings,
-        summary=None,
         error=error,
         cleanup_errors=cleanup_errors,
         progress=progress,
     )
-    terminal_result = _completion_result(
-        "error", unresolved_findings, report, cleanup_errors, progress=progress
-    )
+    terminal_result = _completion_result("error", report, cleanup_errors)
     cmoc_error = CmocError(
         "realization refactor は error state で停止しました。",
         list(terminal_result.next_actions),
@@ -505,7 +470,7 @@ def _set_refactor_error_state(
 
 
 def _initialize_cycle(
-    context: EditingRunContext, *, progress: _RefactorProgress | None = None
+    context: EditingRunContext, *, progress: _RefactorProgress
 ) -> list[str]:
     """全対象を同期し、未調査・古い日時を優先する巡の順序を返す。"""
     # 永続日時と巡内の調査機会を分離し、同期・列挙は確定区間の外で行う。
@@ -525,22 +490,18 @@ def _initialize_cycle(
         # 同期後の差分が空なら git add と commit 判定も不要。
         if pending_paths:
             commit_work_unit(context.run_worktree, "cmoc realization refactor cycle")
-        if progress is not None:
-            progress.cycle += 1
-            progress.targets = set(pending)
-            progress.processed.clear()
-            progress.deferred.clear()
+        progress.cycle += 1
+        progress.targets = set(pending)
+        progress.processed.clear()
     return pending
 
 
 def _run_refactor_unit(
     context: EditingRunContext,
     target: str,
-    units: list[tuple[str, int]],
-    unresolved_findings: dict[str, list[_UnresolvedFinding]],
     cleanup_warnings: list[str],
     *,
-    progress: _RefactorProgress | None = None,
+    progress: _RefactorProgress,
 ) -> None:
     """単一 target の agent call、差分検証、state 更新、commit を実行する。"""
     target_path = context.run_worktree / target
@@ -561,14 +522,11 @@ def _run_refactor_unit(
             commit_work_unit(
                 context.run_worktree, f"cmoc realization refactor sync {target}"
             )
-        if progress is not None:
-            progress.targets.discard(target)
+        progress.targets.discard(target)
         return
-    state_paths_before = set(load_refactor_state(context.run_worktree))
     agent_head = run_git(["rev-parse", "HEAD"], context.run_worktree).stdout.strip()
 
-    if progress is not None:
-        progress.agent_head = agent_head
+    progress.agent_head = agent_head
     parameter = build_realization_refactor_request(
         target_path,
         context.run_worktree,
@@ -587,8 +545,7 @@ def _run_refactor_unit(
         stop_tracked_codex_children(context.repo, context.session_id) or []
     )
     _ensure_agent_did_not_commit(context.run_worktree, agent_head)
-    if progress is not None:
-        progress.agent_head = None
+    progress.agent_head = None
     check_recovery_interruption()
     if result.returncode != 0:
         raise CmocError(
@@ -598,7 +555,8 @@ def _run_refactor_unit(
         )
     # file_review_and_fix.json で検証済みの値を、利用境界で一度だけ狭める。
     file_review_output = cast(_FileReviewOutput, result.output_json)
-    findings = file_review_output["findings"]
+    if file_review_output["status"] == "incomplete":
+        progress.incomplete = file_review_output
     actual_changed_paths = worktree_change_paths(
         context.run_worktree,
         include_rename_sources=True,
@@ -613,36 +571,20 @@ def _run_refactor_unit(
             ["Codex call log と run worktree の差分を確認してください。"],
             "\n".join(unexpected),
         )
-    # 構文補正とは別の確定条件。検証不足の変更を state とともに積み上げない。
-    verification = file_review_output["verification"]
-    if actual_changed_paths and verification["status"] != "passed":
+    # 出力の受理後に作業の成否を判定する。未完了は差分がなくても確定しない。
+    if progress.incomplete is not None:
         raise CmocError(
-            "refactor 変更の品質検証が完了していません。",
-            ["Codex call log の検証結果を確認してください。"],
-            f"target: {target}\nverification: {verification}",
+            "refactor の調査または品質検証が完了していません。",
+            ["Codex call log の作業報告を確認してください。"],
+            f"target: {target}\nstatus: incomplete",
+        )
+    if set(actual_changed_paths) != set(file_review_output["changed_paths"]):
+        raise CmocError(
+            "refactor 出力受理後に変更パスが変わりました。",
+            ["Codex call log と run worktree の差分を確認してください。"],
+            f"target: {target}",
         )
     check_recovery_interruption()
-    normalized_findings = findings
-    if (
-        findings
-        and not actual_changed_paths
-        and all(
-            finding.get("resolution", {}).get("status") == "fixed"
-            for finding in findings
-        )
-    ):
-        # {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
-        # net 差分のない fixed 自己申告は、実行記録を保ったまま処理判定だけを
-        # 所見なしへ正規化する。
-        normalized_findings = []
-    unresolved = [
-        finding
-        for finding in normalized_findings
-        if finding.get("resolution", {}).get("status") == "unresolved"
-    ]
-    declared_changed_paths = tuple(
-        finding["changed_paths"] for finding in normalized_findings
-    )
     state = sync_refactor_state(context.run_worktree, investigated_target=target)
     all_unit_paths = worktree_change_paths(
         context.run_worktree,
@@ -657,35 +599,15 @@ def _run_refactor_unit(
             ["run worktree の差分を確認してください。"],
             "\n".join(unexpected),
         )
-    unresolved_details = [
-        (
-            str(finding.get("title", "")),
-            str(finding.get("resolution", {}).get("summary", "")),
-            result.call_log_path.resolve(),
-        )
-        for finding in unresolved
-    ]
     _commit_refactor_unit(
         context,
         target,
-        len(normalized_findings),
-        unresolved_details,
-        units,
-        unresolved_findings,
-        f"cmoc realization refactor {target}",
+        file_review_output,
         before_head=agent_head,
         state=state,
-        pending_realization_paths=actual_changed_paths,
-        state_paths_before=state_paths_before,
-        declared_changed_paths=declared_changed_paths,
+        actual_paths=tuple(actual_changed_paths),
         progress=progress,
-        verification=verification,
-        finding_summaries=[
-            f"{finding['title']}: {finding['resolution']['status']}: "
-            f"{finding['resolution']['summary']}"
-            for finding in normalized_findings
-        ],
-        call_log_path=getattr(result, "call_log_path", None),
+        call_log=result.call_log_path.resolve(),
     )
 
 
@@ -715,177 +637,45 @@ def _ensure_agent_did_not_commit(worktree: Path, before_head: str) -> None:
 def _commit_refactor_unit(
     context: EditingRunContext,
     target: str,
-    finding_count: int,
-    unresolved: list[_UnresolvedFinding],
-    units: list[tuple[str, int]],
-    unresolved_findings: dict[str, list[_UnresolvedFinding]],
-    message: str,
+    output: _FileReviewOutput,
     *,
     before_head: str,
     state: RefactorState,
-    pending_realization_paths: Collection[str] = (),
-    state_paths_before: Collection[str] = (),
-    declared_changed_paths: Collection[Collection[str]] = (),
-    progress: _RefactorProgress | None = None,
-    verification: _Verification | None = None,
-    finding_summaries: Collection[str] = (),
-    call_log_path: Path | None = None,
+    actual_paths: tuple[str, ...],
+    progress: _RefactorProgress,
+    call_log: Path,
 ) -> None:
-    """commit 済み処理単位の report 進捗を interruption 前に公開する。
-
-    commit 後、呼び出し元へ戻る前にも Ctrl+C が届く。HEAD が進んだ場合は
-    その処理単位を確定済みとして記録してから中断処理へ戻し、report の進捗を
-    実際の run branch と一致させる。
-
-    根拠: {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
-    """
-    # child 停止後に検証済みの HEAD と同期・保存済みの state を使う。
-    # この間は state の保存だけで commit せず、HEAD と全 entry の再取得は不要。
-    if progress is not None:
-        progress.phase = f"commit artifacts / refactor state: {target}"
-        _emit_refactor_progress(progress)
+    """成果物と巡回記録を確定し、停止要求を処理する前に実績へ反映する。"""
+    progress.phase = f"commit artifacts / refactor state: {target}"
+    _emit_refactor_progress(progress)
     with defer_recovery_interruption():
-        commit_result: str | None = None
+        commit = None
         try:
-            commit_result = commit_work_unit(context.run_worktree, message)
+            commit = commit_work_unit(
+                context.run_worktree, f"cmoc realization refactor {target}"
+            )
         finally:
-            # commit_work_unit が返した hash は、commit 成功後の HEAD probe より確定度が
-            # 高い。probe 直前の Ctrl+C で、既に commit 済みの処理単位を report から
-            # 取り落とさないよう、成功時はその hash をそのまま tree_changes へ渡す。
-            after_head: str | None = commit_result
-            if after_head is None:
-                head_probe = run_git(
+            # commit 成功直後に中断して hash が返らなかった場合も確定分を残す。
+            if commit is None:
+                probe = run_git(
                     ["rev-parse", "HEAD"], context.run_worktree, check=False
                 )
-                if head_probe.returncode == 0:
-                    after_head = head_probe.stdout.strip()
-            if after_head is not None and after_head != before_head:
-                units.append((target, finding_count))
-                if progress is not None:
-                    progress.processed.add(target)
-                    progress.targets.intersection_update(
-                        set(state) | progress.processed
-                    )
-                    if progress.targets <= progress.processed:
-                        progress.completed_cycles = progress.cycle
-                    progress.committed_paths.update(pending_realization_paths)
-                    if unresolved:
-                        progress.deferred.add(target)
-                    progress.phase = f"confirmed: {target} ({finding_count} findings; {len(pending_realization_paths)} changed paths)"
-                    progress.records.extend(
-                        [
-                            f"- target: {target!r}; commit: `{after_head}`; findings: {finding_count}",
-                            f"  - changed paths: {sorted(pending_realization_paths)!r}",
-                            f"  - verification: {verification!r}",
-                            f"  - resolutions: {list(finding_summaries)!r}",
-                            f"  - Codex call log: {call_log_path}",
-                        ]
-                    )
-                    progress.summaries.extend(
-                        {
-                            "category": "confirmed",
-                            "summary": finding,
-                            "changed_paths": list(pending_realization_paths),
-                        }
-                        for finding in finding_summaries
-                        if pending_realization_paths
-                    )
-                unresolved_before = dict(unresolved_findings)
-                try:
-                    # state だけの単位や未解決所見のない単位では、rename の
-                    # 追跡に差分照会を使わない。report の net 差分は終了時に調べる。
-                    committed_changes = (
-                        tree_changes(
-                            context.run_worktree,
-                            before_head,
-                            after_head,
-                        )
-                        if pending_realization_paths
-                        and (unresolved or unresolved_findings)
-                        else []
-                    )
-                    rename_paths = {
-                        change.paths[0]: change.paths[1]
-                        for change in committed_changes
-                        if change.status.startswith("R") and len(change.paths) == 2
-                    }
-                    if declared_changed_paths:
-                        # {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
-                        # Git は内容の変更量が大きい rename を delete/add として記録する。
-                        # 後続 target の call が以前の unresolved target を rename した場合
-                        # もあるため、current target だけでなく commit 前から unresolved だった
-                        # path も対応付ける。old/new が同じ finding の changed_paths に含まれ、
-                        # 新しい state entry が一つだけのときに限って対応を確定する。
-                        new_state_paths = {
-                            path
-                            for path in pending_realization_paths
-                            if path != target
-                            and path in state
-                            and path not in state_paths_before
-                        }
-                        sources = [target, *unresolved_findings]
-                        for source in sources:
-                            if (
-                                source in rename_paths
-                                or source not in state_paths_before
-                                or source in state
-                            ):
-                                continue
-                            candidates = {
-                                path
-                                for changed_paths in declared_changed_paths
-                                if source in changed_paths
-                                for path in changed_paths
-                                if path in new_state_paths
-                            }
-                            candidates.difference_update(rename_paths.values())
-                            if len(candidates) == 1:
-                                rename_paths[source] = next(iter(candidates))
-                    _reconcile_unresolved_findings(
-                        state,
-                        rename_paths,
-                        unresolved_findings,
-                    )
-                    unresolved_findings.pop(rename_paths.get(target, target), None)
-                    if progress is not None:
-                        progress.deferred = {
-                            rename_paths.get(path, path)
-                            for path in progress.deferred
-                            if rename_paths.get(path, path) in state
-                        }
-                    if unresolved:
-                        # commit 済みの対象だけを current fork 内で保留し、次の対象へ進む。
-                        unresolved_target = rename_paths.get(target, target)
-                        if unresolved_target in state:
-                            unresolved_findings[unresolved_target] = unresolved
-                except BaseException:
-                    # {{work-root}}/spec/app_spec/subcommand_interruption.md
-                    # commit 後の差分 inspection 中断でも、確定済み finding を report から
-                    # 失わない。rename の確定前は旧 target を保守的に保持する。
-                    unresolved_findings.clear()
-                    unresolved_findings.update(unresolved_before)
-                    # rename を確認できなくても、今回の確定結果が同じ起点の
-                    # 過去の未解決所見を置き換えた事実は保持する。
-                    unresolved_findings.pop(target, None)
-                    if unresolved:
-                        unresolved_findings[target] = unresolved
-                    raise
-
-
-def _reconcile_unresolved_findings(
-    state: RefactorState,
-    rename_paths: dict[str, str],
-    unresolved_findings: dict[str, list[_UnresolvedFinding]],
-) -> None:
-    """commit 後の state path に current fork の unresolved を揃える。"""
-    # {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
-    # rename は state 上で旧 path の削除と新 path の追加になるため、commit 前の
-    # target key をそのまま保持すると report の未解決集合が不一致になる。
-    for target in list(unresolved_findings):
-        current_target = rename_paths.get(target, target)
-        findings = unresolved_findings.pop(target)
-        if current_target in state:
-            unresolved_findings[current_target] = findings
+                if probe.returncode == 0:
+                    commit = probe.stdout.strip()
+            if commit and commit != before_head:
+                unit = _ConfirmedUnit(
+                    progress.cycle, target, output, actual_paths, commit, call_log
+                )
+                progress.units.append(unit)
+                progress.processed[target] = unit
+                progress.targets.intersection_update(
+                    state.keys() | progress.processed.keys()
+                )
+                if progress.targets <= progress.processed.keys():
+                    progress.completed_cycles = progress.cycle
+                if actual_paths:
+                    progress.latest_change = output["report"]
+                progress.phase = f"confirmed: {target} ({output['status']}, {len(actual_paths)} changed paths)"
 
 
 def _unexpected_refresh_paths(
@@ -893,20 +683,14 @@ def _unexpected_refresh_paths(
     changed_agent_paths: list[str],
     pending_paths: list[str],
 ) -> list[str]:
-    """state 同期後に増えた cmoc 管理外の差分を返す。"""
+    """state 同期前後で増減した cmoc 管理外の差分を返す。"""
     # agent path は子 process 停止後に分類済みで、同期が書き換えるのは state だけ。
-    # 分類の Git 問い合わせは繰り返さず、同期後に増えた path を拒否する。
+    # 分類の Git 問い合わせを繰り返さず、申告と照合した差分の増減を検出する。
     refactor_state = refactor_state_path(context.run_worktree).relative_to(
         context.run_worktree
     )
-    agent_paths = set(changed_agent_paths)
-    return sorted(
-        {
-            path
-            for path in pending_paths
-            if path not in agent_paths and Path(path) != refactor_state
-        }
-    )
+    actual = set(pending_paths) - {refactor_state.as_posix()}
+    return sorted(actual.symmetric_difference(changed_agent_paths))
 
 
 def _changed_path_postcondition(
@@ -917,19 +701,15 @@ def _changed_path_postcondition(
     """refactor prompt が宣言する changed_paths 照合結果を返す。"""
     # {{work-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py
     assert isinstance(output, dict)
-    findings = output["findings"]
     unexpected = set(unexpected_agent_paths(context, artifact_changed_paths))
     actual = set(artifact_changed_paths) - unexpected
-    declared = {path for finding in findings for path in finding["changed_paths"]}
+    declared = set(output["changed_paths"])
     if declared == actual:
         return ()
     return (
         StructuredOutputValidationIssue(
-            condition=(
-                "全所見の changed_paths の和集合が、agent call による realization "
-                "file の実際の変更 path 集合と一致する"
-            ),
-            location="findings[*].changed_paths",
+            condition="changed_paths の集合が呼び出し全体の realization の変更パス集合と一致する",
+            location="changed_paths",
             expected=repr(sorted(actual)),
             observed=repr(sorted(declared)),
         ),
@@ -940,15 +720,12 @@ def _write_refactor_report(
     context: EditingRunContext,
     state_after: str,
     reason: str,
-    units: list[tuple[str, int]],
-    unresolved_findings: dict[str, list[_UnresolvedFinding]],
     *,
-    summary: list[_ChangeSummary] | None,
     error: BaseException | None = None,
     cleanup_errors: list[str] | None = None,
-    progress: _RefactorProgress | None = None,
+    progress: _RefactorProgress,
 ) -> Path:
-    """refactor cycle の state、findings、変更概要を report として保存する。"""
+    """今回の run の確定記録と終了時の巡の進捗を保存する。"""
     report_cleanup_errors = list(cleanup_errors or [])
     state_worktree = (
         context.session_worktree
@@ -974,9 +751,12 @@ def _write_refactor_report(
         # 確認できない変更 path は未確認として warning に残す。
         report_cleanup_errors.append(f"change inspection failed: {change_error!r}")
         changes = None
-    progress = progress or _RefactorProgress()
-    unresolved_targets = progress.deferred
-    uninvestigated_targets = len(progress.targets - progress.processed)
+    # 起点を移動・削除しても、そのパスから始めた調査結果は移し替えない。
+    latest = {unit.target: unit for unit in progress.units}
+    unresolved_targets = sorted(
+        unit.target for unit in progress.processed.values() if unit.unresolved
+    )
+    uninvestigated_targets = len(progress.targets) - len(progress.processed)
     body = [
         "## Current fork",
         f"- completed cycles: {progress.completed_cycles}",
@@ -985,35 +765,26 @@ def _write_refactor_report(
         f"- cycle targets: {len(progress.targets)}",
         f"- cycle confirmed investigations: {len(progress.processed)}",
         f"- cycle pending targets: {uninvestigated_targets}",
-        f"- cycle deferred targets: {len(unresolved_targets)}",
-        f"- processed targets: {len({target for target, _count in units})}",
-        f"- committed processing units: {len(units)}",
+        f"- cycle changed units: {progress.changed_unit_count}",
+        f"- cycle unresolved targets: {len(unresolved_targets)}",
+        f"- processed targets: {len(latest)}",
+        f"- committed processing units: {len(progress.units)}",
         f"- uninvestigated targets: {uninvestigated_targets}",
         "## Processing units",
-        *(
-            [
-                f"{_render_changed_path(target)}: {count} finding(s)"
-                for target, count in units
-            ]
-            or ["- none"]
-        ),
-        *progress.records,
+        *_render_units(progress.units),
         "## Unresolved targets",
         f"- count: {len(unresolved_targets)}",
         "- paths:",
         *(
-            [
-                _render_changed_path(target, "  ")
-                for target in sorted(unresolved_targets)
-            ]
+            [_render_changed_path(target, "  ") for target in unresolved_targets]
             or ["  - none"]
         ),
-        "## Unresolved findings",
-        *_render_unresolved_findings(unresolved_findings),
+        "## Latest unresolved reports",
+        *_render_unresolved_reports(latest),
         "## Change summary",
         *(
             _render_summary(
-                progress.summaries if progress.summaries else summary,
+                progress.units,
                 [
                     path
                     for change in changes
@@ -1033,6 +804,14 @@ def _write_refactor_report(
         "- scope / environment / command / conditions: not fixed; no timing comparison adopted",
         "- verification summaries above are agent reports; rolled-back work is not a measured committed result",
     ]
+    if progress.incomplete is not None:
+        body.extend(
+            [
+                "## Accepted incomplete report (not committed)",
+                f"- changed_paths: {progress.incomplete['changed_paths']!r}",
+                fenced_text(progress.incomplete["report"]),
+            ]
+        )
     if error is not None:
         body.extend(["## Error", repr(error)])
     body.extend(
@@ -1071,6 +850,7 @@ def _write_refactor_report(
         completion_reason=reason,
         changed_paths=changed_paths,
         refactor_state_path=refactor_state_path(state_worktree).resolve(),
+        changed_unit_count=progress.changed_unit_count,
         unresolved_target_count=len(unresolved_targets),
     )
     return write_workload_report(
@@ -1081,13 +861,14 @@ def _write_refactor_report(
             (
                 f"完了した巡: {progress.completed_cycles} / 終了時の巡: {progress.cycle}",
                 f"終了段階: {progress.termination_phase or progress.phase}",
-                f"確定した処理単位: {len(units)} 件",
+                f"確定した作業単位: {len(progress.units)} 件",
+                f"終了時の巡で変更を残した作業単位: {progress.changed_unit_count} 件",
             ),
             (
                 *([repr(error)] if error is not None else []),
                 *report_cleanup_errors,
-                f"巡内の保留対象: {len(unresolved_targets)} 件 / 未処理対象: {uninvestigated_targets} 件",
-                f"未解決所見を持つ対象: {len(unresolved_findings)} 件",
+                f"終了時の巡で未解決事項が残った起点: {len(unresolved_targets)} 件 / 未処理対象: {uninvestigated_targets} 件",
+                f"今回の run で未解決事項が残った起点: {sum(unit.unresolved for unit in latest.values())} 件",
                 "テスト時間・短縮率は、比較可能な完了済み計測がありません。",
             ),
             (
@@ -1108,47 +889,50 @@ def _write_refactor_report(
     )
 
 
+def _render_units(units: list[_ConfirmedUnit]) -> list[str]:
+    """作業報告の原文と、対応する確定差分・commit を時系列で示す。"""
+    lines = []
+    for unit in units:
+        lines.extend(
+            [
+                f"{_render_changed_path(unit.target)}: {unit.output['status']}",
+                f"  - cycle: {unit.cycle}, commit: `{unit.commit}`",
+                f"  - changed_paths: {unit.output['changed_paths']!r}",
+                f"  - actual paths: {list(unit.actual_paths)!r}",
+                _render_changed_path(str(unit.call_log), "  ", "Codex call log: "),
+                fenced_text(unit.output["report"]),
+            ]
+        )
+    return lines or ["- none"]
+
+
 def _render_summary(
-    summary: list[_ChangeSummary] | None,
+    units: list[_ConfirmedUnit],
     changed_paths: list[str],
 ) -> list[str]:
-    """change summary を report 用 Markdown 行へ変換する。"""
-    if not changed_paths:
-        return ["- none"]
-    if summary is not None:
-        # 処理単位の履歴は、削除を含む確定済み成果物の net 差分と区別する。
-        changed_path_set = set(changed_paths)
-        lines = []
-        for change in summary:
-            category = change.get("category", "change")
-            description = change.get("summary", "")
-            paths = change.get("changed_paths", [])
-            if not changed_path_set.intersection(paths):
-                continue
-            lines.append(f"- {category}: {description}")
-            lines.extend(
-                _render_changed_path(path, "  ")
-                for path in paths
-                if isinstance(path, str) and path in changed_path_set
-            )
-        return lines or ["- none"]
-    return [
-        _render_changed_path(path, label="committed path: ") for path in changed_paths
-    ]
-
-
-def _render_unresolved_findings(
-    unresolved_findings: dict[str, list[_UnresolvedFinding]],
-) -> list[str]:
-    """unresolved 所見の理由と追跡可能な Codex call log を表示する。"""
+    """確定済みの差分に残るパスと、その変更に対応する作業報告を示す。"""
+    net_paths = set(changed_paths)
     lines = []
-    for target in sorted(unresolved_findings):
-        for title, summary, call_log_path in unresolved_findings[target]:
+    for unit in units:
+        paths = net_paths.intersection(unit.actual_paths)
+        if not paths:
+            continue
+        lines.append(f"- confirmed: `{unit.commit}`")
+        lines.extend(_render_changed_path(path, "  ") for path in sorted(paths))
+        lines.append(fenced_text(unit.output["report"]))
+    return lines or ["- none"]
+
+
+def _render_unresolved_reports(latest: dict[str, _ConfirmedUnit]) -> list[str]:
+    """再調査の取消や巡の切り替えを挟んでも、起点ごとの最後の確定結果を使う。"""
+    lines = []
+    for target, unit in sorted(latest.items()):
+        if unit.unresolved:
             lines.extend(
                 [
-                    f"{_render_changed_path(target)}: {title}",
-                    f"  - resolution.summary: {summary}",
-                    _render_changed_path(str(call_log_path), "  ", "Codex call log: "),
+                    _render_changed_path(target),
+                    _render_changed_path(str(unit.call_log), "  ", "Codex call log: "),
+                    fenced_text(unit.output["report"]),
                 ]
             )
     return lines or ["- none"]
@@ -1156,23 +940,14 @@ def _render_unresolved_findings(
 
 def _completion_result(
     reason: str,
-    unresolved_findings: dict[str, list[_UnresolvedFinding]],
     report: Path,
     warnings: list[str],
-    *,
-    progress: _RefactorProgress | None = None,
 ) -> TerminalResult:
     """fork 固有の完了理由、report、次の lifecycle 操作を返す。"""
     return TerminalResult(
         primary_report=report,
         primary_report_role="realization refactor report",
         completion_reason=reason,
-        details=(
-            (
-                "unresolved targets",
-                len(progress.deferred) if progress else len(unresolved_findings),
-            ),
-        ),
         next_actions=_refactor_next_actions(warnings),
         warnings=tuple(warnings),
     )

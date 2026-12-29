@@ -112,6 +112,8 @@ def start_primary_report_context(
             "feedback_observation_count": 0,
             "feedback_observations": [],
         }
+    elif command_name == "realization refactor":
+        fields = {"changed_unit_count": 0, "unresolved_target_count": 0}
     elif command_name == "doctor":
         fields = {"cmoc_root": "未確定", "work_root": "未確定"}
     context = PrimaryReportContext(spec, fields) if spec is not None else None
@@ -212,11 +214,6 @@ def recover_primary_report_save_failure() -> TerminalResult:
                 "remaining_resources",
             )
             if name in fields
-        )
-        + (
-            (("unresolved targets", fields["unresolved_target_count"]),)
-            if "unresolved_target_count" in fields
-            else ()
         ),
         next_actions=(
             tuple(str(action) for action in actions)

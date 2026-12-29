@@ -253,8 +253,9 @@ def test_shared_settings_remain_fixed_across_output_corrections(
             )
 
     accepted = {
-        "findings": [],
-        "verification": {"status": "not_required", "summary": "no changes"},
+        "status": "completed",
+        "changed_paths": [],
+        "report": "調査済み。変更不要。",
     }
     calls = script_codex_calls(
         monkeypatch,

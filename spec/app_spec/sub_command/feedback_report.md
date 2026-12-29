@@ -207,7 +207,7 @@ cmoc は次の手順で判定と必要な commit・checkpoint を一つの issue
 
 commit が成功する前に `fixed` として publication、active state からの除外、または observation cleanup を行ってはならない。commit または rollback 後は、次の issue call を開始する前に run worktree と staging area が整合した clean 状態でなければならない。
 
-refactor state または巡内の unresolved target 集合を feedback issue state として流用してはならない。refactor の継続反復や終了条件も feedback report には適用せず、報告の取り込みの反復 [SPC-000391]、feedback のユーザー中断 [SPC-000400] に従う。
+refactor state や調査・改善の確定記録 [SPC-000440] を feedback issue state として流用してはならない。refactor の継続反復や終了条件も feedback report には適用せず、報告の取り込みの反復 [SPC-000391]、feedback のユーザー中断 [SPC-000400] に従う。
 
 ## [SPC-000391] intake wave loop
 
