@@ -39,25 +39,28 @@ def build_realization_refactor_request(
         )
 
     prompt = build_complete_prompt(
-        task="""
-        - 今回の調査範囲における realization の仕様不適合と致命的な問題を調査・修正すること。これらの修正にはテスト実行時間の短縮を求めない
-        - 仕様への適合と必要な回帰検出能力を保ちながら、テストと実装のムダを調査・削減し、テスト実行時間の短縮を図ること
+        context="""
+        このリポジトリの実装やテストなど（realization）を、仕様（spec）への適合とテストの実行時間の両面から見直しています。
+        """,
+        task="指定されたファイルを起点に、関連する実装とテストを調べ、必要な修正・改善と検証を行ってください。",
+        goal="""
+        - テスト実行時間の短縮につながるかにかかわらず、調査範囲で見つかった realization の仕様不適合と致命的な問題が修正されていること
+        - テスト実行時間の短縮につながる改善に具体的な根拠がある場合は、仕様への適合と必要な回帰検出能力を保ちながら、テストと実装のムダが削減されていること
         """,
         scope="""
-        - `{{target-path}}` を起点に、関連する decision file、reference file、spec file および realization file を調べ、変更と検証を一体として扱える小さなまとまりを選ぶこと。関連する複数の realization file の変更を含めてよい
+        - 調査の起点は `{{target-path}}`。対象は関連する decision・reference・spec・realization のうち、変更と検証を一体として扱える小さなまとまりとする。関連する複数の realization file の変更を含めてよい
+        - 無関係な機能の再設計や、将来用の汎用化は行わないこと
         """,
         completion_criteria="""
-        - 今回の関連範囲を調査し、残す変更について、この agent call 内で修正後の再調査と所定の検証を終えていること
-        - 修正対象となる問題も、根拠のある改善も見つからない場合は、変更なしで完了してよい
+        - 仕様不適合、致命的な問題、テストと実装のムダについて、今回の範囲を調査済みであること。修正対象となる問題も、根拠のある改善も見つからない場合は、変更なしで完了してよい
+        - 残す変更について、この呼び出し内で修正後の再調査と所定の検証を終えていること
         """,
         non_goals="""
         - 一つの agent call で全 file の調査を完遂すること、改善余地の不存在を証明すること、または一定の短縮率を達成すること
-        - 無関係な機能の再設計や、将来用の汎用化
         """,
         file_access_mode=FileAccessMode.REALIZATION_WRITE,
         path_context=path_context,
-        enable_document_search_mcp=True,
-        aux_static_prompt=[
+        static_sections=[
             SDHeader(
                 "所見の判断基準",
                 """
@@ -97,13 +100,14 @@ def build_realization_refactor_request(
                 """,
             ),
         ],
-        aux_placeholder_def={
+        additional_placeholders={
             "target-path": target,
         },
-        cmoc_basic_instruction=True,
-        reference_policy=True,
-        realization_policy=True,
-        routing_policy=True,
+        include_cmoc_basic_instruction=True,
+        include_reference_policy=True,
+        include_realization_policy=True,
+        include_routing_policy=True,
+        enable_document_search_mcp=True,
         enable_feedback_reporting=True,
     )
     return AgentCallParameter(

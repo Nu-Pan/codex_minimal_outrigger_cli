@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Sequence
 
 from reference.other.path_model import AgentCallPathContext
 from reference.other.struct_doc import SDCodeBlock, SDHeader, SDRawText, SDTagBlock
@@ -59,54 +60,64 @@ def _placeholder_definitions(ph_map: PlaceholderMap) -> SDHeader:
 
 def build_complete_prompt(
     *,
+    context: str,
     task: str,
+    goal: str,
     scope: str | None = None,
     completion_criteria: str | None = None,
     non_goals: str | None = None,
     file_access_mode: FileAccessMode,
     path_context: AgentCallPathContext,
-    aux_static_prompt: list[SDHeader | SDTagBlock] = list(),
-    aux_dynamic_prompt: list[SDHeader | SDTagBlock] = list(),
-    aux_placeholder_def: PlaceholderMap = dict(),
-    cmoc_basic_instruction: bool = False,
-    reference_policy: bool = False,
-    reference_integrity_policy: bool = False,
-    spec_policy: bool = False,
-    realization_policy: bool = False,
-    routing_policy: bool = False,
+    static_sections: Sequence[SDHeader | SDTagBlock] = (),
+    dynamic_sections: Sequence[SDHeader | SDTagBlock] = (),
+    additional_placeholders: PlaceholderMap | None = None,
+    include_cmoc_basic_instruction: bool = False,
+    include_reference_policy: bool = False,
+    include_reference_integrity_policy: bool = False,
+    include_spec_policy: bool = False,
+    include_realization_policy: bool = False,
+    include_routing_policy: bool = False,
+    include_editor_input_handoff_policy: bool = False,
     enable_document_search_mcp: bool = False,
-    editor_input_handoff_policy: bool = False,
     enable_feedback_reporting: bool = False,
 ) -> list[SDHeader | SDTagBlock]:
-    """選択された agent 向け文面を完全 prompt として構築する。
+    """冒頭で作業の背景、依頼、期待する状態を伝え、必要な規定と入力を続ける。
 
     Args:
-        task: agent call で実行する行為と対象。
-        scope: 対象、根拠、起点、および作業範囲。
-        completion_criteria: agent call 終了後に検証可能な call 固有の状態。
-        non_goals: 逸脱が予想される隣接作業のうち call 固有の対象外。
-        reference_policy: 情報源への参照形式を定める文面を含めるか。
-        reference_integrity_policy: 変更の影響を受ける参照の確認・修正基準を含めるか。
-        spec_policy: spec が満たすべき状態を定める文面を含めるか。
-        realization_policy: realization が満たすべき状態とその確認方法を含めるか。
-        routing_policy: repository 内の参照先を選ぶ routing 文面を含めるか。
-        enable_document_search_mcp: その call で文書検索 MCP を有効にするか。
-        editor_input_handoff_policy: editor input handoff 文面を含めるか。
-        enable_feedback_reporting: reporter の提供判断と同じ値。報告規定を含めるか。
+        context: 今回の作業が必要になった背景や、依頼を理解するための前提。
+        task: 今回、何を対象に何をしてほしいか。
+        goal: この呼び出しで得たい成果や、対象が満たすべき状態。
+        scope: 作業の対象、判断の根拠、調査の起点、扱える範囲。
+        completion_criteria: 成果や検証結果から完了を判断するための固有の条件。
+        non_goals: 関連するが達成までは求めないこと。禁止事項は範囲や規定に記す。
+        file_access_mode: 作業先での読み書きの上限を示す規定の選択に使う。
+        path_context: この呼び出しの作業先と root の定義を各規定で共有する。
+        static_sections: 共通規定の後に置く作業固有の判断基準や制約。
+            手順や順序の指定が必要な場合だけ、ここに手順の見出しを加える。
+        dynamic_sections: 固定の文面に続けて置く、依頼本文や比較対象などの実行時入力。
+        additional_placeholders: 作業固有のプレースホルダ名と置換値の対応。
+        include_cmoc_basic_instruction: ファイルの四区分と役割を含めるか。
+        include_reference_policy: 情報源への参照形式を含めるか。
+        include_reference_integrity_policy: 変更で影響を受ける参照の確認・修正基準を含めるか。
+        include_spec_policy: spec が満たすべき状態を含めるか。
+        include_realization_policy: realization が満たすべき状態と確認方法を含めるか。
+        include_routing_policy: 関連する原文の検索・確認方法を含めるか。
+        include_editor_input_handoff_policy: 依頼の引き渡しに関する文面を含めるか。
+        enable_document_search_mcp: 文書検索 MCP の提供状態。検索方法の選択に使う。
+        enable_feedback_reporting: reporter の提供状態。有効なときだけ報告規定を含める。
 
     Returns:
         agent call へ渡す構造化済み prompt。
 
     NOTE
-        プロンプトは変動が少ないものを前に、変動が多いものを後に配置する。
-        これはキャッシュヒット率を上げるための措置。
-    NOTE
-        policy 系の有効・無効化フラグの効果は相互に独立。
-        勝手に前提規定を有効化したりはしない。
+        objective では context、task、goal が必須。省略された項目の見出しは出力しない。
+        同じ作業で冒頭からキャッシュを再利用できるよう、実行時入力は参照で示す。
+        include_* は独立して文面を選び、enable_* は呼び出し側の提供判断を受け取る。
     """
-    # place holder map 構築先
+    # 共通の root と作業固有の置換値を同じ規則で照合する。
     ph_map: PlaceholderMap = path_context.root_placeholder_definitions()
-    _merge_placeholder_definitions(ph_map, aux_placeholder_def)
+    if additional_placeholders is not None:
+        _merge_placeholder_definitions(ph_map, additional_placeholders)
 
     # プロンプト構築ユーティリティ
     def _append(
@@ -117,31 +128,28 @@ def build_complete_prompt(
         _merge_placeholder_definitions(ph_map, temp_ph_map)
         target_prompt.append(temp_prompt)
 
-    # 最終的なフルプロンプト構築先
-    # NOTE
-    #   読み飛ばされると困る内容は prompt 先頭で参照を明示する。
-    full_prompt: list[SDHeader | SDTagBlock] = list()
-    full_prompt.append(
-        SDHeader(
-            "プロンプト内の重要な情報",
-            """
-            - このセッションにおける基礎的な作業規定: <cmoc_ref target="fundamental_policy"/>
-            - このセッションの目的: <cmoc_ref target="objective"/>
-            """,
-        )
-    )
+    # 規定を読む前に、何を任され、どの状態を目指すかが分かるようにする。
+    objective_prompt = [
+        SDHeader("context", context),
+        SDHeader("task", task),
+        SDHeader("goal", goal),
+    ]
+    if scope is not None:
+        objective_prompt.append(SDHeader("scope", scope))
+    if completion_criteria is not None:
+        objective_prompt.append(SDHeader("completion criteria", completion_criteria))
+    if non_goals is not None:
+        objective_prompt.append(SDHeader("non-goals", non_goals))
+    objective = SDTagBlock("objective", *objective_prompt)
 
-    # 基礎規定プロンプト
-    # NOTE
-    #   無視されると困るような、全ての作業の基礎となるような作業規定
-    #   重要な指示なので StructBlock で囲って「プロンプト内地図」から参照する
+    # 読み書きの制限と作業の基本規定は、どの呼び出しにも含める。
     fundamental_policy_prompt: list[SDHeader | SDTagBlock] = list()
     if enable_feedback_reporting:
         _append(
             fundamental_policy_prompt,
             build_feedback_reporting_policy(path_context),
         )
-    if editor_input_handoff_policy:
+    if include_editor_input_handoff_policy:
         _append(
             fundamental_policy_prompt,
             build_editor_input_handoff_policy(),
@@ -151,72 +159,57 @@ def build_complete_prompt(
         build_file_access_policy(file_access_mode, path_context),
     )
     _append(fundamental_policy_prompt, build_fundamental_policy())
-    if routing_policy:
+    if include_routing_policy:
         _append(
             fundamental_policy_prompt,
             build_routing_policy(
                 enable_document_search_mcp=enable_document_search_mcp,
             ),
         )
-    if cmoc_basic_instruction:
+    if include_cmoc_basic_instruction:
         _append(
             fundamental_policy_prompt,
             build_cmoc_basic_policy(path_context),
         )
-    if reference_policy:
+    if include_reference_policy:
         _append(
             fundamental_policy_prompt,
             build_reference_policy(),
         )
-    full_prompt.append(SDTagBlock("fundamental_policy", *fundamental_policy_prompt))
+    fundamental_policy = SDTagBlock("fundamental_policy", *fundamental_policy_prompt)
+    full_prompt: list[SDHeader | SDTagBlock] = [
+        objective,
+        SDHeader(
+            "この依頼に適用する規定",
+            f"上記の依頼 {objective.ref_tag} には、以下の基礎規定 {fundamental_policy.ref_tag} が適用されます。",
+        ),
+        fundamental_policy,
+    ]
 
-    # 基礎的ではない規定プロンプト
-    # NOTE
-    #   基礎とか根幹ってほどじゃないけど、でも大事な規定。
-    # NOTE
-    #   指定された通りに規定の有効・無効を反映する。
-    #   依存先規定の自動注入みたいな余計なことはしない
-    if reference_integrity_policy:
+    # 作業に応じて選択された規定だけを基礎規定の後に置く。
+    if include_reference_integrity_policy:
         _append(
             full_prompt,
             build_reference_integrity_policy(),
         )
-    if spec_policy:
+    if include_spec_policy:
         _append(
             full_prompt,
             build_spec_policy(),
         )
-    if realization_policy:
+    if include_realization_policy:
         _append(
             full_prompt,
             build_realization_policy(path_context),
         )
-    # caller 指定の追加プロンプト (static)
-    if aux_static_prompt:
-        full_prompt.extend(aux_static_prompt)
 
-    # caller 指定の目的
-    objective_prompt = [SDHeader("task", task)]
-    if scope is not None:
-        objective_prompt.append(SDHeader("scope", scope))
-    if completion_criteria is not None:
-        objective_prompt.append(SDHeader("completion criteria", completion_criteria))
-    if non_goals is not None:
-        objective_prompt.append(SDHeader("non-goals", non_goals))
-    full_prompt.append(
-        SDTagBlock(
-            "objective",
-            *objective_prompt,
-        )
-    )
+    # 作業固有の規定や必要な手順は、実行時入力に先立つ固定部分にまとめる。
+    full_prompt.extend(static_sections)
 
-    # caller 指定の追加プロンプト (dynamic)
-    if aux_dynamic_prompt:
-        full_prompt.extend(aux_dynamic_prompt)
+    # 呼び出しごとに変わる入力を置く。
+    full_prompt.extend(dynamic_sections)
 
-    # placeholder 定義
-    # NOTE
-    #   特にパスはものすごく変動するので、絶対にプロンプト末尾に置く。
+    # パスを含むプレースホルダの定義は必ず末尾に置く。
     full_prompt.append(_placeholder_definitions(ph_map))
 
     return full_prompt

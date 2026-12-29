@@ -48,28 +48,37 @@ def build_tui_request(
             original_prompt=original_prompt,
         )
         complete_prompt = build_complete_prompt(
-            task=f"""
-            - このセッションの各規定に反しない範囲で、{original_prompt_block.ref_tag} の要求を満たすこと
+            context="""
+            このリポジトリでは、人間が決めた要求を decision に、その要求を具体化した仕様を spec に記録します。
+            仕様に従う実装やテストなどを realization と呼びます。
             """,
+            task=f"""
+            後半の「オリジナルプロンプト」{original_prompt_block.ref_tag} とその後の対話でユーザーが依頼した作業を行ってください。
+            """,
+            goal="人間が定めた要求とこのセッションの規定を守り、ユーザーが求めた回答や成果物、変更が得られていること。",
             scope="""
             - 入力と対話で受けた依頼の範囲で作業すること。各規定を根拠に範囲を広げてはいけない
-            - 依頼を decision の変更として扱わず、人間が固定した要求と両立しない部分は変更を見送り、理由を示すこと
-            - 未コミットの変更があれば、依頼に関係のない変更を残し、今回の作業で加えた変更と区別すること
+            - 依頼を decision の変更として扱わず、人間が固定した要求と両立しない部分は変更を見送ること
             - 実装だけを依頼された場合は現行の spec に従うこと。仕様の見直しを依頼された範囲でのみ、decision の要求を保って spec を編集してよい
-            - spec だけの変更を依頼された場合は realization を変更せず、実装への影響や残る確認事項を報告すること
+            - spec だけの変更を依頼された場合は realization を変更しないこと
             - reference integrity policy、spec policy、realization policy は、その作業範囲内で適用すること
+            """,
+            completion_criteria="""
+            - 依頼に関係のない未コミットの変更が保たれ、今回の作業で加えた変更と区別できること
+            - 人間が固定した要求と両立しないために変更を見送った部分があれば、その理由が回答に示されていること
+            - spec だけの変更を依頼された場合は、実装への影響や残る確認事項が報告されていること
             """,
             file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
             path_context=path_context,
+            dynamic_sections=[original_prompt_block],
+            include_cmoc_basic_instruction=True,
+            include_reference_policy=True,
+            include_reference_integrity_policy=True,
+            include_spec_policy=True,
+            include_realization_policy=True,
+            include_routing_policy=True,
+            include_editor_input_handoff_policy=True,
             enable_document_search_mcp=True,
-            aux_dynamic_prompt=[original_prompt_block],
-            cmoc_basic_instruction=True,
-            reference_policy=True,
-            reference_integrity_policy=True,
-            spec_policy=True,
-            realization_policy=True,
-            routing_policy=True,
-            editor_input_handoff_policy=True,
             enable_feedback_reporting=True,
         )
         prompt = render_sd_node_as_markdown(*complete_prompt)

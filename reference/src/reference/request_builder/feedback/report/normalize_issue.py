@@ -44,24 +44,22 @@ def build_feedback_issue_normalization_request(
         ),
     )
     prompt = build_complete_prompt(
+        context="""
+        作業中に見つかった問題の報告（observation）が届いています。
+        既存の案件（issue）についての追加報告かもしれません。
+        """,
         task=f"""
-        - {query_observation_block.ref_tag} で報告された問題と同一の issue が {known_issue_block.ref_tag} にあるかだけを判断すること
+        今回の報告 {query_observation_block.ref_tag} と既存の案件 {known_issue_block.ref_tag} を比較し、同じ問題を扱う候補があるか判定してください。
         """,
+        goal="今回の報告がどの案件に該当するか、または候補のどれにも該当しないかが明らかになっていること。",
         scope="""
-        - 比較対象は提示された既存候補だけとする
+        - 判断は提示された既存候補との同一性に限る。候補外の issue は探索しないこと
         - 入力だけでは同一性を判断できない場合に限り、`{{work-root}}` 内の関連資料や処理経路を確認してよい
-        """,
-        non_goals="""
-        - 候補外の issue の探索
-        - 独立した原因診断
-        - 問題が現在も残っているかの判定
-        - 修正の要否の判断
+        - 独立した原因診断、問題が現在も残っているかの判定、修正の要否の判断は行わないこと
         """,
         file_access_mode=FileAccessMode.READONLY,
         path_context=path_context,
-        enable_document_search_mcp=True,
-        enable_feedback_reporting=enable_feedback_reporting,
-        aux_static_prompt=[
+        static_sections=[
             SDHeader(
                 "同一性の判断",
                 """
@@ -73,13 +71,15 @@ def build_feedback_issue_normalization_request(
                 """,
             ),
         ],
-        aux_dynamic_prompt=[
+        dynamic_sections=[
             query_observation_block,
             known_issue_block,
         ],
-        cmoc_basic_instruction=True,
-        reference_policy=True,
-        routing_policy=True,
+        include_cmoc_basic_instruction=True,
+        include_reference_policy=True,
+        include_routing_policy=True,
+        enable_document_search_mcp=True,
+        enable_feedback_reporting=enable_feedback_reporting,
     )
     return AgentCallParameter(
         agent_call_kind=build_feedback_issue_normalization_request.__name__,

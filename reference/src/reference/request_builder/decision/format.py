@@ -27,28 +27,33 @@ def build_decision_format_request(agent_call_cwd: Path) -> AgentCallParameter:
     file_access_mode = FileAccessMode.DECISION_WRITE
     validation_tool = f"{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}"
     complete_prompt = build_complete_prompt(
-        task=f"""
-        決定内容と参照先を保ち、MCP tool `{validation_tool}`（検証 MCP）による形式検証に合格するよう decision を修正すること
+        context="""
+        このリポジトリでは、人間が決めた要求を decision に記録し、見出しの ID で各決定を参照します。
+        今回は、要求を仕様に反映する前の形式確認です。
+        """,
+        task="decision 全体の形式を検証し、指摘された形式違反と関連する参照を必要に応じて修正してください。",
+        goal="""
+        decision 全体が、決定内容と参照の意図を保ったまま形式検証に合格していること。
         """,
         scope="""
         - 対象は `{{work-root}}` ツリー内の decision file すべて
         - 修正は、検証 MCP が指摘した形式違反と、それに関連する decision 内の参照に限定すること
+        - 決定事項の追加・削除、内容の補完、矛盾の解消、文章の推敲、decision 以外の調査・同期・編集は行わないこと
         """,
         completion_criteria="""
-        - 一部だけを修正した場合も、変更を保存し、最後の修正後に検証 MCP を実行すること。検証後に対象が変わったら decision 全体を再検証すること
-        - 最後の検証で `status` が `ok` かつ `problems` が空配列の場合だけ、形式検証に合格したと判断すること
-        - decision の決定内容と意味、および一意で形式が正しい既存 ID を保持していること
-        - 最終応答には、検証 MCP の結果と、今回自分が修正したファイルと ID を記載すること。元からあった変更を今回の形式修正に含めないこと
-        - 問題が残る場合は、問題ごとに該当箇所（関係する見出しや参照を含む）と未解消の理由を報告すること
-        - 検証結果を取得できないなど、合格を確認できなかった場合は、作業が未完了であることとその理由を報告すること
-        """,
-        non_goals="""
-        - 決定事項の追加・削除、内容の補完、矛盾の解消、文章の推敲
-        - decision 以外の調査・同期・編集
+        - 検証 MCP の最後の結果が保存済みの最終状態に対するもので、`status` が `ok` かつ `problems` が空配列であること
+        - 決定内容と意味、参照先、および一意で形式が正しい既存 ID が保たれていること
         """,
         file_access_mode=file_access_mode,
         path_context=path_context,
-        aux_static_prompt=[
+        static_sections=[
+            SDHeader(
+                "形式検証と修正の順序",
+                f"""
+                - 最初に MCP tool `{validation_tool}`（検証 MCP）で decision 全体を検証し、検証が正常に終了して形式違反が報告された場合に限り修正すること
+                - 一部だけを修正した場合も、変更を保存し、最後の修正後に検証 MCP を実行すること。検証後に対象が変わったら decision 全体を再検証すること
+                """,
+            ),
             SDHeader(
                 "decision policy",
                 SDPolicy(
@@ -71,7 +76,6 @@ def build_decision_format_request(agent_call_cwd: Path) -> AgentCallParameter:
                 SDPolicy(
                     what_is_this="形式修正の可否を判断するための規定を以下に示す",
                     require=(
-                        "最初に検証 MCP で decision 全体を検証し、検証が正常に終了して形式違反が報告された場合に限り修正すること",
                         "修正の可否は、作業開始時点の decision 全体を基準に判断すること",
                         "ID の新規付与や変更では、対象の見出しと、新旧の ID に関係する decision 内のすべての参照を一体として扱うこと",
                         "見出しの表題内の参照に加え、別ファイルの参照や表記を変更しない参照も含め、各参照が何を指すようになるかを修正前に確認すること",
@@ -84,9 +88,17 @@ def build_decision_format_request(agent_call_cwd: Path) -> AgentCallParameter:
                         "検証 MCP の合格を、参照先を選ぶ根拠にしてはいけない",
                     ),
                 ),
-            )
+            ),
+            SDHeader(
+                "形式検証の報告",
+                """
+                - 最終応答には、検証 MCP の結果と、今回自分が修正したファイルと ID を記載すること。元からあった変更を今回の形式修正に含めないこと
+                - 問題が残る場合は、問題ごとに該当箇所（関係する見出しや参照を含む）と未解消の理由を報告すること
+                - 検証結果を取得できないなど、合格を確認できなかった場合は、作業が未完了であることとその理由を報告すること
+                """,
+            ),
         ],
-        cmoc_basic_instruction=True,
+        include_cmoc_basic_instruction=True,
         enable_feedback_reporting=True,
     )
     return AgentCallParameter(

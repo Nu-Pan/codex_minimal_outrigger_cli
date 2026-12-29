@@ -19,12 +19,11 @@ def build_quota_availability_probe_request(
     """Codex CLI の回復確認用 agent call を構築する。"""
     path_context = AgentCallPathContext(agent_call_cwd=agent_call_cwd)
     prompt = build_complete_prompt(
-        task=f"""
-        - Codex CLI の利用可能性を確認するため、短い応答を 1 回返すこと
-        - 応答は `{PROBE_RESPONSE}` の文字列だけとし、引用符、装飾、説明は付けないこと
-        """,
-        non_goals="""
-        - 追加の調査や作業を行わないこと
+        context="利用制限や一時的な障害で Codex CLI を利用できなくなり、作業の再開を待っています。",
+        task=f"`{PROBE_RESPONSE}` だけを 1 回返してください。",
+        goal="呼び出し元がこの応答だけで Codex CLI を再び利用できるか判断できること。",
+        scope="""
+        - 引用符、装飾、説明は付けないこと。追加の調査や作業を行わないこと
         """,
         file_access_mode=FileAccessMode.READONLY,
         path_context=path_context,

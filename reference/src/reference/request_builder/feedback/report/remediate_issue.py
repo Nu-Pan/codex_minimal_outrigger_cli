@@ -28,22 +28,27 @@ def build_feedback_issue_remediation_request(
     # 入力 issue の処理結果は維持し、追加報告の MCP と prompt をともに無効にする。
     path_context = AgentCallPathContext.for_worktree_root(run_worktree, kind="linked")
     prompt = build_complete_prompt(
+        context="""
+        過去の作業で見つかった問題が 1 件の案件（feedback issue）として記録されています。
+        問題が見つかった時点と現在では、リポジトリの状態が変わっている可能性があります。
+        """,
         task="""
-        - 入力された 1 件の feedback issue について、「観測時点で報告対象だったか」「今回の作業開始時点の `{{work-root}}` にも問題が残っているか」を別々に確認すること
-        - 観測時点で報告対象であり、現在も残っている問題だけを修正対象とすること
-        - 修正対象の問題を許された範囲で安全に解決できる場合は、この agent call 内で修正し、必要な検証を完了すること
-        - Structured Output schema に従って作業結果を報告すること
+        「正規化済み feedback issue」に示す問題を調べ、修正対象かどうかを判定してください。
+        修正対象の問題を仕様（spec）や実装・テスト（realization）の変更で安全に解消できる場合は、修正して検証してください。
+        """,
+        goal="""
+        - 入力された 1 件の feedback issue について、「観測時点で報告対象だったか」と「今回の作業開始時点の `{{work-root}}` にも問題が残っていたか」が別々に確認されていること
+        - 修正対象の問題を許された範囲で安全に解決できる場合は、この呼び出し内で修正と必要な検証が完了していること
         """,
         scope="""
+        - 修正対象は、観測時点で報告対象であり、今回の作業開始時点でも残っていた問題に限る
         - 調査・修正・検証は入力 issue に必要な範囲に限る。別の issue を探したり修正したりしないこと
         - 入力 issue の解消手段は、spec file と realization file の編集に限る。解消に必要であれば、指摘箇所以外も編集してよい
         - 人間が判断すべき事項を代わりに決定したり、外部状態、sandbox、権限境界を変更したりして、issue を解消してはいけない
         """,
         file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         path_context=path_context,
-        enable_document_search_mcp=True,
-        enable_feedback_reporting=False,
-        aux_static_prompt=[
+        static_sections=[
             build_feedback_criteria(),
             SDHeader(
                 "判定の根拠",
@@ -58,6 +63,7 @@ def build_feedback_issue_remediation_request(
             ),
             SDHeader(
                 "作業結果の報告",
+                "判定結果または作業失敗を Structured Output schema に従って報告すること。",
                 SDHeader(
                     "作業失敗の報告",
                     """
@@ -114,18 +120,20 @@ def build_feedback_issue_remediation_request(
                 """,
             ),
         ],
-        aux_dynamic_prompt=[
+        dynamic_sections=[
             SDHeader(
                 "正規化済み feedback issue",
                 SDCodeBlock("json", SDRawText(issue_json)),
             ),
         ],
-        cmoc_basic_instruction=True,
-        reference_policy=True,
-        reference_integrity_policy=True,
-        spec_policy=True,
-        realization_policy=True,
-        routing_policy=True,
+        include_cmoc_basic_instruction=True,
+        include_reference_policy=True,
+        include_reference_integrity_policy=True,
+        include_spec_policy=True,
+        include_realization_policy=True,
+        include_routing_policy=True,
+        enable_document_search_mcp=True,
+        enable_feedback_reporting=False,
     )
 
     return AgentCallParameter(

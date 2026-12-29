@@ -42,7 +42,7 @@ def build_merge_conflict_resolution_request(
     #   マージに関する規定はここでしか使わないので、
     #   あえて `build_complete_prompt` の引数に含めずに、
     #   ここで直書きしている。
-    static_prompt: list[SDHeader | SDTagBlock] = [
+    static_sections: list[SDHeader | SDTagBlock] = [
         SDHeader(
             "conflict resolution policy",
             SDPolicy(
@@ -102,9 +102,12 @@ def build_merge_conflict_resolution_request(
     # 指示文、設定 key、編集範囲、MCP の有効化を両 join で共用する。
     file_access_mode = FileAccessMode.SPEC_AND_REALIZATION_WRITE
     prompt = build_complete_prompt(
-        task="""
-        `{{source_commit}}` を `{{target_commit}}` にマージする際の競合を、編集できる範囲で解決すること
+        context="""
+        この作業ツリーでは、`{{source_commit}}` を `{{target_commit}}` にマージする途中で競合が発生しています。
+        仕様を記したファイルを spec、実装やテストなどを realization と呼びます。
         """,
+        task="両 branch の変更を調べ、編集が許された競合を作業ツリー上で解消してください。未解決の競合があれば理由を報告してください。",
+        goal="両 branch の両立可能な変更が保たれ、編集できる競合が可能な限り多く解決されていること。",
         scope="""
         - 競合解消とそれに伴う編集の対象は spec と realization に限る
         - 読み取りを許された範囲で、両 commit の共通祖先以降の変更と進行中の競合状態を基本的な根拠とすること
@@ -112,18 +115,18 @@ def build_merge_conflict_resolution_request(
         """,
         file_access_mode=file_access_mode,
         path_context=path_context,
-        enable_document_search_mcp=True,
-        aux_static_prompt=static_prompt,
-        aux_placeholder_def={
+        static_sections=static_sections,
+        additional_placeholders={
             "source_commit": source_commit,
             "target_commit": target_commit,
         },
-        cmoc_basic_instruction=True,
-        reference_policy=True,
-        reference_integrity_policy=True,
-        spec_policy=True,
-        realization_policy=True,
-        routing_policy=True,
+        include_cmoc_basic_instruction=True,
+        include_reference_policy=True,
+        include_reference_integrity_policy=True,
+        include_spec_policy=True,
+        include_realization_policy=True,
+        include_routing_policy=True,
+        enable_document_search_mcp=True,
         enable_feedback_reporting=True,
     )
     return AgentCallParameter(
