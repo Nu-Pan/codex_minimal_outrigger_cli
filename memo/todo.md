@@ -1,20 +1,15 @@
 ## decision 方式への移行（2026-12-29 完了）
 
-- 移行準備前は `36dfd0cfe6c672de2fd770f9e15706205e840ca1`、移設直前は `f3520b09061a9a160df0e857c2c095519a42cfb4`。
-- 移行後の基準は `8487abb8b32db35c5522e9bb2359ff6d3ae71557`。
-- 新しい session で `decision plan` から `decision assist` への変更を `decision apply` で反映し、`2e2a0f7fc` で取り込んだ。
-- 後回しにしている TODO
-    - `build_complete_prompt` の引数 `task` は `goal` の方が適切かも
-    - feedback remediation は、structured output で操作を返すのではなく、stdin MCP server として issue に対するを公開する方式にしたい
-    - `build_realization_refactor_request` で Strcutured Output を返す意味はもうない (`codex resume 01a18e12-9b7a-7370-9cdc-c647b4ac0c55`)
-    - config が追従できてない
-    - build request 系の関数の戻り値が、リクエストとプレースホルダ定義のタプルに統一されていない？
-    - `build_decision_apply_decision_request` に渡す commit の素性の説明は decision に書く方針にした
-    - `あなたは AI エージェントです` 的な文言あったっけ？　そういった拘束条件なしで「AI エージェント」と言った場合、誰
-    - プロンプトパーツが「です・ます」「だで・ある」で統一されていない
-    - `reference` から `spec` を参照しちゃってる箇所がある
-    - join 自の自動マージが複雑化しているので、シンプルにしたい (所有を無視して全部自動解決するくらいで良いまである)
-    - `build_complete_prompt` で policy が有効化されるのって、それが書き込み対象である場合だけなのは？　であれば、「あるべき状態と書き換え時の規則のセット」は各 policy で共通して持つべき構成なのでは？　その前提に立ったら、動的プロンプト全体でどの policy にどの文言を持たせるか考えないとダメなのでは？
+- `build_realization_refactor_request` で Strcutured Output を返す意味はもうない (`codex resume 01a18e12-9b7a-7370-9cdc-c647b4ac0c55`)
+- config が追従できてない
+- build request 系の関数の戻り値が、リクエストとプレースホルダ定義のタプルに統一されていない？
+- `build_decision_apply_decision_request` に渡す commit の素性の説明は decision に書く方針にした
+- `あなたは AI エージェントです` 的な文言あったっけ？　そういった拘束条件なしで「AI エージェント」と言った場合、誰
+- プロンプトパーツが「です・ます」「だで・ある」で統一されていない
+- `reference` から `spec` を参照しちゃってる箇所がある
+- join 自の自動マージが複雑化しているので、シンプルにしたい (所有を無視して全部自動解決するくらいで良いまである)
+- `build_complete_prompt` で policy が有効化されるのって、それが書き込み対象である場合だけなのは？　であれば、「あるべき状態と書き換え時の規則のセット」は各 policy で共通して持つべき構成なのでは？　その前提に立ったら、動的プロンプト全体でどの policy にどの文言を持たせるか考えないとダメなのでは？
+- feedback remediation のスキーマが巨大すぎる。たぶん、要件を整理して根本的に見直す必要がある。
 
 ## サンドボックスシステムを考え直す
 

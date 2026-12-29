@@ -14,7 +14,7 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
   `CodexCallConfig`、`CodexModelProviderConfig`\
   `DocumentSearchConfig`
 
-- **呼び出し引数、アクセスモード、再開入力**　[request_builder/basic.py](../reference/src/reference/request_builder/basic.py)\
+- **呼び出し引数、アクセスモード、MCP の提供指定、再開入力**　[request_builder/basic.py](../reference/src/reference/request_builder/basic.py)\
   `AgentCallParameter`、`FileAccessMode`、`TuiResumeTarget`
 
 - **プロンプトの各部分から渡すプレースホルダと置換値の型**　[prompt_builder/basic.py](../reference/src/reference/prompt_builder/basic.py)\
@@ -65,7 +65,7 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 
 各作業の指示文と組み立て方、呼び出し種別、作業先、アクセスモード、MCP の提供と出力 schema の選択を次の関数に委ねる。アクセスモードは作業ごとの読み書きの上限 [DEC-000006] に従って選ぶ。
 
-apply の両段階、両 join の競合解消、feedback の同一性判定・修正、realization の調査と改善、重要事項の確認で使う Structured Output の形式と各項目の意味は、各関数が指定する JSON Schema 全体に委ねる。「出力 schema」は、対応する Python ファイルの拡張子を `.json` に替えたファイルを指す。
+apply の両段階、両 join の競合解消、feedback の同一性判定、realization の調査と改善、重要事項の確認で使う Structured Output の形式と各項目の意味は、各関数が指定する JSON Schema 全体に委ねる。「出力 schema」は、対応する Python ファイルの拡張子を `.json` に替えたファイルを指す。
 
 - **apply の形式検証・修正**　[format.py](../reference/src/reference/request_builder/decision/format.py)\
   `build_decision_format_request`
@@ -92,8 +92,9 @@ apply の両段階、両 join の競合解消、feedback の同一性判定・�
 - **feedback の同一性判定**　[normalize_issue.py](../reference/src/reference/request_builder/feedback/report/normalize_issue.py)（[出力 schema](../reference/src/reference/request_builder/feedback/report/normalize_issue.json)）\
   `build_feedback_issue_normalization_request`
 
-- **feedback の修正**　[remediate_issue.py](../reference/src/reference/request_builder/feedback/report/remediate_issue.py)（[出力 schema](../reference/src/reference/request_builder/feedback/report/remediate_issue.json)）\
-  `build_feedback_issue_remediation_request`
+- **feedback の修正**　[remediate_issue.py](../reference/src/reference/request_builder/feedback/report/remediate_issue.py)\
+  `build_feedback_issue_remediation_request`\
+  判定と作業失敗の報告の形式・各項目の意味は [remediate_issue.json](../reference/src/reference/request_builder/feedback/report/remediate_issue.json) 全体に委ねる。この出力 schema は修正用 MCP [DEC-000141] の `validate_result` の入力に使う。Codex CLI の最終回答には指定しない。
 
 - **realization の調査と改善**　[file_review_and_fix.py](../reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py)（[出力 schema](../reference/src/reference/request_builder/realization/refactor/file_review_and_fix.json)）\
   `build_realization_refactor_request`
@@ -135,3 +136,7 @@ apply の両段階、両 join の競合解消、feedback の同一性判定・�
 - **依頼の上書き入力**　[overwrite_input.json](../reference/src/reference/mcp/editor_input_handoff/overwrite_input.json) のルート schema
 
 - **feedback の報告入力**　[reporter_input.json](../reference/src/reference/mcp/feedback/reporter_input.json) のルート schema
+
+- **feedback の修正用 MCP の公開名、各操作の説明と引数、結果の意味**　[remediation.py](../reference/src/reference/mcp/feedback/remediation.py)\
+  `REMEDIATION_MCP_SERVER`、`RemediationTool`、`build_remediation_tools`\
+  結果案の検査には修正結果の schema [DEC-000022] をそのまま使う。

@@ -83,6 +83,9 @@ class AgentCallParameter:
     # 非対話 call の補正・回復には使用しない。
     tui_resume_session_id: str | None = None
 
+    # 担当 issue の照会・検査・提出用。新しい observation の報告とは独立に選ぶ。
+    enable_feedback_remediation_mcp: bool = False
+
     def __post_init__(self) -> None:
         """絶対パスの作業先を必須とし、初期 prompt と対話 resume を排他的にする。"""
         if not self.agent_call_cwd.is_absolute():
