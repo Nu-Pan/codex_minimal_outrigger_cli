@@ -186,7 +186,9 @@ def test_load_state_rejects_unreadable_json(tmp_path: Path, payload: bytes) -> N
     assert "session state file が不正です。" == exc_info.value.summary
 
 
-def test_load_state_rejects_excessively_nested_json(tmp_path: Path) -> None:
+def test_load_state_rejects_excessively_nested_json(
+    tmp_path: Path, recursive_json_decoder
+) -> None:
     """JSON parser の recursion error を state error へ変換する。"""
     path = state_path(tmp_path, SESSION_ID)
     path.parent.mkdir(parents=True)
@@ -206,6 +208,7 @@ def test_load_state_rejects_excessively_nested_json(tmp_path: Path) -> None:
         load_state_for_branch(tmp_path, SESSION_BRANCH)
 
     assert exc_info.value.summary == "session state file が不正です。"
+    assert isinstance(exc_info.value.__cause__, RecursionError)
 
 
 @pytest.mark.parametrize("part", ["session", "run"])
@@ -532,8 +535,9 @@ def test_session_fork_lock_is_shared_across_processes(
     common_dir = tmp_path / "common"
     # Git common directory の実解決は test_git_query_reuse.py に残し、
     # ここでは異なる起点からの実 flock の競合・解放後の取得だけを検証する。
-    status_parent, status_child = multiprocessing.Pipe()
-    process = multiprocessing.Process(
+    context = multiprocessing.get_context("spawn")
+    status_parent, status_child = context.Pipe()
+    process = context.Process(
         target=_acquire_session_fork_lock,
         args=(root / "linked", common_dir, status_child),
     )
@@ -541,7 +545,7 @@ def test_session_fork_lock_is_shared_across_processes(
         runtime_state_module, "git_common_dir", lambda _root: common_dir
     )
     try:
-        # fork で holder の file descriptor を子へ継承させない。
+        # 親が lock を取得する前に、独立した子 process を開始する。
         process.start()
         status_child.close()
         # 親を holder にすることで、取得側に追加の thread と解放用 Pipe を使わない。

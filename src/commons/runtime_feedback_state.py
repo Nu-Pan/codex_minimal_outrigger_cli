@@ -402,7 +402,7 @@ def _validate_observation_context(context: _JsonObject) -> list[str]:
     if "file_access_mode" in context:
         try:
             FileAccessMode(context["file_access_mode"])
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             errors.append("/context/file_access_mode: unsupported value")
     # path と必須 context は空文字を含め string 型として検査する。
     for name in (

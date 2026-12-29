@@ -8,6 +8,7 @@ import os
 import shutil
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import uuid
 from dataclasses import asdict, dataclass
@@ -160,6 +161,9 @@ def _download(asset: DownloadAsset, path: Path, use: _AssetUse) -> None:
             output.flush()
             os.fsync(output.fileno())
     except BaseException as exc:
+        # open が返る前の HTTP エラーも応答ストリームを所有している。
+        if isinstance(exc, urllib.error.HTTPError):
+            exc.close()
         if use.communications and use.communications[-1]["status"] == "started":
             use.communications[-1].update(status="failed", reason=str(exc))
         use.event(status="failed", failure=str(exc))
@@ -251,7 +255,7 @@ class DownloadAssetCache:
             _safe_directory(root)
             if root.stat().st_uid != os.getuid():
                 raise ValueError("asset cache belongs to another OS user")
-        except (OSError, ValueError, SearchError):
+        except OSError, ValueError, SearchError:
             use.event(cache_status="write_failed")
             raise
         entry = root / use.asset_key

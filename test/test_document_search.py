@@ -545,7 +545,7 @@ def test_incomplete_stream_keeps_verified_chunks_and_resumes(
     assert failure.value.code == failure_code
     assert search.sync_progress["persisted_chunks"] == 1
     _, index, _, _ = search._paths()
-    with sqlite3.connect(index) as database:
+    with closing(sqlite3.connect(index)) as database:
         assert database.execute("select count(*) from chunks").fetchone()[0] == 1
         assert database.execute("select complete from documents").fetchone()[0] == 0
 

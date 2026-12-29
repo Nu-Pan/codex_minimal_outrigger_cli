@@ -303,14 +303,14 @@ class EditorInputHandoffTarget:
             try:
                 validate_editor_input_file(self.repository, self.handoff_guide_path)
                 guide_text = self.handoff_guide_path.read_bytes().decode("utf-8")
-            except (CmocError, OSError, UnicodeError):
+            except CmocError, OSError, UnicodeError:
                 return {"status": "error", "message": "handoff guide is unavailable"}
             return {"status": "ok", "guide_text": guide_text}
         content = payload["content"]
         assert isinstance(content, str)
         try:
             self._overwrite(content)
-        except (CmocError, OSError, UnicodeError):
+        except CmocError, OSError, UnicodeError:
             return _rejected("write_failed", "editor input overwrite failed", False)
         return _accepted()
 
@@ -410,5 +410,5 @@ def _unlink_handoff_guide_if_parent_is_safe(root: Path, path: Path) -> None:
             current = current.parent
         path.parent.resolve(strict=True).relative_to(resolved_dir)
         path.unlink(missing_ok=True)
-    except (OSError, RuntimeError, ValueError):
+    except OSError, RuntimeError, ValueError:
         return

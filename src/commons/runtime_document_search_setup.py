@@ -248,7 +248,7 @@ def _reuse_node_runtime(root: Path, base: Path, staging: Path) -> bool:
         ) or manifest.get("runtime_tree_sha256") != _runtime_tree_hash(base):
             return False
         _runtime_versions(base)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+    except OSError, ValueError, KeyError, subprocess.SubprocessError:
         return False
     shutil.copytree(base / "node_modules", staging / "node_modules", symlinks=True)
     shutil.copytree(base / "node", staging / "node", symlinks=True)

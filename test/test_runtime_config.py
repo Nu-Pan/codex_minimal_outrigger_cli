@@ -491,7 +491,9 @@ def test_load_config_rejects_unreadable_json(tmp_path: Path, payload: bytes) -> 
     assert exc_info.value.summary == "cmoc config JSON を読み込めません。"
 
 
-def test_load_config_rejects_excessively_nested_json(tmp_path: Path) -> None:
+def test_load_config_rejects_excessively_nested_json(
+    tmp_path: Path, recursive_json_decoder
+) -> None:
     """JSON parser の recursion error を利用者向け設定エラーへ変換する。"""
     root = tmp_path / "repo"
     config_path = root / ".cmoc" / "gt" / "config.json"
@@ -503,6 +505,7 @@ def test_load_config_rejects_excessively_nested_json(tmp_path: Path) -> None:
         load_config(root)
 
     assert exc_info.value.summary == "cmoc config JSON を読み込めません。"
+    assert isinstance(exc_info.value.__cause__, RecursionError)
 
 
 def test_load_config_rejects_non_file_config_path(tmp_path: Path) -> None:

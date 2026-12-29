@@ -2690,19 +2690,19 @@ def test_report_reference_rechecks_kind_and_content_without_repeated_stat(
     """種類照会を重ねず、次回の capture では種類・本文・取得失敗を取り直す。"""
     root = feedback_directory
     path = root / "reference"
-    original_stat = Path.stat
+    original_lstat = Path.lstat
     original_read = Path.read_bytes
     inspections = []
     reads = []
     stat_error = None
     read_error = None
 
-    def inspect(target, *args, **kwargs):
+    def inspect(target):
         if target == path:
             inspections.append(target)
             if stat_error:
                 raise stat_error
-        return original_stat(target, *args, **kwargs)
+        return original_lstat(target)
 
     def read(target):
         reads.append(target)
@@ -2711,7 +2711,7 @@ def test_report_reference_rechecks_kind_and_content_without_repeated_stat(
             raise read_error
         return original_read(target)
 
-    monkeypatch.setattr(Path, "stat", inspect)
+    monkeypatch.setattr(Path, "lstat", inspect)
     monkeypatch.setattr(Path, "read_bytes", read)
 
     def capture(state, content=None):
@@ -2730,7 +2730,7 @@ def test_report_reference_rechecks_kind_and_content_without_repeated_stat(
             "repository_content" if content == b"text\n" else "current_fingerprint"
         )
         assert reads == ([path] if content is not None or read_error else [])
-        assert len(inspections) <= 1
+        assert inspections == [path]
         return reference
 
     capture("missing")

@@ -246,7 +246,7 @@ def saved_execution_notices(log_path: Path, execution_id: str) -> tuple[str, ...
         )
         if not all(isinstance(event, dict) for event in events):
             raise ValueError("invalid execution log")
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return ("元の実行ログを取得できないため、実行上の warning は未確認です。",)
     return execution_notices(None, saved_events=events)
 
@@ -314,7 +314,7 @@ def execution_record_markdown(
                         parse_float=Decimal,
                         parse_constant=_reject_json_constant,
                     )
-                except (ValueError, RecursionError):
+                except ValueError, RecursionError:
                     notes.append(
                         "JSON として解析できません。取得できた原文を示します。"
                     )

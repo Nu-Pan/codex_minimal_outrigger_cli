@@ -248,12 +248,11 @@ def test_editor_failure_keeps_existing_input_and_closes_target(
 
     run = Mock(side_effect=edit)
     monkeypatch.setattr(editor, "subprocess", SimpleNamespace(run=run))
+    result = runner.invoke(app, command, catch_exceptions=failure == "cancel")
+    assert result.exit_code != 0
     if failure == "cancel":
-        with pytest.raises(click.Abort):
-            runner.invoke(app, command, catch_exceptions=False)
-    else:
-        result = runner.invoke(app, command, catch_exceptions=False)
-        assert result.exit_code != 0
+        # Typer の版により、割り込みは終了コード 130 または Click の Abort になる。
+        assert result.exit_code == 130 or isinstance(result.exception, click.Abort)
     launch.assert_not_called()
     if failure in {"input", "guide"}:
         run.assert_not_called()

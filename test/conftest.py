@@ -38,6 +38,15 @@ from commons.runtime_state import SessionPart, SessionState, state_path, write_s
 from config.cmoc_config import CmocConfig
 
 
+@pytest.fixture
+def recursive_json_decoder(monkeypatch):
+    """深い JSON の解析で Python の再帰上限を使う標準デコーダーを選ぶ。"""
+    # 3.14 の C デコーダーは利用可能なスタック量によって同じ深さでも成否が変わる。
+    # オプション付きの loads と、既定のデコーダーを再利用する loads の両方に適用する。
+    monkeypatch.setattr(json.scanner, "make_scanner", json.scanner.py_make_scanner)
+    monkeypatch.setattr(json, "_default_decoder", json.JSONDecoder())
+
+
 @pytest.fixture(scope="session")
 def _empty_repository_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """履歴不要な test に複製する空の Git repository を一度だけ初期化する。"""

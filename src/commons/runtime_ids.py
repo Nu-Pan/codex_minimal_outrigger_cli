@@ -1,7 +1,7 @@
 """Repository ごとに共有する、種類別の単調増加 ID を発行する。"""
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 _ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -13,7 +13,7 @@ _ID_PATTERN = re.compile(
     r"(?P<prefix>exec|sess|run|ac|cc|eit|fbr|fbg|fbc|fbo)_"
     r"(?P<sequence>[0-9a-z]{6})_"
     r"(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})_"
-    r"(?P<time>[0-9]{2}-[0-9]{2})"
+    r"(?:[01][0-9]|2[0-3])-[0-5][0-9]"
 )
 
 
@@ -25,10 +25,8 @@ def is_common_id(value: object, prefix: str) -> bool:
     if match is None or match.group("prefix") != prefix:
         return False
     try:
-        # 固定書式は検査済みなので、汎用書式解析を介さず暦と時刻を検査する。
-        datetime.fromisoformat(
-            f"{match.group('date')}T{match.group('time').replace('-', ':')}"
-        )
+        # 24:00 の翌日への繰り上げを認めず、時分は書式で、暦日は date で検査する。
+        date.fromisoformat(match["date"])
     except ValueError:
         return False
     return True

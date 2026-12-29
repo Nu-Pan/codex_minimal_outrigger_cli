@@ -165,7 +165,7 @@ def parse_editor_input_handoff_target_id(
         if not stat.S_ISREG(path.lstat().st_mode):
             return None
         route = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError):
+    except OSError, UnicodeError, ValueError:
         return None
     if not isinstance(route, dict) or set(route) != {
         "port",
@@ -179,7 +179,7 @@ def parse_editor_input_handoff_target_id(
         if not isinstance(token_hex, str):
             return None
         token = bytes.fromhex(token_hex)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     if (
         type(port) is not int
@@ -294,6 +294,6 @@ def read_handoff_message(
             break
     try:
         value = json.loads(message.split(b"\n", 1)[0])
-    except (UnicodeError, json.JSONDecodeError):
+    except UnicodeError, json.JSONDecodeError:
         return None
     return value if isinstance(value, dict) else None

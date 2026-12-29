@@ -7,8 +7,8 @@
 """
 
 import json
+import multiprocessing
 from dataclasses import replace
-from multiprocessing import Barrier, Pipe, Process
 from multiprocessing.connection import Connection
 from multiprocessing.synchronize import Barrier as BarrierType
 from pathlib import Path
@@ -95,10 +95,12 @@ def test_codex_call_ids_are_process_safe_on_same_timestamp(
     root.mkdir()
     setup_codex_home(tmp_path, monkeypatch)
     monkeypatch.setenv("PATH", "/usr/bin")
-    barrier = Barrier(2)
-    channels = [Pipe() for _ in range(2)]
+    # forkserver の Unix ソケットに依存せず、独立した interpreter で競合させる。
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    channels = [context.Pipe() for _ in range(2)]
     processes = [
-        Process(
+        context.Process(
             target=run_fixed_codex_exec,
             args=(root, barrier, child),
         )

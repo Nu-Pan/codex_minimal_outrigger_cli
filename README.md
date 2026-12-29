@@ -16,9 +16,13 @@
     git clone git@github.com:Nu-Pan/codex_minimal_outrigger_cli.git
     cd codex_minimal_outrigger_cli
     ```
-2. python 仮想環境セットアップ
-    ``` bash
+2. cmoc の仮想環境を作成する。開発環境は Windows 11 上の WSL2 Ubuntu 26.04 LTS と VS Code を使う。Ubuntu 標準の Python 3.14 系で、`venv` を利用できるようにしておく。
+    ```bash
     /usr/bin/python3 -m venv .venv
+    ./.venv/bin/python --version
+    ```
+    `Python 3.14.x` と表示されることを確認してから、依存関係をインストールする。パッチバージョンは問わない。
+    ```bash
     ./.venv/bin/python -m pip install -e '.[dev]'
     ```
 3. `cmoc` コマンドにパスを通す
@@ -50,11 +54,13 @@ apply が途中で止まったら、まず report で取り込み状況を確認
 
 ## 開発時の通常検証
 
+検査する worktree のルートで、[検証手順](spec/dev_rule/test_execution.md) の環境選択 [SPC-000613] と事前検査 [SPC-000614] を行う。選択した Python が 3.14 系で、この worktree の `pyproject.toml` の `project.requires-python` が `==3.14.*` であることを確認する。事前検査に合格したら、同じ `cmoc_python` で次を実行する。
+
 ```bash
-.venv/bin/python -m ruff check src reference/src test
-.venv/bin/python -m ruff format --check src reference/src test
-.venv/bin/python -m mypy src reference/src
-PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" .venv/bin/python -m pytest test -ra -m "not real_path_integration"
+"$cmoc_python" -m ruff check src reference/src test
+"$cmoc_python" -m ruff format --check src reference/src test
+"$cmoc_python" -m mypy src reference/src
+PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" "$cmoc_python" -m pytest test -ra -m "not real_path_integration"
 ```
 
 ## Tips

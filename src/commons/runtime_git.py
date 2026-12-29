@@ -613,7 +613,7 @@ def _has_linked_worktree_metadata(root: Path, worktree: Path) -> bool:
         if not back_reference.is_absolute():
             back_reference = gitdir / back_reference
         return back_reference.resolve() == dot_git.resolve()
-    except (OSError, UnicodeError, ValueError):
+    except OSError, UnicodeError, ValueError:
         return False
 
 
@@ -1326,7 +1326,7 @@ def _regular_tree_files(
             if separator and entry_path in pending:
                 try:
                     mode = int(metadata.split()[0], 8)
-                except (IndexError, ValueError):
+                except IndexError, ValueError:
                     continue
                 if stat.S_ISREG(mode):
                     included.add(pending.pop(entry_path))

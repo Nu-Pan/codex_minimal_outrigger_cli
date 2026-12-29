@@ -10,22 +10,9 @@ import click
 import typer
 
 # help・補完・通常の解析エラーでは command runtime を初期化しない。
-# 各 handler は callback 内で読み込み、CLI 境界にはエラー描画だけを置く。
+# 各 handler は callback 内で読み込み、起動環境の検査とエラー描画だけを共有する。
 from commons.runtime_errors import CmocError, render_error
-
-
-def _click_exception_types() -> tuple[type[BaseException], ...]:
-    """Typer の版によって異なる Click 例外クラスを安全に集める。"""
-    compatibility_module = getattr(typer.core, "_click", None)
-    compatibility_exception = getattr(compatibility_module, "ClickException", None)
-    if isinstance(compatibility_exception, type) and issubclass(
-        compatibility_exception, BaseException
-    ):
-        return (click.ClickException, compatibility_exception)
-    return (click.ClickException,)
-
-
-_CLICK_EXCEPTION_TYPES = _click_exception_types()
+from commons.runtime_python import require_cmoc_python
 
 
 def _patch_typer_click_help_compatibility() -> None:
@@ -132,10 +119,7 @@ class _CmocTyperGroup(typer.core.TyperGroup):
         try:
             result = super().main(standalone_mode=False, **click_kwargs)
         # {{work-root}}/spec/app_spec/error_handling.md
-        # Typer 0.27 は Click compatibility module を通じて parse するため、version に
-        # 依存しない error-handling contract のため両方の exception class に対応する。
-        except _CLICK_EXCEPTION_TYPES as exc:
-            click_exception = cast(click.ClickException, exc)
+        except click.ClickException as exc:
             # Close の未受理入力にも invocation report と終了コード 1 を確定する。
             invocation_arguments = list(args) if args is not None else sys.argv[1:]
             if invocation_arguments[:2] == ["feedback", "close"]:
@@ -145,7 +129,7 @@ class _CmocTyperGroup(typer.core.TyperGroup):
 
                 try:
                     cmoc_feedback_close_parse_error_impl(
-                        invocation_arguments, click_exception.format_message()
+                        invocation_arguments, exc.format_message()
                     )
                 except typer.Exit as close_exit:
                     if standalone_mode:
@@ -159,15 +143,14 @@ class _CmocTyperGroup(typer.core.TyperGroup):
                 [
                     "コマンド名、サブコマンド名、option、引数を確認して再実行してください。"
                 ],
-                click_exception.format_message(),
+                exc.format_message(),
             )
             typer.echo(
-                f"{render_error(report_error)}\n"
-                f"- 終了コード: `{click_exception.exit_code}`",
+                f"{render_error(report_error)}\n- 終了コード: `{exc.exit_code}`",
                 err=True,
             )
             if standalone_mode:
-                raise SystemExit(click_exception.exit_code) from exc
+                raise SystemExit(exc.exit_code) from exc
             raise
         if standalone_mode and isinstance(result, int):
             raise SystemExit(result)
@@ -307,6 +290,13 @@ def feedback_close(
 
 def main() -> None:
     """console script から Typer app を起動する。"""
+    # 古い仮想環境でも、3.14 の構文を含むサブコマンドの import 前に案内する。
+    if "_CMOC_COMPLETE" not in os.environ:
+        try:
+            require_cmoc_python()
+        except CmocError as exc:
+            typer.echo(f"{render_error(exc)}\n- 終了コード: `1`", err=True)
+            raise SystemExit(1) from exc
     app(prog_name="cmoc")
 
 
