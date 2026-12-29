@@ -65,15 +65,14 @@ from commons.runtime_feedback_store import (
 from commons.runtime_ids import new_id
 from commons.runtime_join import confirm_import, rollback_join_preparation
 from commons.runtime_logging import current_execution_id, current_subcommand_logger
-from commons.runtime_paths import reuse_root_queries
+from commons.runtime_paths import refactor_state_path, reuse_root_queries
 from commons.runtime_primary_report import (
     current_primary_report_fields,
     primary_report_finalization_lock,
     update_primary_report_fields,
 )
 from commons.runtime_primary_report_render import execution_record_markdown
-from commons.runtime_refactor import sync_refactor_state
-from commons.runtime_results import StructuredOutputValidationIssue
+from commons.runtime_refactor import load_refactor_state, sync_refactor_state
 from commons.runtime_run import (
     delete_run_process_id,
     run_lifecycle_lock,
@@ -106,6 +105,7 @@ from commons.runtime_run_lifecycle import (
 )
 
 from . import decision, report
+from .submission import Inspection, RemediationCall
 
 
 def run_feedback_report() -> TerminalResult:
@@ -467,86 +467,52 @@ def _wave_loop(
         manifest["run"]["high_watermark"] = watermark
         write_report_cut_manifest(context.repo, manifest)
         for identity, candidate in pending.items():
-            _remediate_issue(context, manifest, wave_reference, candidate)
+            _remediate_issue(context, manifest, wave_reference, candidate, observations)
         # run_codex_exec は各 call の reporter を close/drain してから戻る。
         # 次の capture は、全 call の終了後に collector と同じ lock を取得する。
         _update_progress(context, manifest, "running")
 
 
-def _remediation_output_issues(
-    output: Any,
-    changed_paths: frozenset[str],
-    identity: str,
-) -> tuple[StructuredOutputValidationIssue, ...]:
-    """issue ID、正規化 path 集合と検証記録を実差分へ照合する。"""
-    if not isinstance(output, dict) or not isinstance(output.get("result"), dict):
-        return ()  # schema validator が構造違反を扱う。
-    result = output["result"]
-    issues: list[StructuredOutputValidationIssue] = []
-
-    def mismatch(name: str, expected: object, actual: object) -> None:
-        """決定論的な差を既存 Structured Output correction へ返す。"""
-        issues.append(
-            StructuredOutputValidationIssue(
-                name, f"$.result.{name}", str(expected), str(actual)
-            )
+def _inspect_issue(
+    context: EditingRunContext,
+    before: str,
+    candidate: dict[str, Any],
+    synchronized: bool,
+) -> Inspection:
+    """照会から確定まで、開始 HEAD と同じ基準で全差分を分類する。"""
+    # HEAD や index の差し替えを、差分がなくなったものとして扱わない。
+    root = context.run_worktree
+    if head_commit(root) != before or current_branch(root) != context.run_branch:
+        raise _failure("feedback issue の HEAD または branch に想定外差分があります。")
+    staged = run_git(["diff", "--cached", "--quiet"], root, check=False)
+    if staged.returncode not in (0, 1):
+        raise _failure(
+            "feedback issue の index を確認できません。", detail=staged.stderr
         )
+    paths = worktree_change_paths(root, include_rename_sources=True)
+    unit = replace(context, run_fork_commit=before)
+    if synchronized:
+        unexpected = unexpected_run_paths(
+            unit, [GitChange("M", (name,)) for name in paths]
+        )
+        managed = refactor_state_path(root).relative_to(root).as_posix()
+        paths = [name for name in paths if name != managed]
+    else:
+        unexpected = unexpected_agent_paths(unit, paths)
+    changed = sorted(set(paths) - set(unexpected))
+    if staged.returncode:
+        unexpected.append("Git index")
 
-    if result.get("issue_id") != identity:
-        mismatch("issue_id", identity, result.get("issue_id"))
-    if "error" in result:
-        # 作業失敗には変更パスの申告も判定結果の検証も要求しない。
-        return tuple(issues)
-    paths = result.get("changed_paths")
-    if not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
-        return tuple(issues)
-    if len(paths) != len(set(paths)) or set(paths) != set(changed_paths):
-        mismatch("changed_paths", sorted(changed_paths), paths)
-    for path in paths:
-        if (
-            not path
-            or Path(path).is_absolute()
-            or ".." in Path(path).parts
-            or Path(path).as_posix() != path
-            or path == "."
-        ):
-            mismatch("changed_paths", "normalized work-root relative paths", path)
-    status = result.get("status")
-    if status == "fixed" and not changed_paths:
-        mismatch("status", "fixed requires an actual change", status)
-    if (
-        status in {"already_resolved", "not_actionable", "inconclusive"}
-        and changed_paths
-    ):
-        mismatch("changed_paths", [], sorted(changed_paths))
-    if changed_paths:
-        verification = result.get("verification")
-        if (
-            not isinstance(verification, list)
-            or not verification
-            or any(
-                not isinstance(item, dict) or item.get("status") != "passed"
-                for item in verification
-            )
-        ):
-            mismatch(
-                "verification", "successful post-change verification", verification
-            )
-    for field in ("reason", "human_action"):
-        value = result.get(field)
-        if isinstance(value, str) and not value.strip():
-            mismatch(field, "non-whitespace text", value)
-    for field, names in (
-        ("verification", ("method", "summary")),
-        ("current_evidence", ("path", "location", "finding")),
-    ):
-        for item in result.get(field, []):
-            if isinstance(item, dict) and any(
-                isinstance(item.get(name), str) and not item[name].strip()
-                for name in names
-            ):
-                mismatch(field, "concrete non-whitespace records", item)
-    return tuple(issues)
+    # 禁止対象の本文を読まず、変更元と変更先をそれぞれ検査する。
+    if unexpected:
+        return Inspection(changed, unexpected, {}, {})
+    state = decision.decision_state(decision.worktree_inputs(root), candidate)
+    modes = {
+        name: (root / name).lstat().st_mode
+        for name in changed
+        if name in state["files"]
+    }
+    return Inspection(changed, [], state, modes)
 
 
 def _remediate_issue(
@@ -554,8 +520,10 @@ def _remediate_issue(
     manifest: dict[str, Any],
     wave: dict[str, Any],
     candidate: dict[str, Any],
+    observations: dict[str, dict[str, Any]],
 ) -> None:
     """issue 1 件を commit と正式 checkpoint まで確定し、未確定単位を rollback する。"""
+    # 同じ wave の先行修正を含む開始状態を、全試行の差分の起点にする。
     identity = candidate["candidate_id"]
     before = head_commit(context.run_worktree)
     require_clean_worktree(context.run_worktree)
@@ -582,128 +550,87 @@ def _remediate_issue(
         ).items()
         if digest not in previous_evidence
     }
-    # 表示用の bounded evidence に収まらない新しい根拠も、固定済み raw へ到達可能にする。
+    # 表示枠を超えた追加根拠も、agent が raw の保存先を読まずに確認できるようにする。
     payload["evidence_observations"] = [
-        reference
+        {**reference, **report.remediation_evidence(observation)}
         for reference in manifest["inputs"]["observations"]
         if reference["observation_id"] in additional_sources
+        and (observation := observations.get(reference["observation_id"])) is not None
     ]
-    parameter = build_feedback_issue_remediation_request(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True),
+    call = RemediationCall(
         context.run_worktree,
+        payload,
+        lambda synchronized: _inspect_issue(context, before, candidate, synchronized),
     )
-    schema = parameter.structured_output_schema_path
-    assert schema is not None
     checkpoint_saved = False
+    stage = "call"
+    logger = current_subcommand_logger()
     try:
-
-        def postcondition(
-            output: Any, changed: frozenset[str]
-        ) -> tuple[StructuredOutputValidationIssue, ...]:
-            """runtime が算出した論理 call の net 差分を照合する。"""
-            issues = _remediation_output_issues(output, changed, identity)
-            if "error" in output["result"]:
-                return issues
-            if (
-                recheck
-                and recheck["cycle_states"]
-                and changed
-                and decision.state_hash(
-                    decision.decision_state(
-                        decision.worktree_inputs(context.run_worktree), candidate
-                    )
-                )
-                in recheck["cycle_states"]
-            ):
-                issues += (
-                    StructuredOutputValidationIssue(
-                        "convergence",
-                        "$.result.status",
-                        "a result that breaks the recorded cycle, or an inconclusive diagnosis without changes",
-                        "the same repair returned to a recorded cycle state",
-                    ),
-                )
-            return issues
-
+        # 最終回答は実行記録にだけ残す。判定の正本は受付終了後の提出である。
+        parameter = build_feedback_issue_remediation_request(context.run_worktree)
         result = report.run_codex_exec(
             parameter,
             root=context.repo,
             purpose=f"feedback issue remediation ({identity})",
-            structured_output_postcondition=postcondition,
+            remediation=call,
         )
         stop_tracked_codex_children(context.repo, context.session_id)
-        if result.returncode != 0 or head_commit(context.run_worktree) != before:
-            raise _failure("feedback remediation call の終了または HEAD が不正です。")
-        if (
-            run_git(
-                ["diff", "--cached", "--quiet"], context.run_worktree, check=False
-            ).returncode
-            != 0
-        ):
-            raise _failure("feedback remediation agent が Git index を変更しました。")
-        value = result.output_json
-        if not report._structured_output_matches_schema(value, schema):
-            raise _failure("feedback remediation output が schema と一致しません。")
-        if "error" in value["result"]:
-            failure = value["result"]
-            if failure["issue_id"] != identity:
-                raise _failure("feedback の作業失敗報告の issue ID が一致しません。")
-            logger = current_subcommand_logger()
-            if logger is not None:
-                logger.event("feedback_issue_failed", result=failure)
+        call_log = result.call_log_path
+        record = json.loads(call_log.read_bytes())
+        if result.returncode != 0 or record.get("outcome") != "succeeded":
+            raise _failure("feedback remediation call の成功を確認できません。")
+        stage = "submission"
+        accepted = call.accepted
+        if accepted is None:
+            reason = (
+                "検査のみで未提出です。"
+                if call.has_validated_proposal
+                else "未提出です。"
+            )
+            raise _failure(f"feedback 修正用 MCP で{reason}")
+        value = accepted.value
+        if accepted.kind == "failure":
+            stage = "reported_failure"
             raise _failure(
                 "feedback issue の作業を完了できませんでした。",
-                detail=json.dumps(failure, ensure_ascii=False),
+                detail=json.dumps(value["result"], ensure_ascii=False),
             )
-        actual = worktree_change_paths(
-            context.run_worktree, include_rename_sources=True
-        )
-        unexpected = unexpected_agent_paths(
-            replace(context, run_fork_commit=before), actual
-        )
-        if unexpected:
-            raise _failure(
-                "feedback remediation が spec・realization 以外を変更しました。",
-                detail="\n".join(unexpected),
-            )
-        if postcondition(value, frozenset(actual)):
-            raise _failure(
-                "feedback remediation output と実差分または verification が一致しません。"
-            )
-        basis = decision.decision_basis(
-            decision.decision_state(
-                decision.worktree_inputs(context.run_worktree), candidate
-            ),
-            result.output_json["result"],
-            recheck,
-        )
+        # 受付後の変更を検出してから、機械更新を別に同期する。
+        stage = "verification"
+        call.check(value, accepted.inspection_hash)
+        actual = sorted(value["result"]["changed_paths"])
         if actual:
-            sync_refactor_state(context.run_worktree)
+            managed = sync_refactor_state(context.run_worktree)
             stop_tracked_codex_children(context.repo, context.session_id)
-        all_paths = worktree_change_paths(
-            context.run_worktree, include_rename_sources=True
+            if load_refactor_state(context.run_worktree) != managed:
+                raise _failure("同期後の refactor state が一致しません。")
+        stage = "confirmation"
+        basis, confirmed_hash = call.check(
+            value, accepted.inspection_hash, synchronized=bool(actual)
         )
-        if head_commit(context.run_worktree) != before or unexpected_run_paths(
-            context, [GitChange("M", (path,)) for path in all_paths]
-        ):
-            raise _failure("feedback issue 処理単位に想定外差分があります。")
-        # 全差分が空なら commit 準備は不要。確定した HEAD は戻り値から取得する。
+        stage = "commit"
         commit = (
             commit_work_unit(
                 context.run_worktree, f"cmoc feedback remediation {identity}"
             )
-            if all_paths
+            if actual
             else None
         )
         after = commit or before
         require_clean_worktree(context.run_worktree)
+        if actual and (
+            not commit
+            or decision.worktree_inputs(context.run_worktree) != basis["state"]["files"]
+        ):
+            raise _failure("確定した差分が検査した内容と一致しません。")
+        stage = "checkpoint"
         input_value = {
             "issue": payload,
+            "case_id": candidate.get("case_id"),
             "wave": wave,
             "before_commit": before,
             "decision_state": current,
         }
-        call_log = result.call_log_path
         checkpoint = {
             "schema_version": 1,
             "kind": "remediation",
@@ -712,10 +639,17 @@ def _remediate_issue(
             "input": input_value,
             "input_sha256": sha256_bytes(canonical_json_bytes(input_value)),
             "builder_sha256": manifest["inputs"]["versions"]["remediation_builder"],
-            "schema_sha256": sha256_bytes(schema.read_bytes()),
-            "structured_output": result.output_json,
-            "output_sha256": sha256_bytes(canonical_json_bytes(result.output_json)),
+            "schema_sha256": manifest["inputs"]["versions"]["remediation_schema"],
+            "proposal": value,
+            "output_sha256": sha256_bytes(canonical_json_bytes(value)),
             "audit": {
+                "agent_call_id": record["agent_call_id"],
+                "submission": accepted.receipt(),
+                "inspection_hashes": {
+                    "validation": accepted.inspection_hash,
+                    "submission": call.submitted_hash,
+                    "confirmation": confirmed_hash,
+                },
                 "decision_basis": basis,
                 "wave": wave,
                 "before_commit": before,
@@ -744,7 +678,7 @@ def _remediate_issue(
             logger.event(
                 "feedback_issue_committed",
                 issue_id=identity,
-                result=result.output_json["result"],
+                result=value["result"],
                 audit=checkpoint["audit"],
             )
         report._record_checkpoint(
@@ -755,9 +689,9 @@ def _remediate_issue(
             identity,
             reference,
         )
-    except BaseException:
+    except BaseException as exc:
+        cleanup_errors: list[str] = []
         if not checkpoint_saved:
-            cleanup_errors: list[str] = []
             rollback_succeeded = False
             try:
                 stop_tracked_codex_children(context.repo, context.session_id)
@@ -788,13 +722,42 @@ def _remediate_issue(
                     cleanup_errors.append(
                         f"rollback report update failed: {report_error!r}"
                     )
-            if cleanup_errors:
-                raise _failure(
-                    "feedback issue 処理単位の cleanup に失敗しました。",
-                    ["run state と Codex child process を確認してください。"],
-                    "\n".join(cleanup_errors),
+        # 作業失敗の提出後に CLI も失敗した場合は、両方の診断を残す。
+        failure = call.accepted is not None and call.accepted.kind == "failure"
+        if logger is not None:
+            if failure and call.accepted is not None:
+                logger.event(
+                    "feedback_issue_failed", result=call.accepted.value["result"]
                 )
+            if stage != "reported_failure" and not isinstance(exc, KeyboardInterrupt):
+                logger.event(
+                    "feedback_issue_processing_failed",
+                    issue_id=identity,
+                    stage=stage,
+                    error=str(exc),
+                )
+        if cleanup_errors:
+            raise _failure(
+                "feedback issue 処理単位の cleanup に失敗しました。",
+                ["run state と Codex child process を確認してください。"],
+                "\n".join(cleanup_errors),
+            )
+        if isinstance(exc, KeyboardInterrupt) and failure:
+            raise _failure("feedback issue の作業失敗が報告されました。") from exc
+        if isinstance(exc, ValueError):
+            raise _failure(
+                f"feedback issue の{stage}で照合に失敗しました。{exc}"
+            ) from exc
         raise
+    finally:
+        if logger is not None:
+            logger.event(
+                "feedback_issue_submission",
+                issue_id=identity,
+                recheck=bool(recheck or payload.get("previous_verification")),
+                submission=call.accepted.receipt() if call.accepted else None,
+                confirmed=checkpoint_saved,
+            )
 
 
 def _diff_hash(worktree: Path, before: str, after: str) -> str:
@@ -820,7 +783,7 @@ def _seal(
     files = decision.worktree_inputs(context.run_worktree)
     checkpoints = _validate_selected_basis(context, selected, candidates, files)
     statuses = {
-        checkpoint["candidate_id"]: checkpoint["structured_output"]["result"]["status"]
+        checkpoint["candidate_id"]: checkpoint["proposal"]["result"]["status"]
         for checkpoint in checkpoints.values()
     }
     owner_execution_id = current_execution_id(context.repo)
@@ -949,6 +912,12 @@ def _complete_join(context: EditingRunContext, manifest: dict[str, Any]) -> None
             or artifact_reference(context.repo, call_path) != call_log
         ):
             raise _failure("feedback issue の call log hash が一致しません。")
+        call_record = json.loads(call_path.read_bytes())
+        if (
+            call_record.get("agent_call_id") != audit["agent_call_id"]
+            or call_record.get("outcome") != "succeeded"
+        ):
+            raise _failure("feedback issue の成功試行が一致しません。")
         reachable = audit["after_commit"] in reachable_commits or _is_ancestor(
             context, audit["after_commit"]
         )
@@ -1088,7 +1057,7 @@ def _publish(
         if not decision.basis_is_valid(checkpoint["audit"]["decision_basis"], current):
             recheck_pending = True
         verdicts[reference["candidate_id"]] = {
-            **checkpoint["structured_output"]["result"],
+            **checkpoint["proposal"]["result"],
             "decision_basis": decision.compact_basis(
                 checkpoint["audit"]["decision_basis"]
             ),

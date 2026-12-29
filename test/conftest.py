@@ -10,7 +10,6 @@ from unittest.mock import Mock
 
 import pytest
 from _git_support import SESSION_BRANCH, SESSION_ID, current_branch, init_repo, run_git
-from _request_builder_support import reference_schema_path
 from reference.mcp.editor_input_handoff.body import EditorInputHandoffSource
 
 import commons.prompt_editor_input as prompt_editor_input_module
@@ -191,15 +190,13 @@ def ready_join_session(
 
 @pytest.fixture
 def feedback_remediation_request_stub(monkeypatch: pytest.MonkeyPatch) -> None:
-    """fake 応答の state 検査には、issue 入力・cwd・正本 schema だけを渡す。"""
-    # prompt と起動設定は test_feedback.py の builder 専用ケース、実 Git と
-    # remediation 呼び出しの結合は後続 wave test に残す。応答は正本 schema で検査する。
-    schema = reference_schema_path("feedback", "report", "remediate_issue.json")
+    """state 検査では実際の担当・提出処理を通し、共通の prompt 組み立てだけを省く。"""
+    # builder と起動設定の結合は test_feedback_remediation_mcp.py で検査する。
     monkeypatch.setattr(
         remediation_module,
         "build_feedback_issue_remediation_request",
-        lambda text, root: SimpleNamespace(
-            prompt=text, agent_call_cwd=root, structured_output_schema_path=schema
+        lambda root: SimpleNamespace(
+            agent_call_cwd=root, structured_output_schema_path=None
         ),
     )
 

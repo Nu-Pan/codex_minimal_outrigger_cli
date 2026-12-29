@@ -41,6 +41,7 @@ from _git_support import SESSION_ID, current_branch, make_repo, run_git
 from _report_support import assert_report_layout, report_metadata, report_section
 from _request_builder_support import objective_sections, reference_schema_path
 from markdown_it import MarkdownIt
+from reference.mcp.feedback.remediation import RemediationTool, build_remediation_tools
 from reference.other.struct_doc import render_sd_node_as_markdown
 from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
 from reference.request_builder.decision.format import build_decision_format_request
@@ -318,10 +319,27 @@ def _remediation_output(
     }
 
 
-def _fake_result(root: Path, output: dict[str, object]) -> SimpleNamespace:
+def _fake_result(
+    root: Path, output: dict[str, object], remediation=None
+) -> SimpleNamespace:
+    # 成功を示す call log は呼び出し単位で分ける。
     directory = root / ".cmoc/gu/log/feedback_test"
     directory.mkdir(parents=True, exist_ok=True)
     log = directory / f"call-{len(list(directory.iterdir()))}.json"
+    if remediation is not None:
+        # state と後続 wave の試験も最終回答を判定へ流用しない。
+        checked = remediation.call(RemediationTool.VALIDATE_RESULT, output)
+        if "validation_id" in checked:
+            operation = (
+                RemediationTool.REPORT_FAILURE
+                if "error" in output["result"]
+                else RemediationTool.SUBMIT_RESULT
+            )
+            remediation.call(operation, {"validation_id": checked["validation_id"]})
+        output = {
+            "outcome": "succeeded",
+            "agent_call_id": f"ac_{len(list(directory.iterdir())):06d}_2026-09-29_15-04",
+        }
     log.write_text(json.dumps(output, ensure_ascii=False))
     return SimpleNamespace(output_json=output, returncode=0, call_log_path=log)
 
@@ -333,7 +351,7 @@ def _install_codex_outputs(
     remaining = iter(outputs)
 
     def fake_run_codex_exec(*_args: object, **_kwargs: object) -> SimpleNamespace:
-        return _fake_result(Path.cwd(), next(remaining))
+        return _fake_result(Path.cwd(), next(remaining), _kwargs.get("remediation"))
 
     monkeypatch.setattr(feedback_report_module, "run_codex_exec", fake_run_codex_exec)
 
@@ -840,7 +858,7 @@ def test_feedback_prompts_preserve_unicode_line_separators_in_json(
     normalize = _build_canonical_normalize_parameter(
         observation, known_issues, feedback_prompt_directory
     )
-    remediate = _build_canonical_remediate_parameter(issue, feedback_prompt_directory)
+    remediate = _build_canonical_remediate_parameter(feedback_prompt_directory)
 
     assert normalize.prompt is not None and remediate.prompt is not None
     # 前半には参照だけを置き、後半の入力ブロック内で JSON の値をそのまま保つ。
@@ -854,11 +872,14 @@ def test_feedback_prompts_preserve_unicode_line_separators_in_json(
     assert f"```json\n{observation}\n```" in query
     assert f"```json\n{known_issues}\n```" in candidates
 
-    fixed, inputs = remediate.prompt.split("# 正規化済み feedback issue\n")
-    assert "「正規化済み feedback issue」" in objective_sections(fixed)["task"]
-    assert "# 作業結果の報告" in fixed
-    assert issue not in fixed
-    assert f"```json\n{issue}\n```" in inputs
+    assert issue not in remediate.prompt
+    assert (
+        RemediationTool.GET_ISSUE.qualified_name
+        in objective_sections(remediate.prompt)["task"]
+    )
+    assert "提出状況" in remediate.prompt
+    assert "検査する案と最終回答の自然言語部分は原則として日本語" in remediate.prompt
+    assert all(tool.qualified_name in remediate.prompt for tool in RemediationTool)
 
 
 def test_feedback_normalization_limits_identity_to_supplied_candidates(
@@ -1005,11 +1026,10 @@ def test_feedback_remediate_builder_disables_reporting(
 ) -> None:
     """修正時は観測時点の判定基準を共有し、追加報告の手順は含めない。"""
     root = feedback_prompt_directory
-    parameter = build_feedback_issue_remediation_request(
-        json.dumps({"issue_id": "fbi_" + "a" * 26}),
-        root,
-    )
-
+    parameter = build_feedback_issue_remediation_request(root)
+    assert parameter.enable_feedback_remediation_mcp
+    assert parameter.enable_document_search_mcp
+    assert parameter.structured_output_schema_path is None
     assert not parameter.enable_feedback_reporting
     prompt = parameter.prompt
     assert prompt is not None
@@ -1032,7 +1052,7 @@ def test_feedback_remediate_builder_disables_reporting(
     )
     assert "別の issue を探したり修正したりしない" in scope
     assert (
-        "入力 issue の解消手段は、spec file と realization file の編集に限る" in scope
+        "担当 issue の解消手段は、spec file と realization file の編集に限る" in scope
     )
     assert "解消に必要であれば、指摘箇所以外も編集してよい" in scope
     assert (
@@ -1057,7 +1077,7 @@ def test_feedback_remediate_builder_disables_reporting(
     checks = prompt.split("## 判定結果に添える検証記録\n", 1)[1].split("\n# ", 1)[0]
     assert prompt.count("# reference integrity policy\n") == 1
     assert (
-        "spec を変更した場合は、入力 issue の調査範囲内で、decision の要求への適合"
+        "spec を変更した場合は、担当 issue の調査範囲内で、decision の要求への適合"
         in checks
     )
     assert "変更の影響を受ける参照の整合性、関連する realization との整合性" in checks
@@ -1194,7 +1214,10 @@ def test_feedback_processing_versions_hash_canonical_builders() -> None:
     assert versions["normalization_builder"] == normalization_version
     verification_version = feedback_report_module._builder_version_hash(
         verify_path,
-        (renderer_path,),
+        (
+            renderer_path,
+            feedback_report_module._builder_source_path(build_remediation_tools),
+        ),
     )
     assert versions["remediation_builder"] == verification_version
 
@@ -3633,7 +3656,7 @@ def test_feedback_repairs_sequential_waves_and_preserves_late_intake(
             assert (worktree / "README.md").read_text() == "repaired\n"
             assert run_git(worktree, "status", "--porcelain").stdout == ""
             output = _remediation_output(identity, later_statuses[identity])
-        return _fake_result(root, output)
+        return _fake_result(root, output, kwargs["remediation"])
 
     original_seal = remediation_module._seal
     late_paths: list[Path] = []
@@ -3716,16 +3739,18 @@ def test_failed_feedback_unit_rolls_back_and_manual_completion_keeps_raw(
                     ],
                 }
             }
-            verify = kwargs["structured_output_postcondition"]
-            assert verify(result, frozenset({target})) == ()
+            endpoint = kwargs["remediation"]
             mismatch = {"result": {**result["result"], "issue_id": "fbi_" + "z" * 26}}
-            assert verify(mismatch, frozenset({target}))
-            return _fake_result(root, result)
+            assert (
+                endpoint.call(RemediationTool.VALIDATE_RESULT, mismatch)["status"]
+                == "rejected"
+            )
+            return _fake_result(root, result, endpoint)
         output = _remediation_output(identity, "fixed")
         output["result"]["changed_paths"] = (
             [] if fault == "unreported_change" else [target]
         )
-        return _fake_result(root, output)
+        return _fake_result(root, output, kwargs["remediation"])
 
     def checkpoint_failure(*_args: Any, **_kwargs: Any) -> None:
         raise OSError("injected checkpoint failure")
@@ -3851,7 +3876,7 @@ def test_feedback_interruption_joins_commits_and_next_report_reconfirms(
         (parameter.agent_call_cwd / "README.md").write_text("confirmed repair\n")
         output = _remediation_output(identity, "fixed", reference_path=by_id[identity])
         output["result"]["changed_paths"] = ["README.md"]
-        return _fake_result(root, output)
+        return _fake_result(root, output, _kwargs["remediation"])
 
     monkeypatch.setattr(feedback_report_module, "run_codex_exec", repair_then_interrupt)
     interrupted = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
@@ -3889,6 +3914,7 @@ def test_feedback_interruption_joins_commits_and_next_report_reconfirms(
             _remediation_output(
                 identity, "already_resolved", reference_path=by_id[identity]
             ),
+            _kwargs["remediation"],
         )
 
     monkeypatch.setattr(feedback_report_module, "run_codex_exec", reconfirm)
@@ -4057,7 +4083,7 @@ def test_feedback_recovers_after_auto_join_without_new_calls(
         (parameter.agent_call_cwd / "README.md").write_text("joined repair\n")
         output = _remediation_output(identity, "fixed")
         output["result"]["changed_paths"] = ["README.md"]
-        return _fake_result(root, output)
+        return _fake_result(root, output, _kwargs["remediation"])
 
     target = feedback_report_module if fault == "publication" else recovery_module
     name = "publish_current_pointer" if fault == "publication" else "cleanup_joined_run"
@@ -4216,6 +4242,7 @@ def test_agent_issues_are_compacted_then_removed_for_terminal_verdicts(
                 verdicts[identity],
                 reference_path=cases[identity]["reference_path"],
             ),
+            kwargs["remediation"],
         )
 
     monkeypatch.setattr(feedback_report_module, "run_codex_exec", fake_call)
@@ -4416,6 +4443,14 @@ def test_machine_issue_lifecycle_keeps_threshold_state_after_window_expires(
             candidate_id = issue_id(canonical_key)
 
             def fake_remediation(parameter, **_kwargs):
+                # 集約時の検出根拠と観測元の制約を MCP で照合する。
+                evidence = _kwargs["remediation"].call(
+                    RemediationTool.GET_EVIDENCE, {"section": "observation"}
+                )
+                detection = evidence["observation"]["detection"]
+                for key in ("rule_id", "workload_limitation"):
+                    assert detection[key] == observation["payload"][key]
+                assert detection["threshold_counts"]
                 return _fake_result(
                     root,
                     _remediation_output(
@@ -4423,6 +4458,7 @@ def test_machine_issue_lifecycle_keeps_threshold_state_after_window_expires(
                         "human_required",
                         reference_path=".cmoc/gu/log/test.jsonl",
                     ),
+                    _kwargs["remediation"],
                 )
 
             remediation = Mock(side_effect=fake_remediation)

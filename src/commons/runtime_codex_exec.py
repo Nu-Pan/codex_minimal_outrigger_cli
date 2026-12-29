@@ -46,6 +46,10 @@ from .runtime_config import load_config
 from .runtime_editor_input_handoff_protocol import editor_input_handoff_subprocess_env
 from .runtime_errors import CmocError, TuiStartupCancelled
 from .runtime_feedback import begin_feedback_call
+from .runtime_feedback_remediation_mcp import (
+    RemediationEndpoint,
+    remediation_connection,
+)
 from .runtime_feedback_store import rfc3339_now, sha256_bytes, uuid7_prefixed
 from .runtime_git import (
     WorktreeSnapshot,
@@ -315,6 +319,7 @@ def run_codex_exec(
     config: CmocConfig | None = None,
     purpose: str = "codex exec",
     structured_output_postcondition: StructuredOutputPostcondition | None = None,
+    remediation: RemediationEndpoint | None = None,
     # 一時障害の確認間隔は未確定なので、runtime の暫定値として 5 分を使う。
     transient_poll_interval_sec: float = 300.0,
     probe_timeout_sec: float = 120.0,
@@ -323,6 +328,16 @@ def run_codex_exec(
     tui_session_lease: CodexSessionLease | None = None,
 ) -> CodexExecResult:
     """Codex exec の再試行、Structured Output 補正、実行記録を一括制御する。"""
+    # 修正用の接続と builder が選んだ作業先・結果の受け渡しを揃える。
+    if parameter.enable_feedback_remediation_mcp != (remediation is not None) or (
+        remediation is not None
+        and (
+            parameter.agent_call_cwd != remediation.worktree
+            or parameter.structured_output_schema_path is not None
+            or parameter.enable_feedback_reporting
+        )
+    ):
+        raise CmocError("feedback 修正用 MCP の担当または作業先が不正です。", [], "")
     # 対話再開の入力不在を、非対話の補正・回復用 prompt と混同しない。
     # spec/app_spec/codex_tui_rule.md の「TUI の新規起動と対話 resume」。
     initial_prompt = parameter.prompt
@@ -1015,11 +1030,13 @@ def run_codex_exec(
                 call_environment = editor_input_handoff_subprocess_env(
                     call_environment, path_context.repo_root, source
                 )
-            result = _run_with_prompt_file(
-                current_argv,
-                prompt_path,
-                run_codex_env=call_environment,
-            )
+            # retry・再開は同じ担当へ新たな接続を開き、独立した probe には渡さない。
+            with remediation_connection(remediation, call_environment) as environment:
+                result = _run_with_prompt_file(
+                    current_argv,
+                    prompt_path,
+                    run_codex_env=environment,
+                )
         except BaseException as exc:
             if not tui_initial:
                 _save_interrupted_process_logs(exc, stdout_path, stderr_path)
@@ -1099,6 +1116,20 @@ def run_codex_exec(
                     "exited", status="cancelled", returncode=result.returncode
                 )
                 raise TuiStartupCancelled from exc
+            if remediation is not None:
+                # 終了直後の中断でも、取得済みの最終回答は成功判定と別に残す。
+                _emit_codex_call_event(
+                    run_purpose=purpose,
+                    run_call_path=call_path,
+                    run_prompt_path=prompt_path,
+                    run_stdout_path=stdout_path,
+                    run_stderr_path=stderr_path,
+                    run_output_path=output_path,
+                    run_schema_path=None,
+                    started_at=attempt_started_at,
+                    returncode=result.returncode,
+                    status="cancelled",
+                )
             raise
         resume_session_id = resume_session_id or _extract_session_id_from_stdout_log(
             stdout_path
@@ -1324,6 +1355,21 @@ def run_codex_exec(
             returncode=result.returncode,
             codex_session_id=resume_session_id,
         )
+        if remediation is not None:
+            # 提出や最終回答と区別して、確定時に参照する成功試行を記録する。
+            record = json.loads(call_path.read_text(encoding="utf-8"))
+            if (
+                record.get("agent_call_id") != agent_call_id
+                or record.get("codex_call_id") != active_codex_call_id
+            ):
+                raise CmocError(
+                    "feedback 修正の呼び出し記録が一致しません。", [], str(call_path)
+                )
+            record["outcome"] = "succeeded"
+            call_path.write_text(
+                json.dumps(record, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
         return CodexExecResult(
             returncode=result.returncode,
             output_text=output_text,

@@ -258,7 +258,7 @@ def test_reference_integrity_preserves_intent_within_scope(prompt_repository):
             id="feedback-normalize",
         ),
         pytest.param(
-            lambda root: build_feedback_issue_remediation_request("{}", root / "run"),
+            lambda root: build_feedback_issue_remediation_request(root / "run"),
             ("reference", "reference integrity"),
             False,
             id="feedback-remediate",

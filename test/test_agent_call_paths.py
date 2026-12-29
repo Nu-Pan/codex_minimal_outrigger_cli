@@ -127,7 +127,7 @@ def test_requests_use_verified_main_and_linked_roots(
         build_decision_apply_realization_request(before, after, run),
         build_realization_refactor_request(run / "README.md", run),
         build_feedback_issue_normalization_request("{}", "[]", run),
-        build_feedback_issue_remediation_request("{}", run),
+        build_feedback_issue_remediation_request(run),
         build_run_join_conflict_resolution_request(before, after, run),
         build_session_join_conflict_resolution_request(before, after, run),
     ):
@@ -149,7 +149,7 @@ def test_builders_require_the_selected_worktree_root(
         lambda cwd: build_decision_apply_realization_request("a", "b", cwd),
         lambda cwd: build_realization_refactor_request(cwd / "file", cwd),
         lambda cwd: build_feedback_issue_normalization_request("{}", "[]", cwd),
-        lambda cwd: build_feedback_issue_remediation_request("{}", cwd),
+        build_feedback_issue_remediation_request,
         lambda cwd: build_run_join_conflict_resolution_request("a", "b", cwd),
     ):
         with pytest.raises(ValueError, match="linked worktree root"):

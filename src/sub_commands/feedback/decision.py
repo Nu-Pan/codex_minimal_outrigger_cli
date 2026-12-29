@@ -184,7 +184,7 @@ def reconfirmation(
         cycle_states.add(state_hash(current))
     return {
         "previous_checkpoint": reference,
-        "previous_result": previous["structured_output"]["result"],
+        "previous_result": previous["proposal"]["result"],
         "previous_basis": compact_basis(basis),
         "changes": {
             "paths": sorted(

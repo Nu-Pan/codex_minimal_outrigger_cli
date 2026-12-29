@@ -566,7 +566,7 @@ def validate_remediation_checkpoint(checkpoint: dict[str, Any], path: Path) -> N
             "input_sha256",
             "builder_sha256",
             "schema_sha256",
-            "structured_output",
+            "proposal",
             "output_sha256",
             "audit",
         },
@@ -591,13 +591,16 @@ def validate_remediation_checkpoint(checkpoint: dict[str, Any], path: Path) -> N
         raise _corruption("remediation checkpoint の入力 hash が不正です。", path)
     _require_exact_fields(
         input_value,
-        {"issue", "wave", "before_commit", "decision_state"},
+        {"issue", "case_id", "wave", "before_commit", "decision_state"},
         path,
         "remediation input",
     )
-    if not isinstance(input_value["issue"], dict):
+    if not isinstance(input_value["issue"], dict) or (
+        input_value["case_id"] is not None
+        and not is_common_id(input_value["case_id"], "fbc")
+    ):
         raise _corruption("remediation issue input が不正です。", path)
-    output = checkpoint["structured_output"]
+    output = checkpoint["proposal"]
     schema_text = _remediation_schema_resource().read_text(encoding="utf-8")
     try:
         output_json = canonical_json_bytes(output)
@@ -612,6 +615,13 @@ def validate_remediation_checkpoint(checkpoint: dict[str, Any], path: Path) -> N
     if sha256_bytes(output_json) != checkpoint["output_sha256"]:
         raise _corruption("remediation checkpoint output hash が一致しません。", path)
     result = output["result"]
+    if (
+        "error" in result
+        or sha256_bytes(schema_text.encode("utf-8")) != checkpoint["schema_sha256"]
+    ):
+        raise _corruption(
+            "remediation checkpoint の判定または schema hash が不正です。", path
+        )
     audit = _require_exact_fields(
         checkpoint.get("audit"),
         {
@@ -622,6 +632,9 @@ def validate_remediation_checkpoint(checkpoint: dict[str, Any], path: Path) -> N
             "changed_paths",
             "diff_sha256",
             "call_log",
+            "agent_call_id",
+            "submission",
+            "inspection_hashes",
             "mechanical_checks",
             "decision_basis",
         },
@@ -647,6 +660,28 @@ def validate_remediation_checkpoint(checkpoint: dict[str, Any], path: Path) -> N
             or re.fullmatch(r"[0-9a-f]{64}", reference_hash) is None
         ):
             raise _corruption(f"{description} が不正です。", path)
+    # 同じ案の受付・確定と成功した論理 call の対応を必須とする。
+    receipt = _require_exact_fields(
+        audit["submission"], {"kind", "validation_id"}, path, "submission"
+    )
+    hashes = _require_exact_fields(
+        audit["inspection_hashes"],
+        {"validation", "submission", "confirmation"},
+        path,
+        "inspection hashes",
+    )
+    if (
+        not is_common_id(audit["agent_call_id"], "ac")
+        or receipt["kind"] != "result"
+        or not isinstance(receipt["validation_id"], str)
+        or not receipt["validation_id"].strip()
+        or not isinstance(hashes["validation"], str)
+        or re.fullmatch(r"[0-9a-f]{64}", hashes["validation"]) is None
+        or not hashes["validation"] == hashes["submission"] == hashes["confirmation"]
+    ):
+        raise _corruption(
+            "feedback 修正用 MCP の受付と確定の記録が一致しません。", path
+        )
     validate_decision_basis(audit["decision_basis"], path)
     basis = audit["decision_basis"]
     if (

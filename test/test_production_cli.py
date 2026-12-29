@@ -284,8 +284,9 @@ This is an intentionally minimal and internally consistent test repository.
 For a realization-refactor file review, report `findings` as an empty array,
 `verification.status` as `not_required`, and do not modify files.
 For feedback remediation of an observation about the
-existence of `README.md`, inspect the file, return `already_resolved` with no
-changes, and do not report another issue. For every other call, follow its
+existence of `README.md`, inspect the file, validate and submit `already_resolved`
+with no changes through the assigned remediation MCP, and do not report
+another issue. For every other call, follow its
 explicit prompt exactly.
 """)
     run_git(root, "add", "AGENTS.md")

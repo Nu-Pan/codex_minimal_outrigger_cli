@@ -34,6 +34,7 @@ from reference.mcp.decision_validation import (
     VALIDATION_TOOL_NAME,
 )
 from reference.mcp.document_search import SEARCH_MCP_SERVER, SEARCH_TOOL_NAME
+from reference.mcp.feedback.remediation import REMEDIATION_MCP_SERVER, RemediationTool
 
 from basic.acp import AgentCallParameter, FileAccessMode
 from basic.path_model import AgentCallPathContext
@@ -54,6 +55,7 @@ from .runtime_feedback_protocol import (
     FEEDBACK_COLLECTOR_PORT_ENV,
     FEEDBACK_PROTOCOL_ENV,
 )
+from .runtime_feedback_remediation_mcp import REMEDIATION_CONNECTION_ENV
 from .runtime_logging import SubcommandLogger, current_subcommand_logger
 from .runtime_paths import schema_store_dir
 
@@ -726,6 +728,39 @@ def _feedback_mcp_override_args(enable_feedback_reporting: bool) -> list[str]:
     return args
 
 
+def _remediation_mcp_override_args(parameter: AgentCallParameter) -> list[str]:
+    # 無効時も同名の外部設定を上書きし、接続情報は shell へ渡さない。
+    enabled = parameter.enable_feedback_remediation_mcp
+    names: list[JsonTomlValue] = [tool.value for tool in RemediationTool]
+    server: dict[str, JsonTomlValue] = {
+        "command": sys.executable,
+        "args": ["-P", "-m", "commons.runtime_feedback_remediation_mcp"],
+        "enabled": enabled,
+        "required": enabled,
+        "enabled_tools": names if enabled else [],
+        "disabled_tools": [] if enabled else names,
+    }
+    if enabled:
+        server.update(
+            {
+                "cwd": str(parameter.agent_call_cwd),
+                "env": {"PYTHONPATH": _mcp_python_path()},
+                "env_vars": [REMEDIATION_CONNECTION_ENV],
+                "default_tools_approval_mode": "approve",
+                "tools": {
+                    tool.value: {"approval_mode": "approve"} for tool in RemediationTool
+                },
+            }
+        )
+    return [
+        *_config_override(f"mcp_servers.{REMEDIATION_MCP_SERVER}", _toml_value(server)),
+        *_config_override(
+            f"shell_environment_policy.filters.{REMEDIATION_CONNECTION_ENV}",
+            _toml_value("exclude"),
+        ),
+    ]
+
+
 def _editor_input_handoff_mcp_override_args(enabled: bool) -> list[str]:
     """cmoc_editor_input server をガイド取得と上書きへ呼び出し単位で固定する。"""
     # disabled でも transport の検証は行われるため、常に完全な設定を渡す。
@@ -933,6 +968,7 @@ def build_codex_override_args(
         *_config_override("notify", _toml_value(notification_argv)),
         *_config_override("tui.notifications", "false"),
         *_feedback_mcp_override_args(parameter.enable_feedback_reporting),
+        *_remediation_mcp_override_args(parameter),
         *_validation_mcp_override_args(parameter, validation_record_path),
         *_editor_input_handoff_mcp_override_args(
             parameter.enable_editor_input_handoff_mcp
@@ -1010,6 +1046,7 @@ def codex_subprocess_env(codex_home: Path) -> dict[str, str]:
     # 別の Codex call や親 process の MCP context を継承させず、現在 call が
     # 明示的に有効化した context だけを後から追加できるようにする。
     call_context_env_names = {
+        REMEDIATION_CONNECTION_ENV,
         FEEDBACK_CAPABILITY_ENV,
         FEEDBACK_COLLECTOR_PORT_ENV,
         FEEDBACK_PROTOCOL_ENV,
@@ -1034,7 +1071,11 @@ def _verify_mcp_server(
     """CLI の実効 MCP transport が予約済み server の設定 と一致するか調べる。"""
     if argv[:1] != ["codex"]:
         return
-    label = "文書検索" if server_name == SEARCH_MCP_SERVER else "decision 検証"
+    label = {
+        SEARCH_MCP_SERVER: "文書検索",
+        VALIDATION_MCP_SERVER: "decision 検証",
+        REMEDIATION_MCP_SERVER: "feedback 修正",
+    }[server_name]
     overrides: list[str] = []
     expected: dict[str, Any] | None = None
     server_key = f"mcp_servers.{server_name}"
@@ -1116,7 +1157,11 @@ def run_codex_subprocess(
     if cancellation is not None and cancellation.is_set():
         raise KeyboardInterrupt
     try:
-        for server_name in (SEARCH_MCP_SERVER, VALIDATION_MCP_SERVER):
+        for server_name in (
+            SEARCH_MCP_SERVER,
+            VALIDATION_MCP_SERVER,
+            REMEDIATION_MCP_SERVER,
+        ):
             _verify_mcp_server(
                 argv,
                 server_name=server_name,
