@@ -90,7 +90,9 @@ def _build_decision_apply_request_impl(
             このリポジトリでは、人間が今後も守りたい要求を decision に記録し、エージェントがその要求を具体化した仕様を spec に記録する。
             今回は、指定された二つの Git commit の間で生じた要求の変更を、仕様に反映する段階である。
             """
-            task = "要求の変更が仕様に与える影響を調べ、必要に応じて spec を編集すること。"
+            task = (
+                "要求の変更が仕様に与える影響を調べ、必要に応じて spec を編集すること。"
+            )
             goal = "今回の変更の影響を受ける spec がすべて、終点で有効な decision の要求（明示された委任を含む）を満たし、関連する仕様とも整合していること。"
             reference_scope = (
                 "decision, reference, spec に限る。realization 内の参照は対象外とする"
