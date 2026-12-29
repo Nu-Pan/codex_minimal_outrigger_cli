@@ -54,16 +54,32 @@ fi
 - `reference/src`
 - `test`
 
-`pyproject.toml` は、現在の検査に使用する機械可読な realization 設定とする。選択した interpreter で次の command を実行する。
+検査に使う機械可読な realization 設定は、現在の worktree の `pyproject.toml` とする。main worktree の interpreter を使う場合も同じファイルを読む。
+
+選択した Python の系列と `project.requires-python` の文字列を、Python 実行環境 [SPC-000604] の指定とそれぞれ照合する。
 
 ```bash
-"$cmoc_python" -c 'import sys, tomllib; from pathlib import Path; config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8")); print(sys.version.split()[0], config["project"]["requires-python"])'
+"$cmoc_python" - <<'PY'
+import sys
+import tomllib
+
+with open("pyproject.toml", "rb") as config:
+    requires_python = tomllib.load(config)["project"]["requires-python"]
+print(sys.version.split()[0], repr(requires_python))
+if sys.version_info[:2] != (3, 14) or requires_python != "==3.14.*":
+    raise SystemExit(1)
+PY
+```
+
+系列と設定値が両方とも一致した場合に限り、同じ interpreter で検査用の module を確認する。
+
+```bash
 "$cmoc_python" -m pytest --version
 "$cmoc_python" -m ruff --version
 "$cmoc_python" -m mypy --version
 ```
 
-表示された Python version が `project.requires-python` を満たすことを確認する。必要な path、version、または module が揃わない場合は、環境構築が必要な未完了状態として検査を開始せず、不足している前提を具体的に報告する。
+必要な path・version・module の不足は環境構築が必要な状態として扱う。設定値の取得失敗や不一致も含め、事前検査に合格しなければ検査を開始せず、未完了の理由を具体的に報告する。
 
 ## [SPC-000615] focused test と検査対象を選択する
 
