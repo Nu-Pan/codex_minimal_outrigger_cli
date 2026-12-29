@@ -231,7 +231,7 @@ cmoc は作業の段階と入力に合わせて初期プロンプトを組み立
 
 prompt literal は、受信 agent がその agent call を実行するために必要な情報を伝える agent-facing な表現とする。含めてよい内容は、次の範囲に限定する。
 
-- call 固有の目的、作業範囲、および入力
+- 呼び出し固有の背景・依頼・目標や作業範囲を伝える `objective` [SPC-000027] の内容と、作業に必要な入力
 - runtime の path および対象
 - 受信 agent が実行時に知る必要がある制約
 - 作業に適用する要求や判断基準を、受信 agent が単独で理解できる形にした指示
@@ -245,13 +245,21 @@ prompt literal には cmoc 自身の仕様を定義する文を含めない。�
 
 ### [SPC-000027] caller 固有の objective
 
-作業ごとの指示 [DEC-000022] では、その呼び出しで行う操作と対象を task で伝える。肩書だけで責務を表さず、独立した role は設けない。設定・記録で使う呼び出し種別 [SPC-000003] とも区別する。
+作業ごとの指示 [DEC-000022] では、規定を読む前に依頼を理解できるよう、`objective` に次の 3 項目をこの順で必ず含める。
 
-- scope は対象の原文、比較の起点、依頼の範囲など、task だけでは特定できない条件を補う。アクセス権限は `file_access_mode` と file access policy で定め、scope で追加・変更しない。
-- completion criteria は作業後に確認できる固有の完了条件を示す。出力 schema の項目・受理条件を別に定義しない [SPC-000042]。
-- non-goals は取り違えやすい隣接作業を示す。一般的な禁止事項は共通の指示 [DEC-000021] に従う。
+1. `context` で作業が必要になった背景や依頼を理解するための前提を伝える。
+2. `task` で何を対象にどのような作業を依頼するかを示す。
+3. `goal` で期待する成果や作業後に対象が満たすべき状態を示す。
 
-共通の判断基準は該当する policy、作業固有の判断基準と schema 外の決定論的事後条件 [DEC-000128] はその作業の静的な指示、呼び出し時の入力は動的な部分で扱う。目的の説明からそれらを参照するときも、独立した規則を重ねない [SPC-000266]。構成要素の選択は作業ごとの定義 [DEC-000022]、組み立てと Markdown 表現は共通の定義 [DEC-000020] に従う。
+肩書だけで責務を表さず、独立した role は設けない。設定・記録で使う呼び出し種別 [SPC-000003] とも区別する。
+
+続けて、作業ごとに指定された項目だけを次の順に置く。省略した項目の見出しは出力しない。
+
+- `scope` は判断の根拠となる原文、調査・比較の起点、依頼の範囲など、`task` だけでは特定できない条件を補う。アクセス権限は `file_access_mode` と file access policy で定め、`scope` で追加・変更しない。
+- `completion criteria` は成果や検証結果から完了を判断できる作業固有の条件を示す。出力 schema の項目・受理条件を別に定義しない [SPC-000042]。
+- `non-goals` は依頼に関連するが、今回は達成を求めない事項を示す。禁止事項は `scope` または該当する規定に記す。一般的な禁止事項は共通の指示 [DEC-000021] に従う。
+
+共通の判断基準は該当する policy に置く。作業固有の判断基準・制約と schema 外の決定論的事後条件 [DEC-000128] は固定部分に置き、手順や順序の指定が必要な場合だけ、そこに手順の見出しを加える。`objective` から規定や実行時入力を参照するときも、同じ条件を独立に定義しない [SPC-000266]。組み立てと Markdown 表現は共通の定義 [DEC-000020] に従う。
 
 ### [SPC-000028] call 固有の実行時指示の優先関係
 
@@ -279,8 +287,14 @@ prompt literal には cmoc 自身の仕様を定義する文を含めない。�
 
 初期入力を伴う呼び出しでは、`AgentCallParameter.prompt` に完全 prompt 本文を設定する。cmoc は、builder が生成して確定した値を変更せず、初回 Codex call に渡す。realization implementation は、prompt 本文に独自の指示、注意書き、説明、整形、要約、補完、翻訳、補助文脈、モデル・reasoning effort 情報、その他の意味変更を加えてはならない。
 
-- prompt part、目的、placeholder 定義の統合には `build_complete_prompt` [DEC-000020] を使う
-- 構造化した prompt の Markdown への変換には `render_sd_node_as_markdown` [DEC-000020] を使う
+作業ごとの builder [DEC-000022] は、共通の組み立てと Markdown 表現 [DEC-000020] に従い、`build_complete_prompt` で各部分を統合し、`render_sd_node_as_markdown` で Markdown に変換する。`include_*` の各引数は対応する規定の文面を独立に選択する。`enable_document_search_mcp` と `enable_feedback_reporting` には、それぞれ文書検索 MCP と feedback reporter の提供状態 [DEC-000072] を渡す。
+
+作業先と入力を組み込んだ最終 prompt [DEC-000140] で、次の順序と参照先を確認する。
+
+1. 先頭に依頼を示す `objective` [SPC-000027] があり、「この依頼に適用する規定」から、その依頼と直後の基礎規定 `fundamental_policy` の両方を参照できる。
+2. 基礎規定には必ずファイルアクセス制限 [SPC-000020] と作業の基本規定を含める。基礎規定の後には、参照整合性、spec、realization の各 policy のうち選択したものだけがこの順に並ぶ。
+3. 規定の後には、指定があれば作業固有の固定部分 `static_sections`、実行時入力 `dynamic_sections` がこの順に続く。冒頭では依頼本文や比較対象などの変動する入力を参照で示し、固定部分に値を埋め込まない。
+4. 各 root、作業固有の追加分 `additional_placeholders`、各規定の placeholder 定義を、同名の値の照合規則 [DEC-000124] に従って統合し、末尾にまとめる。
 
 prompt の確定前後に行う処理は、次のように区別する。
 
@@ -314,7 +328,7 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 - `AgentCallParameter.enable_editor_input_handoff_mcp` [DEC-000020] は、`cmoc_editor_input` MCP server の有効化を呼び出し単位で指定する
 - 提供対象外の builder は `enable_editor_input_handoff_mcp` の既定値を使用する
 - 有効な各 call には `cmoc_editor_input` MCP server を提供する。handoff ガイド取得と上書きの公開 tool は、引き渡し用 MCP の操作 [SPC-000177] に従う。MCP の提供によって、sandbox、network access、file access mode、または agent call の成功条件を変更してはならない
-- handoff instruction は MCP の有効化とは別に、`build_complete_prompt` [DEC-000020] の `editor_input_handoff_policy` で選択する
+- 初期 prompt に含める handoff instruction は、MCP の有効化とは別に、`build_complete_prompt` [DEC-000020] の `include_editor_input_handoff_policy` で選択する。初回 exec と対話再開での扱いは引き渡し用 MCP の準備 [SPC-000080] に従う
 - handoff instruction の文面は依頼の引き渡し [DEC-000021] に従う
 - 有効な各 Codex process について、cmoc の起動・呼び出し管理経路が、実際の送信元情報を MCP の呼び出し元コンテキストへ供給する。情報の意味と process 間の分離 [SPC-000186]、送信元情報の構造 [DEC-000023] に従う
 - 各 process の起動前に、その process の Codex call ID の確保、MCP への送信元情報の供給、および引き渡しの送信元情報の記録 [SPC-000120] に従う記録と flush を完了する。ログの対応付けと MCP への供給には同じ実際の値を使い、別の call の ID を代用せず、当該 process の起動時に別の ID を再発行しない
