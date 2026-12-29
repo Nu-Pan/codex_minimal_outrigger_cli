@@ -8,6 +8,7 @@
 
 import pytest
 import reference.other.path_model as path_model_module
+from _request_builder_support import objective_sections
 from reference.other.path_model import AgentCallPathContext
 from reference.other.struct_doc import render_sd_node_as_markdown
 from reference.prompt_builder.complete_prompt import build_complete_prompt
@@ -21,11 +22,11 @@ from reference.request_builder.common.primary_report_review import (
 from reference.request_builder.common.quota_probe import (
     build_quota_availability_probe_request,
 )
-from reference.request_builder.decision.apply.launch_exec import (
+from reference.request_builder.decision.apply.build_request import (
     build_decision_apply_realization_request,
     build_decision_apply_spec_request,
 )
-from reference.request_builder.decision.assist.launch_tui import (
+from reference.request_builder.decision.assist.build_request import (
     build_decision_assist_request,
 )
 from reference.request_builder.decision.format import build_decision_format_request
@@ -38,7 +39,7 @@ from reference.request_builder.feedback.report.remediate_issue import (
 from reference.request_builder.realization.refactor.file_review_and_fix import (
     build_realization_refactor_request,
 )
-from reference.request_builder.tui.launch_tui import build_tui_request
+from reference.request_builder.tui.build_request import build_tui_request
 
 
 @pytest.fixture
@@ -61,12 +62,17 @@ def test_reference_policy_is_selected_independently(
     prompt_repository, cmoc_basic_instruction, reference_policy
 ):
     """参照形式の注入は基本説明の有無に依存せず、未指定時には無効となる。"""
-    flags = {} if reference_policy is None else {"reference_policy": reference_policy}
+    # 未指定時の既定値と明示的な選択を分ける。
+    flags = {}
+    if reference_policy is not None:
+        flags["include_reference_policy"] = reference_policy
     prompt = build_complete_prompt(
+        context="参照元を調査している。",
         task="参照先を示すこと",
+        goal="参照先を一意に特定できること",
         file_access_mode=FileAccessMode.READONLY,
         path_context=AgentCallPathContext(agent_call_cwd=prompt_repository),
-        cmoc_basic_instruction=cmoc_basic_instruction,
+        include_cmoc_basic_instruction=cmoc_basic_instruction,
         **flags,
     )
     rendered = render_sd_node_as_markdown(*prompt)
@@ -124,13 +130,16 @@ def test_reference_integrity_is_independent_of_editing_policies(
     prompt_repository, reference_integrity_policy
 ):
     """参照の確認基準と、形式・編集の規定は互いを自動で有効化しない。"""
+    # 参照整合性と編集の規定を逆の設定で構築する。
     prompt = build_complete_prompt(
+        context="見出しが変更された。",
         task="参照の整合性を確認すること",
+        goal="影響を受ける参照が分かること",
         file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         path_context=AgentCallPathContext(agent_call_cwd=prompt_repository),
-        reference_integrity_policy=reference_integrity_policy,
-        spec_policy=not reference_integrity_policy,
-        realization_policy=not reference_integrity_policy,
+        include_reference_integrity_policy=reference_integrity_policy,
+        include_spec_policy=not reference_integrity_policy,
+        include_realization_policy=not reference_integrity_policy,
     )
     rendered = render_sd_node_as_markdown(*prompt)
     assert (
@@ -262,15 +271,43 @@ def test_reference_integrity_preserves_intent_within_scope(prompt_repository):
 def test_request_builders_select_reference_policy_and_decision_validation(
     prompt_repository, build_request, reference_policies, decision_validation_enabled
 ):
-    """参照規定を重複なく選択し、assist と apply の形式修正にだけ検証 MCP を提供する。"""
+    """作業ごとの依頼と規定を組み立て、選択した MCP と指示を一致させる。"""
+    # 入力と作業先を渡した最終文面で、共通の構成と呼び出しごとの選択を確かめる。
     request = build_request(prompt_repository)
-    for name in ("reference", "reference integrity"):
-        count = request.prompt.count(f"# {name} policy\n")
-        assert count == (name in reference_policies)
+    objective_sections(request.prompt)
+    _, rest = request.prompt.split('<cmoc_block id="fundamental_policy">')
+    fundamental, after = rest.split("</cmoc_block>", 1)
+    mode = request.file_access_mode.value
+    assert fundamental.count(f"# file access policy ({mode})\n") == 1
+    assert fundamental.count("# fundamental policy\n") == 1
+    for heading, enabled in (
+        ("reference policy", "reference" in reference_policies),
+        ("editor input handoff", request.enable_editor_input_handoff_mcp),
+        ("feedback observation reporting", request.enable_feedback_reporting),
+    ):
+        marker = f"# {heading}\n"
+        assert request.prompt.count(marker) == fundamental.count(marker) == enabled
+    uses_search = "cmoc_document_search.search" in fundamental
+    assert uses_search == request.enable_document_search_mcp
+
+    # 基礎規定の後に、作業で使う規定だけを決まった順で置く。
     edits_spec = request.file_access_mode in {
         FileAccessMode.SPEC_WRITE,
         FileAccessMode.SPEC_AND_REALIZATION_WRITE,
     }
-    assert request.prompt.count("# spec policy\n") == edits_spec
+    edits_realization = request.file_access_mode in {
+        FileAccessMode.REALIZATION_WRITE,
+        FileAccessMode.SPEC_AND_REALIZATION_WRITE,
+    }
+    policies = {
+        "# reference integrity policy": "reference integrity" in reference_policies,
+        "# spec policy": edits_spec,
+        "# realization policy": edits_realization,
+    }
+    for heading, enabled in policies.items():
+        assert request.prompt.count(f"{heading}\n") == enabled
+    assert [line for line in after.splitlines() if line in policies] == [
+        heading for heading, enabled in policies.items() if enabled
+    ]
     assert "referenece format" not in request.prompt
     assert request.enable_decision_validation_mcp is decision_validation_enabled

@@ -1,6 +1,6 @@
 """決定の相談・編集を main worktree で開始する。"""
 
-from reference.request_builder.decision.assist.launch_tui import (
+from reference.request_builder.decision.assist.build_request import (
     build_decision_assist_request,
 )
 

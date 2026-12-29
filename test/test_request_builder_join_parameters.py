@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import reference.other.path_model as path_model_module
 from _codex_support import codex_arg_value, codex_override_config
+from _request_builder_support import objective_sections, reference_schema_path
 from reference.request_builder.basic import AgentCallParameter, FileAccessMode
 from reference.request_builder.run.join.conflict_resolution import (
     build_run_join_conflict_resolution_request,
@@ -74,8 +75,6 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
     assert parameter.prompt is not None
     assert parameter.agent_call_kind == "build_merge_conflict_resolution_request"
     assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
-    from _request_builder_support import reference_schema_path
-
     assert parameter.structured_output_schema_path == reference_schema_path(
         "common", "conflict_resolution.json"
     )
@@ -84,17 +83,19 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
         f"- {{{{repo-root}}}} = {merge_worktree.parent.resolve()}" in parameter.prompt
     )
     assert f"- {{{{work-root}}}} = {merge_worktree.resolve()}" in parameter.prompt
-    assert f"- {{{{source_commit}}}} = {SOURCE}" in parameter.prompt
-    assert f"- {{{{target_commit}}}} = {TARGET}" in parameter.prompt
-    objective = parameter.prompt.split('<cmoc_block id="objective">', 1)[1].split(
-        "</cmoc_block>", 1
-    )[0]
-    assert "# task" in objective
-    assert "`{{source_commit}}` を `{{target_commit}}` にマージ" in objective
-    assert "編集できる範囲で解決すること" in objective
-    assert "競合解消とそれに伴う編集の対象は spec と realization に限る" in objective
-    assert "共通祖先以降の変更" in objective
-    assert "進行中の競合状態" in objective
+    # commit は依頼から参照し、実際の値は末尾の定義にまとめる。
+    fixed, definitions = parameter.prompt.split("# place holder definition\n")
+    assert SOURCE not in fixed and TARGET not in fixed
+    assert f"- {{{{source_commit}}}} = {SOURCE}" in definitions
+    assert f"- {{{{target_commit}}}} = {TARGET}" in definitions
+    objective = objective_sections(parameter.prompt)
+    assert "`{{source_commit}}` を `{{target_commit}}` にマージ" in objective["context"]
+    assert "編集が許された競合を作業ツリー上で解消" in objective["task"]
+    assert "両 branch の両立可能な変更が保たれ" in objective["goal"]
+    scope = objective["scope"]
+    assert "競合解消とそれに伴う編集の対象は spec と realization に限る" in scope
+    assert "共通祖先以降の変更" in scope
+    assert "進行中の競合状態" in scope
     assert parameter.enable_document_search_mcp is True
     policy = _policy(parameter.prompt, "conflict resolution")
     assert "両 branch の両立可能な変更" in policy

@@ -11,10 +11,10 @@ from typing import Any
 from jsonschema import SchemaError
 from jsonschema.protocols import Validator
 from reference.mcp.editor_input_handoff.body import EditorInputHandoffSource
-from reference.request_builder.decision.assist.launch_tui import (
+from reference.request_builder.decision.assist.build_request import (
     build_decision_assist_request,
 )
-from reference.request_builder.tui.launch_tui import build_tui_request
+from reference.request_builder.tui.build_request import build_tui_request
 
 from basic.acp import AgentCallParameter
 from basic.path_model import AgentCallPathContext

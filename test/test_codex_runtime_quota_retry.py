@@ -17,9 +17,8 @@ from _codex_support import (
     setup_codex_home,
     stub_codex_overrides,
 )
-from reference.request_builder.common.quota_probe import (
-    build_quota_availability_probe_request as build_canonical_quota_probe_parameter,
-)
+from _request_builder_support import objective_sections
+from reference.request_builder.common import quota_probe
 
 import commons.runtime_codex_exec as runtime_codex_exec
 from basic.acp import AgentCallParameter, FileAccessMode
@@ -368,11 +367,10 @@ def test_quota_probe_uses_canonical_complete_prompt(
     )
     # {{work-root}}/spec/app_spec/codex_common_rule.md
     # 正本の生成結果を一度だけ作り、runtime が cwd を渡してそのまま返すことを確かめる。
-    builder = Mock(return_value=build_canonical_quota_probe_parameter(root))
-    monkeypatch.setattr(
-        "reference.request_builder.common.quota_probe.build_quota_availability_probe_request",
-        builder,
+    builder = Mock(
+        return_value=quota_probe.build_quota_availability_probe_request(root)
     )
+    monkeypatch.setattr(quota_probe, "build_quota_availability_probe_request", builder)
     probe = runtime_codex_exec._quota_availability_probe_parameter(base)
 
     builder.assert_called_once_with(root)
@@ -383,15 +381,13 @@ def test_quota_probe_uses_canonical_complete_prompt(
     assert "# feedback observation reporting" in probe.prompt
     assert probe.prompt.count("# feedback observation reporting") == 1
     assert "# routing policy" not in probe.prompt
-    objective = probe.prompt.split('<cmoc_block id="objective">', 1)[1].split(
-        "</cmoc_block>", 1
-    )[0]
-    assert "# task" in objective
-    assert "Codex CLI の利用可能性を確認するため、短い応答を 1 回返す" in (objective)
-    assert "# non-goals" in objective
-    assert "追加の調査や作業を行わない" in objective
-    assert "# scope" not in objective
-    assert "# completion criteria" not in objective
+    objective = objective_sections(probe.prompt)
+    assert f"`{quota_probe.PROBE_RESPONSE}` だけを 1 回" in objective["task"]
+    assert "Codex CLI を再び利用できるか判断" in objective["goal"]
+    assert "引用符、装飾、説明は付けない" in objective["scope"]
+    assert "追加の調査や作業を行わない" in objective["scope"]
+    assert "non-goals" not in objective
+    assert "completion criteria" not in objective
     assert probe.structured_output_schema_path is None
     assert probe.enable_document_search_mcp is False
     assert probe.agent_call_cwd == base.agent_call_cwd
