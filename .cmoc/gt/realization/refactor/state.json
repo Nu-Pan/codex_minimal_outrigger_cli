@@ -155,13 +155,13 @@
   "reference/src/reference/request_builder/common/quota_probe.py": {
     "last_investigated_at": null
   },
-  "reference/src/reference/request_builder/decision/apply/launch_exec.json": {
+  "reference/src/reference/request_builder/decision/apply/build_request.json": {
     "last_investigated_at": null
   },
-  "reference/src/reference/request_builder/decision/apply/launch_exec.py": {
+  "reference/src/reference/request_builder/decision/apply/build_request.py": {
     "last_investigated_at": null
   },
-  "reference/src/reference/request_builder/decision/assist/launch_tui.py": {
+  "reference/src/reference/request_builder/decision/assist/build_request.py": {
     "last_investigated_at": null
   },
   "reference/src/reference/request_builder/decision/format.py": {
@@ -191,7 +191,7 @@
   "reference/src/reference/request_builder/session/join/conflict_resolution.py": {
     "last_investigated_at": null
   },
-  "reference/src/reference/request_builder/tui/launch_tui.py": {
+  "reference/src/reference/request_builder/tui/build_request.py": {
     "last_investigated_at": null
   },
   "spec/app_spec/cli_auto_completion.md": {
