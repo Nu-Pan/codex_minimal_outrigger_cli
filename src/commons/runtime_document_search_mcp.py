@@ -210,7 +210,7 @@ def main() -> None:
         raise SystemExit(2)
     try:
         search = _parse_context(sys.argv[1])
-    except (TypeError, ValueError, SearchError):
+    except TypeError, ValueError, SearchError:
         raise SystemExit(2) from None
     pending: queue.Queue[tuple[bool, object, SearchObservation | None] | None] = (
         queue.Queue()

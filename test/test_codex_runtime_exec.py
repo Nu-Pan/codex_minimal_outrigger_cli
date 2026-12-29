@@ -39,11 +39,6 @@ def test_schema_less_output_preserves_text_and_optional_json(tmp_path):
             '{"text": "\ufffd"}\n',
             None,
         ),
-        (
-            b"[" * 10_000 + b"0" + b"]" * 10_000,
-            "[" * 10_000 + "0" + "]" * 10_000,
-            None,
-        ),
     ]
     output = tmp_path / "output.json"
     for output_bytes, expected_text, expected_json in cases:
@@ -55,6 +50,17 @@ def test_schema_less_output_preserves_text_and_optional_json(tmp_path):
             expected_text,
             expected_json,
         )
+
+
+def test_optional_output_keeps_text_on_recursion_error(
+    tmp_path, recursive_json_decoder
+):
+    """JSON 解析が再帰上限に達しても、出力本文は欠落させない。"""
+    # 深い配列も正しく符号化された本文として保存する。
+    text = "[" * 10_000 + "0" + "]" * 10_000
+    output = tmp_path / "output.json"
+    output.write_text(text)
+    assert exec_module._read_optional_output(output) == (text, None)
 
 
 def test_setup_codex_home_isolates_home_and_codex_home(

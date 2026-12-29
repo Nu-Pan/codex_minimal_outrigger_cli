@@ -190,7 +190,7 @@ def _submit(payload: object) -> dict[str, object]:
         )
     try:
         value = json.loads(response.split(b"\n", 1)[0])
-    except (UnicodeError, json.JSONDecodeError):
+    except UnicodeError, json.JSONDecodeError:
         return _rejected("protocol_mismatch", "invalid collector response", False)
     validated = _validated_collector_result(value)
     if validated is None:
@@ -281,7 +281,7 @@ def main() -> int:
         try:
             request = json.loads(line)
             response = _response(request)
-        except (UnicodeError, json.JSONDecodeError):
+        except UnicodeError, json.JSONDecodeError:
             response = {
                 "jsonrpc": "2.0",
                 "id": None,

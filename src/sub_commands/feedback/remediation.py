@@ -1439,7 +1439,7 @@ def _confirmed_issue_commits(
             )
             issue_id = checkpoint["candidate_id"]
             commit = checkpoint["audit"]["commit"]
-        except (CmocError, KeyError, OSError, TypeError, ValueError):
+        except CmocError, KeyError, OSError, TypeError, ValueError:
             # report progress must not hide the original interruption/error.
             continue
         if isinstance(issue_id, str) and (commit is None or isinstance(commit, str)):
@@ -1453,7 +1453,7 @@ def _confirmed_issue_commits(
         try:
             issue_id = event["issue_id"]
             commit = event["audit"]["commit"]
-        except (KeyError, TypeError):
+        except KeyError, TypeError:
             continue
         if isinstance(issue_id, str) and (commit is None or isinstance(commit, str)):
             logged.append({"issue_id": issue_id, "commit": commit})

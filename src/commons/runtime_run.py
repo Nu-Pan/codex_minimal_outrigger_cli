@@ -106,7 +106,7 @@ def worktrees_for_branches(
             # 対象 branch の登録先だけを filesystem 上で検証する。
             try:
                 resolved_path = registered_path.resolve()
-            except (OSError, RuntimeError):
+            except OSError, RuntimeError:
                 continue
             pending.remove(branch)
             if branch.startswith("cmoc/run/"):
@@ -234,7 +234,7 @@ def _read_run_process_id_file(path: Path) -> RunProcessIdentity | None:
                 return None
             children.append(ProcessIdentity(child_id, child_start_time, group_id))
         return RunProcessIdentity(process_id, start_time, tuple(children))
-    except (IndexError, OSError, UnicodeError, ValueError):
+    except IndexError, OSError, UnicodeError, ValueError:
         return None
 
 

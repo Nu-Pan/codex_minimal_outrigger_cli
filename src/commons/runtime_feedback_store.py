@@ -20,7 +20,6 @@ import os
 import re
 import secrets
 import stat
-import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -72,15 +71,9 @@ def rfc3339_now() -> str:
 
 
 def uuid7_prefixed(prefix: str) -> str:
-    """Python 3.12 上で UUIDv7 と prefix を組み合わせた ID を生成する。"""
-    # UUIDv7 の上位 48 bit に Unix epoch millisecond を置く。
-    unix_ms = int(time.time() * 1000) & ((1 << 48) - 1)
-    value = unix_ms << 80
-    value |= 0x7 << 76
-    value |= secrets.randbits(12) << 64
-    value |= 0b10 << 62
-    value |= secrets.randbits(62)
-    return f"{prefix}{uuid.UUID(int=value)}"
+    """種類を表す prefix に時刻順の UUIDv7 を付けて ID を発行する。"""
+    # 保存済み ID と同じ小文字・ハイフン付きの表記を使う。
+    return f"{prefix}{uuid.uuid7()}"
 
 
 def is_uuid7_prefixed(value: object, prefix: str) -> bool:
@@ -523,10 +516,12 @@ def structured_output_subject(kind: str, command: object) -> tuple[str, str] | N
 
 def _normalized_evidence_path(repo: Path, work_root: Path, raw_path: str) -> Path:
     """相対パスの基準を観測元に固定し、両 root のいずれかに収まることを確認する。"""
-    # 存在しない末尾でも、既存の symlink と .. を出現順に解決する。
+    # 欠落だけを許容し、symlink の循環や権限不足で解決できない経路は拒否する。
     try:
-        normalized = (work_root / raw_path).resolve(strict=False)
-    except (OSError, RuntimeError, ValueError) as exc:
+        normalized = Path(
+            os.path.realpath(work_root / raw_path, strict=os.path.ALLOW_MISSING)
+        )
+    except (OSError, ValueError) as exc:
         raise FeedbackRejected(
             "path_outside_repo", "evidence path cannot be normalized"
         ) from exc
@@ -943,7 +938,7 @@ def feedback_completion_counts(
                 if age.total_seconds() >= 7 * 86400:
                     threshold_reached = True
                     break
-            except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
+            except OSError, UnicodeError, ValueError, json.JSONDecodeError:
                 continue
     if threshold_reached:
         warnings.append(

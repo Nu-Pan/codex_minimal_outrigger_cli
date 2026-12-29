@@ -1361,7 +1361,7 @@ def _is_missing_codex_executable(
         try:
             if not Path(codex_process_cwd).is_dir():
                 return False
-        except (OSError, TypeError):
+        except OSError, TypeError:
             return False
     return os.fsdecode(exc.filename) == argv[0]
 
@@ -1710,7 +1710,7 @@ def classify_codex_call(stdout_text: str, returncode: int) -> CodexOutcome:
     for line in stdout_text.splitlines():
         try:
             item = json.loads(line)
-        except (ValueError, RecursionError):
+        except ValueError, RecursionError:
             return "failed"
         if not isinstance(item, dict):
             return "failed"

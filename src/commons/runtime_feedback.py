@@ -343,7 +343,7 @@ class FeedbackInvocation:
                         ).encode("utf-8")
                         + b"\n"
                     )
-                except (OSError, UnicodeError):
+                except OSError, UnicodeError:
                     self._record_rejected_submission("transport_unavailable")
         finally:
             current = threading.current_thread()

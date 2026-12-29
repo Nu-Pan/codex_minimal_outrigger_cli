@@ -121,7 +121,7 @@ def _wait_for_peer_close(connection: socket.socket) -> None:
     try:
         while connection.recv(8192):
             pass
-    except (ConnectionAbortedError, ConnectionResetError):
+    except ConnectionAbortedError, ConnectionResetError:
         pass
 
 

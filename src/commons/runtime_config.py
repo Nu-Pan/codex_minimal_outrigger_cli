@@ -401,7 +401,7 @@ def _config_from_dict(
                 detail = repr(data)
             else:
                 detail = json.dumps(data, ensure_ascii=True, indent=2, default=repr)
-        except (RecursionError, TypeError, ValueError):
+        except RecursionError, TypeError, ValueError:
             detail = repr(data)
         detail = detail.encode("utf-8", "backslashreplace").decode("utf-8")
         raise CmocError(

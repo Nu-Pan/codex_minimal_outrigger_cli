@@ -21,13 +21,16 @@ lock・CLI/config・Git index はテスト観点としては分かれるが、�
 
 import json
 import multiprocessing
+import os
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from multiprocessing.connection import Connection
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _cli_support import run_doctor, runner, seed_search_config, terminal_primary_report
@@ -36,7 +39,9 @@ from _git_support import init_repo, make_repo, run_git
 
 import commons.runtime_cli as cli_module
 import commons.runtime_doctor as doctor_module
+import commons.runtime_python as python_module
 from commons.runtime_config import config_to_dict
+from commons.runtime_doctor import _check_common_environment
 from commons.runtime_document_search import DocumentSearch, SearchError
 from commons.runtime_document_search_types import SEARCH_MATERIALS
 from commons.runtime_errors import CmocError
@@ -320,6 +325,49 @@ def _hold_doctor_lock(lock_path: Path, ready: Connection, release: Connection) -
         ready.send(True)
         release.recv()
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+@pytest.mark.parametrize(
+    ("version", "supported"),
+    [((3, 13, 9), False), ((3, 14, 0), True), ((3, 14, 7), True), ((3, 15, 0), False)],
+)
+@pytest.mark.usefixtures("doctor_without_index_sync")
+def test_doctor_checks_its_own_python(
+    initial_repository, tmp_path, monkeypatch, version, supported
+):
+    """cmoc の起動系列だけを判定し、処理先に Python 環境を要求しない。"""
+    # 共通検査を有効に戻し、外部の Codex CLI は --version 用の fake に限定する。
+    monkeypatch.setattr(
+        doctor_module, "_check_common_environment", _check_common_environment
+    )
+    write_python_executable(
+        tmp_path / "codex", ["import sys", "assert sys.argv[1:] == ['--version']"]
+    )
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.chdir(initial_repository)
+    version_text = ".".join(map(str, version))
+    monkeypatch.setattr(
+        python_module,
+        "sys",
+        SimpleNamespace(
+            version_info=(*version, "final", 0),
+            version=version_text,
+            executable=sys.executable,
+        ),
+    )
+
+    # 系列が違えば、処理先の設定を生成する前に修復方法を報告する。
+    result = runner.invoke(app, ["doctor"], catch_exceptions=False)
+    if supported:
+        assert result.exit_code == 0, result.output
+    else:
+        assert result.exit_code == 1, result.output
+        report = terminal_primary_report(result).read_text()
+        assert "Python 3.14 系" in report
+        assert version_text in report
+        assert not doctor_module.config_path(initial_repository).exists()
+    assert not (initial_repository / ".venv").exists()
+    assert not (initial_repository / "pyproject.toml").exists()
 
 
 def test_doctor_preprocess_repairs_git_state(
@@ -962,9 +1010,11 @@ def test_doctor_preprocess_waits_for_common_repository_lock(
     lock_path = doctor_module.doctor_lock_path(root)
     assert doctor_module.doctor_lock_path(linked) == lock_path
 
-    ready_parent, ready_child = multiprocessing.Pipe(duplex=False)
-    release_child, release_parent = multiprocessing.Pipe(duplex=False)
-    process = multiprocessing.Process(
+    # forkserver の Unix ソケットを使わず、別 process に lock を保持させる。
+    context = multiprocessing.get_context("spawn")
+    ready_parent, ready_child = context.Pipe(duplex=False)
+    release_child, release_parent = context.Pipe(duplex=False)
+    process = context.Process(
         target=_hold_doctor_lock,
         args=(lock_path, ready_child, release_child),
     )

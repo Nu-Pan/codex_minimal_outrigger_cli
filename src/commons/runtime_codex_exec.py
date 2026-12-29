@@ -106,7 +106,7 @@ def _read_optional_output(path: Path) -> tuple[str, Any]:
     else:
         try:
             output_json = json.loads(output_text)
-        except (RecursionError, json.JSONDecodeError):
+        except RecursionError, json.JSONDecodeError:
             output_json = None
     # Path.read_text() が行っていた改行変換を本文の返却でも保つ。
     return output_text.replace("\r\n", "\n").replace("\r", "\n"), output_json
@@ -132,7 +132,7 @@ def _display_validation_value(value: Any, *, limit: int = 1000) -> str:
     """補正に必要な観測値を、prompt を過大化しない JSON 表現へ整える。"""
     try:
         rendered = json.dumps(value, ensure_ascii=False, sort_keys=True)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         rendered = repr(value)
     if len(rendered) <= limit:
         return rendered
@@ -250,7 +250,7 @@ def _extract_session_id_from_stdout_log(path: Path) -> str | None:
     # 呼び出し側が判断できるよう None を返す。
     try:
         return extract_resume_token(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError):
+    except OSError, UnicodeError:
         return None
 
 
@@ -894,7 +894,7 @@ def run_codex_exec(
                 # builder は固定 literal を指定しないため、短い非空応答を確認する。
                 try:
                     response = probe_output.read_text(encoding="utf-8")
-                except (FileNotFoundError, UnicodeError):
+                except FileNotFoundError, UnicodeError:
                     response = ""
                 if not response.strip() or len(response) > 4096:
                     outcome = "failed"

@@ -271,7 +271,7 @@ def _has_active_tui_callback(state_root: Path) -> bool:
                 and entry.name.endswith(".active")
                 for entry in entries
             )
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError, NotADirectoryError:
         return False
     except OSError:
         # state を安全に drain できない場合は timeout まで保持する。
@@ -366,7 +366,7 @@ def _run_codex_tui_callback_body(arguments: Sequence[str]) -> int:
     repository = arguments[3]
     try:
         payload = json.loads(arguments[5])
-    except (json.JSONDecodeError, TypeError):
+    except json.JSONDecodeError, TypeError:
         return 0
     if not isinstance(payload, dict) or payload.get("type") != "agent-turn-complete":
         return 0

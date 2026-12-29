@@ -154,7 +154,7 @@ def _call_target(payload: object, *, tool_name: str) -> dict[str, object]:
     repository = Path(repository_value).resolve()
     try:
         route = parse_editor_input_handoff_target_id(repository, target_id)
-    except (UnicodeError, TypeError):
+    except UnicodeError, TypeError:
         return _rejected("invalid_input", "tool input does not match schema", False)
     if route is None:
         return _rejected("target_unavailable", "target is not active", False)
@@ -164,7 +164,7 @@ def _call_target(payload: object, *, tool_name: str) -> dict[str, object]:
         # 送信元は tool input や受信先から推測せず、起動時の context だけを使う。
         try:
             source = editor_input_handoff_source_from_env()
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return _rejected(
                 "source_unavailable",
                 "editor input handoff source is unavailable",
@@ -364,7 +364,7 @@ def main() -> int:
         try:
             request = json.loads(line)
             response = _response(request)
-        except (UnicodeError, json.JSONDecodeError):
+        except UnicodeError, json.JSONDecodeError:
             response = {
                 "jsonrpc": "2.0",
                 "id": None,

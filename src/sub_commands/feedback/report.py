@@ -440,7 +440,7 @@ def _repository_path(repo: Path, value: str) -> Path | None:
         return None
     try:
         resolved = candidate.resolve(strict=False)
-    except (OSError, RuntimeError, ValueError):
+    except OSError, RuntimeError, ValueError:
         return None
     if resolved != repository and repository not in resolved.parents:
         return None
@@ -1321,7 +1321,7 @@ def _structured_output_matches_schema(output: _JsonObject, schema_path: Path) ->
     try:
         validator = checked_schema_validator(schema_path.read_text(encoding="utf-8"))
         return validator.is_valid(output)
-    except (OSError, UnicodeError, ValueError, SchemaError, TypeError, AttributeError):
+    except OSError, UnicodeError, ValueError, SchemaError, TypeError, AttributeError:
         return False
 
 

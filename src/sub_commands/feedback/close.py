@@ -232,7 +232,7 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
                     latest_state_summary=state_summary(state.issues),
                     cleanup="completed" if cleanup_completed else "not_completed",
                 )
-            except (CmocError, OSError, ValueError):
+            except CmocError, OSError, ValueError:
                 pass
             raise
 

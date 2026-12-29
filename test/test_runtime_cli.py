@@ -26,6 +26,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import typer
@@ -36,6 +37,7 @@ import commons.runtime_cli as runtime_cli
 import commons.runtime_feedback as runtime_feedback
 import commons.runtime_logging as runtime_logging
 import commons.runtime_paths as runtime_paths
+import commons.runtime_python as runtime_python
 import commons.runtime_windows_toast as runtime_windows_toast
 import main as main_module
 from cmoc_runtime import (
@@ -912,7 +914,8 @@ def test_cli_parse_error_report_is_written_to_stderr() -> None:
     assert result.stdout == ""
     assert "# 失敗: cmoc" in result.stderr
     assert "CLI 引数解析に失敗しました。" in result.stderr
-    assert "No such option: --bad-option" in result.stderr
+    assert "No such option" in result.stderr
+    assert "--bad-option" in result.stderr
     assert "Traceback" not in result.stderr
     assert "- 終了コード: `2`" in result.stderr
 
@@ -926,7 +929,8 @@ def test_unknown_subcommand_option_is_rejected_by_cli_parser() -> None:
     assert result.stdout == ""
     assert "# 失敗: cmoc" in result.stderr
     assert "CLI 引数解析に失敗しました。" in result.stderr
-    assert "No such option: --scope" in result.stderr
+    assert "No such option" in result.stderr
+    assert "--scope" in result.stderr
 
 
 def test_cli_requires_current_directory_to_be_work_root(
@@ -949,6 +953,27 @@ def test_cli_requires_current_directory_to_be_work_root(
     assert f"cwd: {(root / 'reference').resolve()}" in result.stderr
     assert f"work_root: {root.resolve()}" in result.stderr
     assert not (root / ".gitignore").exists()
+
+
+def test_cli_reports_incompatible_python_before_dispatch(monkeypatch, capsys):
+    """旧環境でもサブコマンドを読み込む前に、起動先と修復方法を示す。"""
+    # 他モジュールが参照するプロセス全体の sys は変更しない。
+    interpreter = SimpleNamespace(
+        version_info=(3, 13, 0), version="3.13.0", executable="/cmoc/.venv/bin/python"
+    )
+    monkeypatch.setattr(runtime_python, "sys", interpreter)
+    monkeypatch.setattr(
+        main_module, "app", lambda **_: pytest.fail("unexpected dispatch")
+    )
+    with pytest.raises(SystemExit) as exited:
+        main_module.main()
+    assert exited.value.code == 1
+    output = capsys.readouterr()
+    assert not output.out
+    assert interpreter.executable in output.err
+    assert interpreter.version in output.err
+    assert "Python 3.14 系" in output.err
+    assert "Traceback" not in output.err
 
 
 def test_cli_completion_probe_skips_cmoc_preflight_and_side_effects(

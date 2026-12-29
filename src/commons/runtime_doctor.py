@@ -64,6 +64,7 @@ from .runtime_paths import (
     repo_root,
 )
 from .runtime_primary_report import update_primary_report_fields
+from .runtime_python import require_cmoc_python
 from .runtime_refactor import sync_refactor_state
 
 
@@ -85,12 +86,8 @@ def _installation_root(_root: Path) -> Path:
 
 def _check_common_environment() -> None:
     """doctor 自身を起動できる環境と外部の必須実行ファイルを確認する。"""
-    if sys.version_info < (3, 12, 3):
-        raise CmocError(
-            "cmoc の Python 実行環境が要件を満たしません。",
-            ["Python 3.12.3 以上の仮想環境を準備してください。"],
-            sys.version,
-        )
+    # CLI を介さず前処理を呼ぶ場合も、同じ起動環境を検査する。
+    require_cmoc_python()
     for module in ("click", "typer", "jsonschema"):
         try:
             importlib.import_module(module)

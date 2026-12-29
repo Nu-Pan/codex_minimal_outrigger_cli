@@ -203,11 +203,6 @@ def test_run_codex_exec_corrects_schema_output_in_same_session(
         pytest.param(None, "does not exist", id="missing"),
         pytest.param(b"", "is empty", id="empty"),
         pytest.param(b"{", "is not valid JSON", id="malformed"),
-        pytest.param(
-            b"[" * 10000 + b"0" + b"]" * 10000,
-            "is not valid JSON",
-            id="deeply_nested",
-        ),
         pytest.param(b"NaN", "non-standard JSON constant", id="NaN"),
         pytest.param(b"Infinity", "non-standard JSON constant", id="Infinity"),
         pytest.param(
@@ -222,6 +217,20 @@ def test_structured_output_parse_failure_stops_before_schema_and_postcondition(
     expected_error: str,
 ) -> None:
     """不正 JSON の境界値は、CLI を起動せず補正用の診断まで検証する。"""
+    # 通常の構文エラーは実行環境の既定のデコーダーを通す。
+    _assert_parse_failure(tmp_path, output_bytes, expected_error)
+
+
+def test_structured_output_recursion_stops_before_schema_and_postcondition(
+    tmp_path, recursive_json_decoder
+):
+    """再帰上限による解析失敗も、補正対象として診断する。"""
+    # 閉じ括弧まで揃え、構文エラーではなく深さによる失敗を検証する。
+    payload = b"[" * 10_000 + b"0" + b"]" * 10_000
+    _assert_parse_failure(tmp_path, payload, "is not valid JSON")
+
+
+def _assert_parse_failure(tmp_path, output_bytes, expected_error):
     # parse failure の session 再開と log 保存は結合テストに残す。
     output_path = tmp_path / "output.json"
     if output_bytes is not None:
