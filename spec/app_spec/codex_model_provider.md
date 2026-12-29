@@ -9,7 +9,7 @@
 
 通常の agent call は、builder が指定した `AgentCallParameter.agent_call_kind` をそのまま設定取得キーとし、`CmocConfigCodex.agent_calls` の対応する一つの entry から設定を直接取得する。設定キーを builder 関数名から推測しない [DEC-000094]。設定取得の例外は、回復確認時の設定の例外 [SPC-000069] に限定する。取得した設定を二つの agent call で共用する TUI の経路は、TUI 起動時の設定の確定 [SPC-000068] に従う。
 
-- `decision apply` の realization 追従、`realization refactor` の所見調査・修正、feedback の issue remediation は `realization_edit` の設定を共有する。`decision apply` の spec 同期には独立した `spec_edit` を使う [DEC-000022]
+- `decision apply` の realization 追従、`realization refactor` の調査・改善、feedback の issue remediation は `realization_edit` の設定を共有する。`decision apply` の spec 同期には独立した `spec_edit` を使う [DEC-000022]
 - run join と session join の競合解消 call は、共通 request builder が指定する一つの `agent_call_kind` で設定を共有する。run join は workload の自動 join と明示的な `cmoc run join` の両方を含む。共通 builder と各 join の入力は競合解消の呼び出し [DEC-000022] に従う
 - `decision assist` は `build_decision_assist_request`、`decision apply` の形式検証・修正は `build_decision_format_request` の設定を使う。汎用 TUI、feedback normalization、primary report の重要事項確認、および quota availability probe は、それぞれ独立した個別設定を持つ
 - `agent_calls` のキー集合は作業ごとの builder [DEC-000022] が返す `agent_call_kind` の集合と一致させる。共有設定を使う作業ごとに別の entry や上書きを設けない
