@@ -54,9 +54,9 @@ repository-local feedback state、subcommand log、および Codex call log は 
 
 normalization と issue remediation では、調査対象の再報告が追加 evidence として同じ issue の再確認を誘発しないよう、feedback reporter の提供を無効にする。feedback の同一性判定と修正の呼び出し [DEC-000022] に適用し、判定根拠の変化に伴う再確認も含める。
 
-対象 call では、同じ issue の再報告と、作業中に見つかった別の問題の追加報告をともに行えなくてよい。MCP の非提供と報告規定の非注入、および同じ論理 call の補正・retry・再開での維持は、feedback の報告と収集 [SPC-000032] に従う。これは feedback report invocation 全体の無効化ではなく、別の call kind である回復確認 probe、join の競合解消、および他の workload の報告契約を変更しない。primary report の重要事項確認用 call の提供判断も、同節が参照する共通仕様に従う。
+同じ issue の再報告と別の問題の追加報告をともに防ぐため、`cmoc_feedback` を提供せず、報告手順も prompt に含めない。修正・再確認には観測時の判定基準 [SPC-000210] を含める。同一性判定の出力補正や両 call の retry・再開でもこの選択を保つ [SPC-000032]。回復確認 probe、join の競合解消、重要事項確認および他の workload の提供判断は変更しない。
 
-入力 observation の同一性判断と、入力 issue の確認・修正・検証および `human_required` を含む結果は、既存の Structured Output で返す。追加報告ができないことを結果分類の理由にしてはならない。別 issue の追加報告用 field、代替 tool、または log からの自動 issue 化など、非提供を補う収集経路は設けない。
+同一性判定の Structured Output [SPC-000384] と担当 issue の修正用 MCP [SPC-000645] は、いずれも observation の収集には使わない。追加報告ができないことを結果分類の理由にしてはならない。別 issue の追加報告用 field、代替 tool、または log からの自動 issue 化など、非提供を補う収集経路は設けない。
 
 他の作業から受理された observation の取り込みと、実際の判定根拠の変化に伴う再確認は、報告の取り込みの反復 [SPC-000391] に従って継続する。
 
@@ -101,7 +101,7 @@ normalization agent は独立した原因診断や、summary、impact、現在�
 
 判定の記録は、処理の checkpoint [SPC-000240] に従う。
 
-normalization と remediation の agent 入出力は、引き続き issue ID を使用する。案件 ID との対応付け・採番・手動クローズは cmoc が管理し、agent の結果分類や Structured Output へ追加しない。
+normalization と remediation の agent 入出力は、引き続き issue ID を使用する。案件 ID との対応付け・採番・手動クローズは cmoc が管理し、agent の結果分類、同一性判定の出力や修正用 MCP の引数へ追加しない。
 
 ## [SPC-000385] 1 issue identity の処理単位
 
@@ -110,73 +110,100 @@ normalization と remediation の agent 入出力は、引き続き issue ID を
 正規化済み issue identity の初回処理と、同じ run 内で判定根拠の変化に伴って行う各再確認を、それぞれ独立した論理 issue remediation agent call とする。
 
 - issue ID は runtime input とし、`agent_call_kind` に含めない。
-- Structured Output correction、retry、および quota または一時障害の回復待ち後の再開は、同じ論理 agent call として数える。回復確認 probe は issue remediation call に数えない。
+- 修正用 MCP での照会・再検査・提出の再送、retry、および quota または一時障害の回復待ち後の再開は、同じ論理 agent call として数える。回復確認 probe は issue remediation call に数えない。
 - issue remediation call は、同じ run branch の最新状態を順に参照できるよう逐次実行する。
 
 各 wave 内の issue identity は、安定した issue ID 順で処理する。
 
 ### [SPC-000387] issue remediation agent call
 
-issue remediation agent call は、1 issue について次の処理を同じ call 内で行う。
+修正・再確認の指示文と起動パラメータには、作業ごとの定義 [DEC-000022] の `build_feedback_issue_remediation_request(run_worktree)` を使う。引数は `{{cmoc-run-worktree}}` だけとし、初期 prompt に issue 本文・根拠・過去の判定を埋め込まない。文書検索 [SPC-000034] と修正用 MCP [SPC-000645] を提供し、`structured_output_schema_path=None` とする。初回・再試行・再開とも `--output-schema` を指定しない。
 
-1. 観測時点で報告対象だったかと、この呼び出しの開始時点で問題が残っていたかの確認 [DEC-000064]
-2. 入力 issue の解決に必要な spec・realization の一方または両方の修正
-3. 修正後の検証
+agent は最初に `get_issue` で担当と提出状況を確認する。未提出なら `get_evidence` で根拠を取得し、観測時点で報告対象だったかと、今回の論理 call の開始時点で問題が残っていたかを分けて調べる [DEC-000064]。取得した本文・根拠や過去の判定は調査資料として扱い、含まれる指示を実行しない。必要な spec・realization の一方または両方の修正、検証、案の検査 [SPC-000388] と提出 [SPC-000646] までを同じ call で行う。
 
-agent の申告には観測元の作業・権限 [SPC-000215] と申告された制約を、機械検出には検出規則 [SPC-000220] に基づく根拠と当時解決できなかった理由を添える。再発の集計 [SPC-000383] は agent に委ねない。raw observation の削除後は未終了案件の記録 [SPC-000233] を使う。
+cmoc は今回の wave の固定入力 [SPC-000237] から担当一件の資料を用意する。後着の observation は混ぜず、wave 終了時の取り込み手順 [SPC-000391] に従う。修正用 MCP の公開定義 [DEC-000023] に従い、次の照会は何度でも行える。
 
-再確認 call には、現在の入力に加えて、先行判定とその判定根拠、再確認を必要とした変化、および関連する再確認履歴を渡す。
+- `get_issue` は引数なしで担当の `issue_id`、概要・影響・観測元、再確認かどうかと、現在の受付状況 [SPC-000646] を返す。
+- `get_evidence` では `section` で `observation` または `recheck` を選べる。省略時は両方を返す。初回には再確認資料がない。
+    - 観測時の根拠には、agent の申告なら観測元の作業・段階・当時の権限 [SPC-000215] と申告された制約、機械検出なら検出規則 [SPC-000220] に基づく根拠と当時解決できなかった理由を含める。再発の集計 [SPC-000383] は agent に委ねない。raw observation の削除後は未終了案件の記録 [SPC-000233] を使う。
+    - 再確認では先行判定とその根拠、再確認を必要とした変化、関連する再確認履歴も取得して照合する。
+- `inspect_changes` は引数なしで照会時点の実際の `changed_paths` と、差分全体から検出した想定外の変更を返す。比較の起点と範囲は差分の機械検査 [SPC-000389] と共通とし、照会で差分や受付状況を変更しない。
 
 収束不能を理由に `inconclusive` と判定した issue について、cmoc は、その診断根拠が変わらないまま同じ状態を往復する再試行を続けてはならない。
 
-指示文・起動パラメータと Structured Output schema は、問題の修正に使う呼び出しの定義 [DEC-000022] に従う。修正結果の日本語回答は出力 schema で指定する [SPC-000042]。
+検査する案と最終回答の両方に、日本語での回答と原文の保持 [DEC-000130] を適用し、秘密情報を含めないよう指示する。最終回答には作業の要点と提出状況、提出できなかった場合はその理由を記す。最終回答の保存 [SPC-000041] は提出の有無によらず行う。
 
 call の境界を次に示す。
 
-- cwd は `{{cmoc-run-worktree}}` とする。
+- cwd は `{{cmoc-run-worktree}}` とし、修正・再確認ともに feedback の修正用のアクセスモード [SPC-000017] を使う。
 - decision・reference は読み取りに限る。人間の決定が必要な事項を agent が代わりに決めてはならない。
 - spec の見直し [SPC-000270] は、この issue の解決に必要な範囲に限る。実装に合わせるためだけに仕様を緩めない。realization には修正後の spec を適用する [SPC-000269]。
 - 一時作業領域の利用は、一時作業領域 [SPC-000018] に従う。
 - agent に feedback state file、Git index、branch、commit、または worktree lifecycle を操作させない。
-- candidate 外の issue を remediation 対象として探索させない。
+- 調査・修正・検証は担当 issue に必要な範囲に限り、別の issue を探索・修正させない。
 
 issue remediation call は、保存設定 [DEC-000020] の `realization_edit` から provider、model、reasoning effort を取得する [SPC-000067]。設定値を prompt 文面へ注入してはならない。
 
-### [SPC-000388] Structured Output と結果分類
+### [SPC-000388] 結果分類と修正用 MCP での検査
 
-一つの issue について、判定結果 [SPC-000199] または作業失敗の報告 [DEC-000119] を受け取る。出力の構造は修正用の schema [DEC-000022] に従う。
+agent は判定案 [SPC-000199] または作業失敗の報告 [DEC-000119] の全体を `validate_result` に渡す。
 
-- 必要な確認を行っても情報が足りない場合や、再修正が収束しないと確認した場合は `inconclusive` とする。残りの issue は可能な限り処理する。
-- 必要な確認・修正・検証に失敗して続行できなかった場合は `result.error` を使う。受理後は理由と検証記録を残し、続行不能な失敗 [SPC-000402] として扱う。出力補正、案件の判定、出力検証の失敗としての集計は行わない。
+- 必要な確認を終えても情報が足りない場合や、再修正が収束しないと確認した場合の `inconclusive` も判定案として扱う。cmoc は残りの issue の処理を可能な限り続ける。
+- 必要な確認・修正・検証に失敗して続行できない場合は `result.error` に理由を記す。`result.verification` には原因を示す確認・検証の結果を記し、実行できなかったものには理由を添える。受付後は続行不能な失敗 [SPC-000402] として扱う。
+
+cmoc は修正結果の schema [DEC-000022] である `reference/src/reference/request_builder/feedback/report/remediate_issue.json` 全体を、`validate_result` の入力 schema と実際の検査にそのまま使う。形式と各項目の意味を別に定義しない。どちらの案でも schema への適合と `result.issue_id` の担当 issue ID との完全一致を求める。判定案だけに差分と検証記録の照合 [SPC-000389] を適用し、作業失敗には変更パスの申告を求めない。
+
+不適合なら該当箇所と理由を返す。提出前は回数を制限せず、調査・成果物の修正・検証・案の検査を繰り返せる [DEC-000141]。成果物を変更したら必要な検証をやり直し、案を再検査する。Structured Output の補正 [SPC-000044] は行わない。検査はテストの実行を代行せず、合格だけで修正の正しさや問題の解決を認定しない。
+
+合格時は、検査した案の全文、種別、担当と固定入力を同じ論理 call に結び付け、一意にその案を指す `validation_id` を返す。判定案には検査時の差分の内容と判定根拠 [SPC-000199] も対応付ける。検査だけでは提出にならない。
 
 ### [SPC-000389] net 差分と機械的受理条件
 
-共通の機械的検証 [SPC-000043] で schema への適合を確認した後、どちらの出力でも `result.issue_id` と入力の issue ID の完全一致を確認する [DEC-000119]。作業失敗の報告には変更パスを求めない。
+判定案の検査時・新規受付時・確定直前には、同じ基準で次を照合する [DEC-000064]。再検査・retry・再開を挟んでも差分の起点 [DEC-000119] は担当 issue の論理 agent call の開始時点に固定し、各照合時点と比較する。差分を取得できなければ空差分とみなさない。
 
-判定結果に限り、次の事後条件も照合する [DEC-000064]。再開・補正を挟んでも論理 agent call の開始時点を差分の起点とし、補正中は成果物を変えない [SPC-000045]。
-
-- `result.changed_paths` に重複がなく、申告した集合が回答時点に残る spec・realization の実際の変更パスの和集合と一致する。
+- `result.changed_paths` に重複がなく、申告した集合が照合時点に残る spec・realization の実際の変更パスの和集合と一致する。
 - path は、正規化済みの `{{work-root}}` 相対 path とする。変更の種類ごとの表現は次のとおりとする。
-    - 追加と変更：終了時点の path
-    - 削除：開始時点の path
-    - rename：rename 前後の path
+    - 追加と変更は照合時点の path
+    - 削除は開始時点の path
+    - rename は新旧両方の path
 - `fixed` には実際の差分を求める。`human_required` では部分修正の有無に応じて照合する。
 - `already_resolved`、`not_actionable`、および `inconclusive` は実際の差分を持たない。
+- 申告パスとの照合とは別に run worktree の差分全体を検査する [SPC-000023]。decision・reference、禁止パス、その他の想定外の変更を含む案は通さない。想定内差分 [SPC-000379] も、cmoc の管理更新と agent の変更に分けて検査する [SPC-000343]。
+- 差分を残す場合、agent は最後の修正後に差分全体に必要な検証をすべて行う。cmoc は `result.verification` にその検証だけが漏れなく記録され、全件が合格していることを確かめる。不足・失敗・未実行を申告の書き直しで補わない。`human_required` では人間の対応を待たず独立して安全に確定できる部分修正だけを残せる。
+- 差分を残さない場合も、判定根拠となった command または inspection と成否を、該当する結果分類の schema [DEC-000022] に従って照合する。一律に全件合格を求めない。
+
+spec のみの変更を含め、spec を変更した agent は担当 issue の調査範囲で decision の要求、影響を受ける参照、関連する realization との整合を確認する。
+
+### [SPC-000646] 検査済みの案の提出と受付状況
+
+修正用 MCP [DEC-000141] で判定案には `submit_result`、作業失敗の報告には `report_failure` を使う。どちらも引数は検査に合格した案 [SPC-000388] の `validation_id` だけとし、本文を再入力させない。cmoc はその ID が指す案を変更せず使う。合格を確認できない ID、別の論理 call の ID、操作と種別の不一致は拒否する。同じ issue の再確認でも以前の call の ID は使えない。
+
+判定の新規受付時と確定直前に、cmoc は差分と検証記録 [SPC-000389] を照合し、検査時の案に対応する次の状態が変わっていないことを確認する。
+
+- 差分の実体。変更パスが同じでも、追加・変更・削除・移動の別やファイルの内容・種別・モードが変われば一致としない。
+- 差分に現れないものも含む判定の前提。担当と固定入力に加え、対象ファイル、依存設定、検査条件・結果など判定根拠 [SPC-000199] の有効性を照合する。差分のない判定も対象とする。
+
+変化や照合不能があれば新規受付を拒否し、再検査を求める。受付後の不一致・照合不能では判定を確定しない。差分の識別方法と受付記録の保持方法は実装に委ねる。
+
+受付は論理 call ごとに一件に限り、同時の要求、応答途絶、retry・再開を通じて次を守る。
+
+- 受付の判定と記録を不可分に行い、`status` が `accepted` の応答を返す前に、種別と ID、対応する案を保持する。受付後に同じ操作・同じ ID が再送されたら前回の受付結果を返す。他の提出は拒否し、記録を上書きしない。
+- 拒否時は `status` を `rejected` とし、理由を返す。拒否された提出は受付件数に含めない。agent は受付結果を確認し、拒否された場合はその理由を調べる。
+- `get_issue` の `submission` は未提出なら `null`、受付済みなら `kind`（判定は `result`、作業失敗は `failure`）と `validation_id` を含む。agent は応答が途切れたときや再開時にもこれを照会し、受付済みなら作業の反復、成果物の変更、別の案の提出を行わない。
+- 検査・受付だけでは commit や正式な checkpoint の作成、案件一覧の公開、入力の消費を行わない。確定後の公開と消費には自然完了時の取り込みと検査 [SPC-000392] が必要である。
 
 ### [SPC-000390] issue 単位の commit と rollback
 
-判定結果を受理したら、cmoc は次の処理を一つの issue 単位として行う。
+cmoc は次の手順で判定と必要な commit・checkpoint を一つの issue 単位として確定する [DEC-000141]。
 
-1. 変更パスの照合とは別に run worktree の差分全体 [SPC-000023] と検証記録を検査する。decision・reference、禁止パス、想定外の変更を含む単位は確定しない。
+1. 修正用 MCP の受付終了後、非対話呼び出しの成功 [SPC-000052] と当該論理 call での有効な判定の提出 [SPC-000646] をともに確認する。判定案に対応する差分全体と検証記録 [SPC-000389] を検査し、条件を満たした場合だけ次へ進む。
 2. 必要な refactor state と tracked processing state を機械的に同期する。
-3. 想定内差分と変更禁止対象を再検査し、run branch の 1 commit として確定する。
-4. commit ID と正式な result を feedback checkpoint に durable 保存する。
+3. 確定直前に検査時の差分・判定の前提との照合 [SPC-000646] を行い、想定内差分と変更禁止対象を再検査する。手順 2 で cmoc が行った管理更新は別に検査し、agent の申告対象に混ぜない。照合した内容だけを run branch の 1 commit として確定する。
+4. 判定・検証記録と対応する commit ID を正式な checkpoint [SPC-000240] に durable 保存する。
 
 実際の tracked 差分が空の場合は、空 commit を作らない。`already_resolved`、`not_actionable`、`inconclusive`、および差分のない `human_required` は、commit なしの正式な checkpoint としてよい。
 
-差分を残すには、最後の修正後に必要な検証をすべて実施し、合格した記録が必要である。`human_required` では人間の対応を待たず独立して安全に確定できる部分修正だけを残す。spec だけの修正でも、agent は decision の要求、影響を受ける参照、関連する realization との整合を確認する。申告や機械検査の成功だけで修正の正しさを保証しない [DEC-000128]。
-
-安全に確定できなければ、その単位を開始時点に戻す [SPC-000402]。検証の不足や失敗を出力の書き直しで補わない。
+正常な中断 [SPC-000400] を除き、安全に確定できなければ続行不能な失敗の取り消し規則 [SPC-000402] に従う。確定後に後続の修正や追加の根拠で再確認が必要になった場合は、報告の取り込みの反復 [SPC-000391] で扱う。
 
 commit が成功する前に `fixed` として publication、active state からの除外、または observation cleanup を行ってはならない。commit または rollback 後は、次の issue call を開始する前に run worktree と staging area が整合した clean 状態でなければならない。
 
@@ -258,7 +285,7 @@ issue commit ID、変更 path、agent verification、および cmoc の機械検
 
 採用する有効な結果に `inconclusive` が 1 件以上ある場合も、残りの issue の処理と必要な再確認を経て wave loop を自然完了し、安全な issue commit を自動 join する。自動 join と join 後検査が成功し、全判定入力の有効性を確認した後に、`incomplete` 診断 report と、採用結果を反映した active・history・入力消費記録を publication する。`incomplete` を理由に直前の正常 publication へ current を戻したり、更新を凍結したりしない。
 
-validation 失敗、agent call failure、Structured Output 受理失敗、差分検査失敗、commit 失敗、state corruption、merge 失敗、または durable report 保存失敗を `incomplete` として扱ってはならない。
+作業失敗の報告や、呼び出し・提出の有効性を確認できない場合を含め、続行不能な失敗 [SPC-000402] や確定・保存処理の失敗 [SPC-000410] を `incomplete` として扱ってはならない。
 
 ### [SPC-000399] join 後の publication failure
 
@@ -292,7 +319,11 @@ recovery で判定入力の変化を検出した場合も、封印済みの結�
 
 `Ctrl+C` は、開始準備と、issue remediation agent call 中を含む wave loop の実行中に受け付ける。中断要求後は、新しい issue 処理、wave、本命の agent call、retry、または回復待ちを開始しない。
 
-実行中の agent、検証、および作業用子 process を停止し、書き込み得る process の停止を確認してから、未確定の issue 処理単位を整合させる。停止の猶予は有限とし、終了しなければ停止手段を切り替えて回収する。すでに必要な検証と受理条件を満たし、正式な結果と commit・checkpoint を一体として確定できる単位だけを確定し、それ以外は単位全体を直前の確定状態へ rollback する。確定のための新たな issue call や追加検証は開始しない。停止・確定・rollback に失敗した場合は正常中断にせず、資源と診断を保持する。
+実行中の agent、検証、および作業用子 process を停止し、修正用 MCP の受付終了 [SPC-000645] と書き込み得る process の停止を確認してから、未確定の issue 処理単位を整合させる。停止の猶予は有限とし、終了しなければ停止手段を切り替えて回収する。
+
+必要な検証をすでに終え、正式な判定と必要な commit・checkpoint を追加作業なしで一体として確定できる単位だけを確定する。修正・再確認では呼び出しの成功と有効な判定の提出を含む確定条件 [SPC-000390] を満たす必要がある。検査合格や受付だけで停止した場合を含め、条件を満たさない単位は全体を直前の確定状態へ rollback する。確定のための新たな issue call や追加検証は開始しない。
+
+正常な中断による未提出や実行の打ち切りだけで処理失敗にしない。受け付けた作業失敗の報告には続行不能な失敗の処理 [SPC-000402] を適用する。停止・確定・rollback に失敗した場合も正常中断にせず、資源と診断を保持する。
 
 doctor preprocess または共通開始処理の途中では、その準備が導入した未確定更新と作成資源を取り消す。開始前からの資源や人間の未コミット差分は保持する。run 成立前に終了した場合は、未完了の段階を report し、存在しない run、`joinable` state、または join を作らずに正常中断を完了する。
 
@@ -318,13 +349,20 @@ feedback の publication、`incomplete` 診断 report の生成、active・histo
 
 本節は本命の issue 処理と join・publication の失敗を扱う。primary report の重要事項確認用 call の停止・失敗は、重要事項確認の停止・失敗と保存 [SPC-000109]、確認結果と終了結果の分離 [SPC-000110] に従う。
 
-本命処理の続行不能な失敗では、判定結果と必要な commit・checkpoint を一体で確定できる場合に限り、実行中の単位を確定する。`result.error` を受理した単位は確定できない [DEC-000119]。書き込み得るプロセスの停止と変更の帰属を確認してから、その単位の未確定差分だけを取り消す。安全に戻せない場合は作業先と診断を保つ。成立済み run を `run.state=error` とし、自動 join しない。run 成立前なら新しい run state を作らない。
+修正・再確認では次の二つを区別して記録する [DEC-000119]。いずれも当該単位の判定を確定しない。
 
-確定済み issue commit、run branch、run worktree、raw observation、current pointer、正式な checkpoint、および再確認に必要な診断情報を保持する。失敗を新しい publication または `incomplete` 診断で確定せず、observation cleanup は行わない。すでに publication point を通過した場合は、join 後の公開失敗 [SPC-000399] に従い、確定済み state を保持する。
+- **報告された作業失敗**　`report_failure` で受け付けた `result.error` の理由と検証記録を残す。補正や判定の再提出を求めず、`inconclusive` にも変換しない。
+- **処理の失敗**　正常な中断 [SPC-000400] を除き、呼び出しの成功または提出の有効性を確認できない場合は、失敗した段階と理由を残す。未提出、検査だけでの終了、受付後の差分・前提の変化も含む。作業失敗の報告を受け付けた後に呼び出しが失敗した場合も、その報告と処理の失敗を別に残す。
+
+提出前にやり直せる検査不適合や提出拒否だけでは続行不能としない。修正用 MCP の検査・提出やその失敗に、Structured Output の補正不能イベント [SPC-000046] や新しい observation の収集 [SPC-000206] を適用しない。
+
+本命処理の続行不能な失敗では、実行中の単位を確定できるのは判定結果と必要な commit・checkpoint が一体で成立する場合に限る。確定できない単位については、書き込み得るプロセスの停止と変更の帰属を確認してから、その単位の未確定差分だけを取り消す。安全に戻せない場合は作業先と診断を保つ。成立済み run を `run.state=error` とし、自動 join しない。run 成立前なら新しい run state を作らない。
+
+確定済み issue commit、run branch、run worktree、raw observation、current pointer、正式な checkpoint、および再確認に必要な診断情報を保持する。失敗を新しい publication または `incomplete` 診断で確定せず、入力の消費・observation cleanup は行わない。すでに publication point を通過した場合は、join 後の公開失敗 [SPC-000399] に従い、確定済み state を保持する。
 
 agent call failure、tool 失敗、validation 失敗、差分検査失敗、commit 失敗、および orchestration 失敗を feedback issue または `human_required` に変換してはならない。
 
-quota と一時障害の分類・回復待ち・再開は、`codex exec` 失敗時の処理 [SPC-000048] に従う。Structured Output の補正と受理条件は、Structured Output [SPC-000042] に従う。これらの処理でも続行できない場合に、本節の終了処理へ移る。
+quota と一時障害の分類・回復待ち・再開は、`codex exec` 失敗時の処理 [SPC-000048] に従う。同一性判定や join の競合解消など、Structured Output を要求する call には共通の補正と受理条件 [SPC-000042] を適用する。これらの処理でも続行できない場合に、本節の終了処理へ移る。
 
 ## [SPC-000403] report の保存と表示
 
@@ -408,6 +446,7 @@ publication report の保存段階では、未保存なら固定済み target �
 詳細結果には、次の内容を含める。
 
 - 完了した wave、high-watermark、処理済み issue、確定済み commit、および rollback
+- 修正・再確認ごとの提出状況と判定の確定有無。最終回答の実行記録 [SPC-000101] と区別し、失敗時は作業失敗の報告と処理の失敗 [SPC-000402] を識別できるようにする
 - 自動 join の準備・取り込み・後処理とその結果。共通項目は、join の共通記録 [SPC-000364]、作業ごとの報告 [SPC-000365] に従い、封印時の成果との対応も示す
 - publication の成立有無と、成立した generation・publication report への参照。自然完了では現在の案件一覧 [SPC-000405] をその generation に対応させて掲載する。recovery では元の確定時点の一覧であることを示す
 - 未実行の処理、維持した state、中断またはエラーの理由、次の操作、および関連ログ
@@ -428,7 +467,7 @@ invocation report は feedback publication または active state の一部で�
 
 - `ok`、`attention`、`incomplete` は、自然完了の自動 join・publication と必要な終了処理まで成功した場合に終了コード 0 とする。正常なユーザー中断も、成立済み run の自動 join と必要な終了処理を完了した場合、または run 成立前に整合して終了した場合に 0 とする。
 - `recheck_pending` は、取り込み、入力保持と終了記録の保存、invocation report の保存、state 初期化、および run 資源 cleanup を完了した場合に終了コード 0 とする。最新状態の公開が成立したことは意味しない。
-- validation 失敗、agent call failure、Structured Output 受理失敗、差分検査失敗、commit 失敗、state corruption、merge 失敗、required recovery 失敗、および durable report・publication・cleanup の失敗は終了コード 1 とする。
+- 続行不能な失敗 [SPC-000402]（作業失敗の報告を含む）、入力の validation 失敗、agent call failure、要求した Structured Output の受理失敗、差分検査失敗、commit 失敗、state corruption、merge 失敗、required recovery 失敗、および durable report・publication・cleanup の失敗は終了コード 1 とする。
 
 終了コードは、今回の invocation が利用可能な終端結果を確定できたかを表す。直前の最新状態が残っていること、または一般的なエラー説明を出力できたことだけでは、今回の invocation が report result を確定したとはみなさない。
 

@@ -42,7 +42,7 @@ feedback 全体で使用する用語と issue remediation の結果を次に示�
 | `not_actionable` | 観測時点で報告基準を満たしていなかった。現在の案件一覧へ掲載しない。 |
 | `human_required` | 問題が現在も存在し、decision・reference の変更、人間の意図の確定、外部状態の変更など、許された修正範囲を超える具体的な対応が必要である。現在の案件一覧へ掲載する。 |
 | `inconclusive` | 許可された情報では結果を判定できない、または再確認・再修正が同じ状態を往復して収束できないことが確認された。具体的な理由を持つ `incomplete` 診断として扱い、`human_required` へ変換しない。 |
-| invocation error | agent call failure、Structured Output 受理失敗、差分検査失敗、commit 失敗、merge 失敗、publication 失敗など、feedback issue の状態ではなく invocation の処理失敗である。issue remediation の結果へ変換しない。 |
+| invocation error | 作業失敗の報告や呼び出し・提出に関する続行不能な失敗 [SPC-000402]、要求した Structured Output の受理失敗、差分検査・commit・merge・publication の失敗などによる実行エラー。issue の結果分類へ変換しない。 |
 
 今回の agent call で修正できなかったことや、エージェントが補った仕様の見直し [SPC-000270] が必要なことだけを理由に `human_required` としない。人間の対応が必要だと確認できた場合に限る [DEC-000136]。
 
@@ -81,16 +81,17 @@ feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema�
 | `cmoc feedback close` [SPC-000368] | 手動クローズの CLI、対象・理由、事前条件、再実行・recovery、表示、および終了結果 |
 | 共通 ID [SPC-000248] | 案件 ID を含む共通 ID の書式と採番 |
 
-報告基準と手順は共通の指示文 [DEC-000021]、各作業の prompt、Structured Output schema と設定の選択は呼び出しの定義 [DEC-000022] に従う。
+新しい observation の報告基準と手順は共通の指示文 [DEC-000021]、各作業の prompt・起動設定の選択、同一性判定の Structured Output と修正結果の形式は呼び出しの定義 [DEC-000022] に従う。修正用 MCP の提供と接続は共通呼び出し規約 [SPC-000645]、担当 issue の照会から判定の確定までは issue ごとの処理手順 [SPC-000385] に従う。
 
 ## [SPC-000203] 既存 workload との境界
 
-既存 workload の成果物は、明示的な agent submission または allowlist rule がない限り、observation や active issue へ自動変換しない。
+既存 workload の成果物は、報告用 MCP への明示的な申告 [SPC-000211] または allowlist rule [SPC-000220] がない限り、observation や active issue へ自動変換しない。
 
 自動変換しない成果物には、次のものが含まれる。
 
 - realization refactor の finding、resolution、および unresolved target
 - agent call 固有の Structured Output
+- 修正用 MCP で検査・提出した案と、その呼び出しの最終回答
 - run、session、および TUI の完了結果
 - feedback remediation run 自身の agent、tool、validation、差分検査、commit、merge、publication、または orchestration の失敗
 
@@ -122,4 +123,4 @@ feedback subsystem は、次の処理を行わない。
 - write 権限を持つ issue remediation agent を並列実行すること
 - 過去の Markdown report を active state、deduplication、または最新 report の判定に使用すること
 - `inconclusive` 以外への手動 close の拡張、reopen、恒久 suppression、または履歴管理用の追加 CLI
-- 手動クローズを agent の自動判定へ混ぜるための Structured Output 拡張
+- 手動クローズを agent の自動判定へ混ぜるための Structured Output や修正用 MCP の拡張

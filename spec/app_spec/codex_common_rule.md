@@ -321,6 +321,15 @@ prompt の確定前後に行う処理は、次のように区別する。
 - 通常の `cmoc_feedback.submit_observation` は、human approval、auto-review、または command sandbox escalation を要求せずに実行できるよう設定する
 - reporter と collector の残りの lifecycle、および意図的な非提供と利用不能な障害の扱いは、エージェントによる問題の報告 [SPC-000207]、報告の収集と転送 [SPC-000214]、ログの機械検出規則 [SPC-000220] を正本とする
 
+## [SPC-000645] feedback 修正用 MCP の接続
+
+作業ごとの builder [DEC-000022] が選ぶ `AgentCallParameter.enable_feedback_remediation_mcp` [DEC-000020] は既定で `False` とし、issue の修正・再確認 [SPC-000387] だけで有効にする。新しい observation の報告 [SPC-000032] とは独立した指定である。`realization_edit` の設定の共有や、同じ `feedback report` 内の処理であることを理由に他の call へ提供しない。
+
+- 起動管理側は、修正用 MCP の公開定義 [DEC-000023] にある `reference/src/reference/mcp/feedback/remediation.py` の `REMEDIATION_MCP_SERVER`、`RemediationTool`、`build_remediation_tools` を直接使う。`cmoc_feedback_remediation` の `tools/list` に同関数が返す 6 操作だけを公開し、説明・引数の検査・結果の意味をこの定義に合わせる。prompt の操作名と同じ定義を使う。
+- Codex process ごとに起動引数で設定を上書きし [SPC-000011]、有効な場合だけ専用のローカル stdio MCP を接続する。同名の外部設定による接続先・作業先・公開 tool の差し替えや、無効な call での提供を防ぐ [DEC-000072]。読み書きの責任分界 [SPC-000021] を保つ。
+- cmoc は論理 agent call [SPC-000003] に担当 issue、判定用の固定入力、run worktree と差分の起点を結び付ける [DEC-000141]。接続には起動管理側からその対応を渡し、tool 引数や agent の申告で切り替えさせない。対象を特定できない接続には照会・検査・提出を許さない。
+- 各 process の終了時にその接続の受付を止め、処理中の提出の受付有無を確定して接続を閉じる。retry・回復後の再開では新しい接続から同じ論理 call の入力・検査済みの案・受付記録 [SPC-000646] を使う。終了した接続からの操作や別の論理 call への引継ぎは許さない。
+
 ## [SPC-000033] editor input handoff MCP
 
 editor input handoff の提供対象、利用条件、および agent の責務は、依頼の引き渡しの概要 [SPC-000168]、引き渡し時のエージェントの責務と権限 [SPC-000182] を正本とする。
@@ -356,7 +365,7 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 - 起動管理側は、検索の診断記録を呼出し元のサブコマンドログへ届け、実行 ID・Codex call・対象 work-root と対応付ける信頼された context を供給する。context は MCP 引数や agent の申告から決めない。記録と相関の要件は、索引同期の診断記録 [SPC-000119] に従う。
 - server namespace と公開 tool の正確な名前は、検索 tool の公開定義 [DEC-000023] の `SEARCH_MCP_SERVER` と `SEARCH_TOOL_NAME` を使う。この namespace の user/project 設定に依存せず、別 server・tool・work-root への差替えを許さない。無効な call では同名の外部設定を残して検索を提供してはならない。
 - 通常の検索 tool は human approval、auto-review、command escalation を要求せず利用できるよう設定する。これは sandbox、permission profile、network access、file access mode の拡張を意味しない。
-- `$CODEX_HOME/config.toml` を書き換えない。同じ呼び出しで有効な feedback・handoff・decision 形式検証 MCP の設定と接続を保持して共存させ、検索設定の注入で上書き・無効化しない。
+- `$CODEX_HOME/config.toml` を書き換えない。同じ呼び出しで有効な feedback reporter・feedback 修正用 MCP [SPC-000645]・handoff・decision 形式検証 MCP の設定と接続を保持して共存させ、検索設定の注入で上書き・無効化しない。
 - Codex process の終了時は起動管理側が接続を閉じ、検索側の子 process 回収まで確認する。TUI と `codex exec` のどちらにも同じ接続境界を適用する。
 
 ## [SPC-000035] Codex CLI 呼び出し情報の保存
