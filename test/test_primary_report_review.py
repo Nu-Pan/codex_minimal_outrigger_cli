@@ -18,6 +18,7 @@ from _codex_support import (
 )
 from _command_support import write_python_executable
 from _report_support import assert_report_layout, report_metadata, report_section
+from _request_builder_support import objective_sections
 
 import commons.runtime_cli as runtime_cli
 import commons.runtime_codex_exec as exec_module
@@ -124,7 +125,14 @@ def test_review_accepts_schema_results_and_preserves_frozen_full_input(
     assert len(calls) == 1  # 正式な incomplete 自体は補正・再試行の理由にしない。
     frozen = next((root / ".cmoc/gu/log/codex").glob("*/*review*.md"))
     assert frozen.read_text() == source
-    assert str(frozen) in calls[0]["prompt"]
+    # 冒頭では確認対象を参照し、固定済みのパスは判断基準の後にだけ渡す。
+    fixed, dynamic = calls[0]["prompt"].split("# 確認対象 report のパス\n")
+    objective = objective_sections(fixed)
+    assert "指定された report の全文" in objective["task"]
+    assert "全文の確認が終わらなかった場合を区別" in objective["goal"]
+    assert "「確認対象 report のパス」が指すファイルの本文だけ" in objective["scope"]
+    assert "# 全文の読み取りと判断の基準" in fixed
+    assert str(frozen) not in fixed and str(frozen) in dynamic
     assert calls[0]["cwd"] == root
     assert "resume" not in calls[0]["argv"]
     assert "--output-schema" in calls[0]["argv"]

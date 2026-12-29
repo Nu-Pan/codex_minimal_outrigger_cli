@@ -39,7 +39,7 @@ import reference.other.path_model as path_model_module
 from _cli_support import runner, seed_search_config, terminal_primary_report
 from _git_support import SESSION_ID, current_branch, make_repo, run_git
 from _report_support import assert_report_layout, report_metadata, report_section
-from _request_builder_support import reference_schema_path
+from _request_builder_support import objective_sections, reference_schema_path
 from markdown_it import MarkdownIt
 from reference.other.struct_doc import render_sd_node_as_markdown
 from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
@@ -843,9 +843,22 @@ def test_feedback_prompts_preserve_unicode_line_separators_in_json(
     remediate = _build_canonical_remediate_parameter(issue, feedback_prompt_directory)
 
     assert normalize.prompt is not None and remediate.prompt is not None
-    assert f"```json\n{observation}\n```" in normalize.prompt
-    assert f"```json\n{known_issues}\n```" in normalize.prompt
-    assert f"```json\n{issue}\n```" in remediate.prompt
+    # 前半には参照だけを置き、後半の入力ブロック内で JSON の値をそのまま保つ。
+    fixed, inputs = normalize.prompt.split('<cmoc_block id="query_observation">')
+    query, candidates = inputs.split('<cmoc_block id="known_issue">')
+    task = objective_sections(fixed)["task"]
+    assert '<cmoc_ref target="query_observation"/>' in task
+    assert '<cmoc_ref target="known_issue"/>' in task
+    assert "# 同一性の判断" in fixed
+    assert observation not in fixed and known_issues not in fixed
+    assert f"```json\n{observation}\n```" in query
+    assert f"```json\n{known_issues}\n```" in candidates
+
+    fixed, inputs = remediate.prompt.split("# 正規化済み feedback issue\n")
+    assert "「正規化済み feedback issue」" in objective_sections(fixed)["task"]
+    assert "# 作業結果の報告" in fixed
+    assert issue not in fixed
+    assert f"```json\n{issue}\n```" in inputs
 
 
 def test_feedback_normalization_limits_identity_to_supplied_candidates(
@@ -860,7 +873,9 @@ def test_feedback_normalization_limits_identity_to_supplied_candidates(
     assert not request.enable_feedback_reporting
     prompt = request.prompt
     assert prompt is not None
-    assert "比較対象は提示された既存候補だけ" in prompt
+    scope = objective_sections(prompt)["scope"]
+    assert "提示された既存候補との同一性に限る" in scope
+    assert "候補外の issue は探索しない" in scope
     assert "重複判定ヒントを同一性の根拠に使わない" in prompt
     assert "`existing_issue_id` をその候補の issue ID と完全一致" in prompt
     assert "cmoc_feedback.submit_observation" not in prompt
@@ -1010,8 +1025,11 @@ def test_feedback_remediate_builder_disables_reporting(
     assert prompt.count(render_sd_node_as_markdown(build_feedback_criteria())) == 1
     assert "満たしていなかった場合は `not_actionable`" in prompt
     assert "すでに解消していた場合は `already_resolved`" in prompt
-    assert "観測時点で報告対象であり、現在も残っている問題だけを修正対象" in prompt
-    scope = prompt.split("# scope\n", 1)[1].split("</cmoc_block>", 1)[0]
+    scope = objective_sections(prompt)["scope"]
+    assert (
+        "修正対象は、観測時点で報告対象であり、今回の作業開始時点でも残っていた問題に限る"
+        in scope
+    )
     assert "別の issue を探したり修正したりしない" in scope
     assert (
         "入力 issue の解消手段は、spec file と realization file の編集に限る" in scope

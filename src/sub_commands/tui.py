@@ -1,6 +1,6 @@
 """個別の作業を依頼する汎用の対話を開始する。"""
 
-from reference.request_builder.tui.launch_tui import build_tui_request
+from reference.request_builder.tui.build_request import build_tui_request
 
 from commons.runtime_tui_input import run_editor_tui
 

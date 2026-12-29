@@ -21,11 +21,11 @@ from reference.request_builder.common.primary_report_review import (
 from reference.request_builder.common.quota_probe import (
     build_quota_availability_probe_request,
 )
-from reference.request_builder.decision.apply.launch_exec import (
+from reference.request_builder.decision.apply.build_request import (
     build_decision_apply_realization_request,
     build_decision_apply_spec_request,
 )
-from reference.request_builder.decision.assist.launch_tui import (
+from reference.request_builder.decision.assist.build_request import (
     build_decision_assist_request,
 )
 from reference.request_builder.decision.format import build_decision_format_request
@@ -44,7 +44,7 @@ from reference.request_builder.run.join.conflict_resolution import (
 from reference.request_builder.session.join.conflict_resolution import (
     build_session_join_conflict_resolution_request,
 )
-from reference.request_builder.tui.launch_tui import build_tui_request
+from reference.request_builder.tui.build_request import build_tui_request
 
 from commons.runtime_codex_exec import run_codex_exec
 from commons.runtime_config import config_from_dict, config_to_dict

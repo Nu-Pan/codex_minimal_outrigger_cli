@@ -145,8 +145,8 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
 
     根拠: {{work-root}}/spec/app_spec/prompt_editor_input.md
     {{work-root}}/reference/src/reference/request_builder/decision/format.py
-    {{work-root}}/reference/src/reference/request_builder/decision/apply/launch_exec.py
-    {{work-root}}/reference/src/reference/request_builder/decision/assist/launch_tui.py の build_decision_assist_request
+    {{work-root}}/reference/src/reference/request_builder/decision/apply/build_request.py
+    {{work-root}}/reference/src/reference/request_builder/decision/assist/build_request.py の build_decision_assist_request
     """
     target = _packaged_layout(
         packaged_sources, tmp_path, "basic", "commons", "reference"
@@ -170,7 +170,7 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
             "import reference.other.path_model as path_model; "
             "path_model._resolve_git_worktree_roots = "
             "lambda start_path=None: (Path.cwd(), Path.cwd()); "
-            "from reference.request_builder.decision.apply.launch_exec import "
+            "from reference.request_builder.decision.apply.build_request import "
             "build_decision_apply_spec_request, "
             "build_decision_apply_realization_request; "
             "import json; "
@@ -189,7 +189,7 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
             "assert f'{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}' "
             "in decision_format.prompt; "
             "path_model._resolve_git_worktree_roots = lambda start_path=None: (Path.cwd(), Path.cwd()); "
-            "from reference.request_builder.decision.assist.launch_tui import "
+            "from reference.request_builder.decision.assist.build_request import "
             "build_decision_assist_request as build_assist; "
             "assist = build_assist('investigate decision'); "
             "assert assist.file_access_mode.value == 'decision_assist'; "

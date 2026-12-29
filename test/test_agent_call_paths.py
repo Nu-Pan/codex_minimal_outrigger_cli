@@ -21,11 +21,11 @@ from reference.request_builder.basic import AgentCallParameter, TuiResumeTarget
 from reference.request_builder.common.primary_report_review import (
     build_primary_report_review_request,
 )
-from reference.request_builder.decision.apply.launch_exec import (
+from reference.request_builder.decision.apply.build_request import (
     build_decision_apply_realization_request,
     build_decision_apply_spec_request,
 )
-from reference.request_builder.decision.assist.launch_tui import (
+from reference.request_builder.decision.assist.build_request import (
     build_decision_assist_request,
 )
 from reference.request_builder.decision.format import build_decision_format_request
@@ -44,7 +44,7 @@ from reference.request_builder.run.join.conflict_resolution import (
 from reference.request_builder.session.join.conflict_resolution import (
     build_session_join_conflict_resolution_request,
 )
-from reference.request_builder.tui.launch_tui import build_tui_request
+from reference.request_builder.tui.build_request import build_tui_request
 
 
 def _add_run(main: Path) -> Path:
@@ -185,7 +185,7 @@ def test_run_never_falls_back_to_a_different_worktree(
         assert resolve_work_root(run) == sibling
 
     monkeypatch.setattr(
-        "reference.request_builder.decision.apply.launch_exec.build_complete_prompt",
+        "reference.request_builder.decision.apply.build_request.build_complete_prompt",
         lambda **_kwargs: pytest.fail("作業先を検証する前に prompt を構築した"),
     )
     with pytest.raises(ValueError) as error:

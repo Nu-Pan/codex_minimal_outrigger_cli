@@ -19,12 +19,15 @@ from reference.request_builder.basic import FileAccessMode
 def test_fundamental_policy_is_always_included_once(
     cli_repository: Path, cmoc_basic_instruction: bool, mode: FileAccessMode
 ) -> None:
-    """基本説明やファイルアクセス規定の有無を問わず、二つの規定を一度だけ渡す。"""
+    """基本説明の有無やアクセスモードを問わず、二つの規定を一度だけ渡す。"""
+    # 共通の規定は基本説明の選択に依存しない。
     prompt = build_complete_prompt(
+        context="応答を確認する。",
         task="短い応答を返すこと",
+        goal="疎通を判断できること",
         file_access_mode=mode,
         path_context=AgentCallPathContext(agent_call_cwd=cli_repository),
-        cmoc_basic_instruction=cmoc_basic_instruction,
+        include_cmoc_basic_instruction=cmoc_basic_instruction,
     )
     (header,) = [
         node
@@ -37,6 +40,7 @@ def test_fundamental_policy_is_always_included_once(
     assert isinstance(skills, SDPolicy)
     assert isinstance(sandbox, SDPolicy)
     rendered = render_sd_node_as_markdown(*prompt)
+    assert rendered.count(f"# file access policy ({mode.value})\n") == 1
     assert rendered.count("# fundamental policy\n") == 1
     assert rendered.count("作業指示とスキルの扱い") == 1
     assert rendered.count("コマンド単位の sandbox 外実行") == 1

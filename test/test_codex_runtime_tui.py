@@ -26,12 +26,13 @@ from _codex_support import (
 from _command_support import write_python_executable
 from _git_support import run_git
 from _handoff_support import handoff_input
+from _request_builder_support import objective_sections
 from reference.other.cmoc_config import CodexCallConfig
 from reference.other.struct_doc import SDHeader
-from reference.request_builder.decision.assist.launch_tui import (
+from reference.request_builder.decision.assist.build_request import (
     build_decision_assist_request,
 )
-from reference.request_builder.tui.launch_tui import build_tui_request
+from reference.request_builder.tui.build_request import build_tui_request
 
 import commons.runtime_cli as runtime_cli
 import commons.runtime_codex_exec as exec_module
@@ -1361,8 +1362,9 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
     )
     assert "ステージ済み・未ステージ・未追跡の変更を保つ" in prompt
     assert "退避・巻き戻し・ステージ・commit は行わず" in prompt
-    assert "提案と実際の変更を区別" in prompt
-    assert "編集したファイルと該当する項目 ID を、元からの変更と区別" in prompt
+    criteria = objective_sections(prompt)["completion criteria"]
+    assert "提案と実際の変更が区別" in criteria
+    assert "編集したファイルと該当する項目 ID が元からの変更と区別" in criteria
     assert (
         "decision を編集した場合は、最後の保存後に MCP tool `cmoc_decision_validation.validate` で decision 全体の形式を検証し、結果を示す"
         in prompt

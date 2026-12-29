@@ -1,8 +1,8 @@
 """TUI 起動 builder の固定 parameter と prompt を検証する。
 
 対応する正本:
-- {{work-root}}/reference/src/reference/request_builder/tui/launch_tui.py
-- {{work-root}}/reference/src/reference/request_builder/decision/assist/launch_tui.py の build_decision_assist_request
+- {{work-root}}/reference/src/reference/request_builder/tui/build_request.py
+- {{work-root}}/reference/src/reference/request_builder/decision/assist/build_request.py の build_decision_assist_request
 - {{work-root}}/reference/src/reference/prompt_builder/editor_input.py
 """
 
@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import reference.other.path_model as path_model_module
 from _handoff_support import handoff_body
+from _request_builder_support import objective_sections
 from markdown_it import MarkdownIt
 from reference.mcp.editor_input_handoff.body import (
     EditorInputHandoffSource,
@@ -20,10 +21,10 @@ from reference.mcp.editor_input_handoff.body import (
 from reference.mcp.editor_input_handoff.guide import build_editor_input_handoff_guide
 from reference.other.doc_ref_model import DocRef, render_doc_ref_as_multiline_md
 from reference.request_builder.basic import AgentCallParameter
-from reference.request_builder.decision.assist.launch_tui import (
+from reference.request_builder.decision.assist.build_request import (
     build_decision_assist_request,
 )
-from reference.request_builder.tui.launch_tui import build_tui_request
+from reference.request_builder.tui.build_request import build_tui_request
 
 from basic.acp import FileAccessMode, TuiResumeTarget
 
@@ -93,13 +94,13 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
         "# realization oracle reference policy",
     ):
         assert heading not in complete_prompt
-    objective = complete_prompt.split('<cmoc_block id="objective">', 1)[1].split(
-        "</cmoc_block>", 1
-    )[0]
-    task, scope = objective.split("# scope", 1)
-    assert "# task" in task
-    assert "このセッションの各規定に反しない範囲で" in task
-    assert '<cmoc_ref target="original_prompt"/> の要求を満たすこと' in task
+    # 冒頭では依頼本文を参照し、人間の要求と作業範囲を保つ。
+    objective = objective_sections(complete_prompt)
+    task = objective["task"]
+    scope = objective["scope"]
+    assert '<cmoc_ref target="original_prompt"/>' in task
+    assert "その後の対話でユーザーが依頼した作業" in task
+    assert "人間が定めた要求とこのセッションの規定を守り" in objective["goal"]
     assert (
         "入力と対話で受けた依頼の範囲で作業すること。各規定を根拠に範囲を広げてはいけない"
         in scope
@@ -108,14 +109,15 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
         "reference integrity policy、spec policy、realization policy は、その作業範囲内で適用する"
         in scope
     )
-    assert "# completion criteria" not in objective
-    assert "# non-goals" not in objective
-    assert complete_prompt.index('<cmoc_block id="objective">') < (
-        complete_prompt.index('<cmoc_block id="original_prompt">')
-    )
-    original_block = complete_prompt.split('<cmoc_block id="original_prompt">', 1)[
-        1
-    ].split("</cmoc_block>", 1)[0]
+    assert "spec だけの変更を依頼された場合は realization を変更しない" in scope
+    criteria = objective["completion criteria"]
+    assert "依頼に関係のない未コミットの変更が保たれ" in criteria
+    assert "実装への影響や残る確認事項" in criteria
+    assert "non-goals" not in objective
+    fixed, dynamic = complete_prompt.split('<cmoc_block id="original_prompt">')
+    assert "# realization policy" in fixed
+    assert original_prompt not in fixed
+    original_block = dynamic.split("</cmoc_block>", 1)[0]
     assert original_prompt in original_block
     assert not (root / ".cmoc" / "gu" / "log" / "editor_input").exists()
 
@@ -225,31 +227,33 @@ def test_initial_prompt_distinguishes_handoff_examples_from_sections(
 @pytest.mark.usefixtures("tui_builder_directory")
 def test_decision_assist_requires_investigation_and_evidence() -> None:
     """相談・編集の回答では決定の原文、提案、仕様への影響を区別する。"""
-    prompt = build_decision_assist_request("再試行の上限を変えたい").prompt
+    # 依頼の参照と、後半で挿入する実際の入力を分けて検査する。
+    instruction = "再試行の上限を変えたい"
+    prompt = build_decision_assist_request(instruction).prompt
     assert prompt is not None
-    objective = prompt.split('<cmoc_block id="objective">', 1)[1].split(
-        "</cmoc_block>", 1
-    )[0]
-    task, rest = objective.split("# scope", 1)
-    scope, criteria = rest.split("# completion criteria", 1)
+    objective = objective_sections(prompt)
+    task = objective["task"]
+    scope = objective["scope"]
+    criteria = objective["completion criteria"]
     assert '<cmoc_ref target="original_user_instruction"/>' in task
-    assert "その後の対話で受けた依頼" in task
-    assert "関連する decision・reference・spec の現在の原文" in scope
-    assert "既存の要求と今回の要望・提案を区別" in scope
-    assert "人間の判断が必要な点は示し、それに依存しない作業を進める" in scope
-    assert "調査結果と編集の要否を説明" in criteria
-    assert "根拠にした原文を特定" in criteria
-    assert (
-        "decision の要求（明示された委任を含む）とエージェントが spec で補った仕様を区別"
-        in criteria
-    )
+    assert "その後の対話に沿って" in task
+    assert "関連する decision・reference・spec の原文" in scope
+    assert "調査結果、編集の要否、根拠にした原文" in criteria
+    assert "decision の要求（明示された委任を含む）" in criteria
+    assert "エージェントが spec で補った仕様、今回の要望・提案が区別" in criteria
     assert "補った仕様の見直しだけで足りる場合" in criteria
     assert "変更箇所・内容・満たすべき条件と人間が判断する点" in criteria
-    assert "委任元の decision と委任先の箇所、委ねる事項" in criteria
+    assert "委任元の decision、委任先の箇所、委ねる事項" in criteria
     assert "両立しない既存の決定があれば、その決定と扱い、理由" in criteria
     assert "spec への影響の有無と内容" in criteria
-    assert "判断できなかった点や未完了の作業は、確認した範囲と理由" in criteria
-    assert "自然言語部分は原則として日本語" in criteria
+    assert "判断できなかった点や未完了の作業には、確認した範囲と理由" in criteria
+    fixed, dynamic = prompt.split('<cmoc_block id="original_user_instruction">')
+    assert instruction not in fixed and instruction in dynamic
+    rules = fixed.split("# 相談と編集の判断基準\n", 1)[1]
+    assert "現在の原文を調べ" in rules
+    assert "人間の判断が必要な点は示し、それに依存しない作業を進める" in rules
+    assert "自然言語部分は原則として日本語" in rules
+    assert "# 決定の識別と検証" in rules
 
 
 @pytest.mark.parametrize(

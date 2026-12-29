@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 import reference.other.path_model as path_model_module
+from _request_builder_support import objective_sections
 from reference.other.struct_doc import (
     SDCodeBlock,
     SDHeader,
@@ -67,13 +68,16 @@ def path_context(tmp_path_factory: pytest.TempPathFactory) -> AgentCallPathConte
 
 @pytest.fixture(scope="module")
 def default_prompt_markdown(path_context: AgentCallPathContext) -> str:
-    """既定規定・objective 省略・入力保持の検査で、構築と描画を共有する。"""
+    """既定規定・任意項目の省略・入力保持の検査で、構築と描画を共有する。"""
+    # 必須項目に含む root と動的入力の root は同じ定義を参照する。
     prompt = build_complete_prompt(
-        task="- {{repo-root}} ツリー内の realization file を修正すること",
+        context="所見が届いている。",
+        task="- {{repo-root}} ツリー内の realization file を確認すること",
+        goal="所見の根拠が分かること",
         file_access_mode=FileAccessMode.READONLY,
         path_context=path_context,
         enable_feedback_reporting=True,
-        aux_dynamic_prompt=[
+        dynamic_sections=[
             SDHeader(
                 "aux realization file",
                 "- {{cmoc-root}} と {{run-root}} と {{work-root}} 配下を確認すること",
@@ -95,20 +99,23 @@ def customized_prompt_markdown(path_context: AgentCallPathContext) -> str:
     """順序・規定の併用・同値 root 統合に、一度構築した不変 Markdown を使う。"""
     # 単独 flag の独立性と異値 root の拒否は、それぞれ専用 test で検査する。
     prompt = build_complete_prompt(
+        context="prompt の構成が変わった。",
         task="- 対象 prompt を確認すること",
+        goal="参照切れの有無が分かること",
         scope="- 入力された prompt を根拠とすること",
         completion_criteria="- prompt の参照関係が妥当であること",
-        non_goals="- prompt を変更しないこと",
+        non_goals="- prompt の改善案の作成",
         file_access_mode=FileAccessMode.READONLY,
         path_context=path_context,
         enable_feedback_reporting=True,
-        aux_static_prompt=[SDHeader("caller static", "- static")],
-        aux_dynamic_prompt=[SDHeader("caller dynamic", "- dynamic")],
-        aux_placeholder_def={"work-root": path_context.work_root},
-        cmoc_basic_instruction=True,
-        spec_policy=True,
-        realization_policy=True,
-        reference_policy=True,
+        static_sections=[SDHeader("caller static", "- static")],
+        dynamic_sections=[SDHeader("caller dynamic", "- dynamic")],
+        additional_placeholders={"work-root": path_context.work_root},
+        include_cmoc_basic_instruction=True,
+        include_reference_policy=True,
+        include_reference_integrity_policy=True,
+        include_spec_policy=True,
+        include_realization_policy=True,
     )
     return render_sd_node_as_markdown(*prompt)
 
@@ -142,13 +149,13 @@ def _render_policy(
 
 
 _POLICY_FLAG_HEADINGS = (
-    ("cmoc_basic_instruction", "# cmoc basic instruction"),
-    ("reference_policy", "# reference policy"),
-    ("spec_policy", "# spec policy"),
-    ("realization_policy", "# realization policy"),
-    ("reference_integrity_policy", "# reference integrity policy"),
-    ("routing_policy", "# routing policy"),
-    ("editor_input_handoff_policy", "# editor input handoff"),
+    ("include_cmoc_basic_instruction", "# cmoc basic instruction"),
+    ("include_reference_policy", "# reference policy"),
+    ("include_spec_policy", "# spec policy"),
+    ("include_realization_policy", "# realization policy"),
+    ("include_reference_integrity_policy", "# reference integrity policy"),
+    ("include_routing_policy", "# routing policy"),
+    ("include_editor_input_handoff_policy", "# editor input handoff"),
 )
 
 
@@ -158,7 +165,7 @@ _POLICY_FLAG_HEADINGS = (
     [
         case
         for case in _POLICY_FLAG_HEADINGS
-        if case[0] not in {"cmoc_basic_instruction", "routing_policy"}
+        if case[0] not in {"include_cmoc_basic_instruction", "include_routing_policy"}
     ],
 )
 def test_each_policy_flag_adds_only_its_block_once(
@@ -168,7 +175,9 @@ def test_each_policy_flag_adds_only_its_block_once(
 ) -> None:
     """各 flag は対応する policy block だけを一度追加する。"""
     prompt = build_complete_prompt(
+        context="背景",
         task="- task",
+        goal="確認結果",
         file_access_mode=FileAccessMode.READONLY,
         path_context=path_context,
         enable_feedback_reporting=True,
@@ -187,16 +196,18 @@ def test_complete_prompt_renders_search_routing_for_call_availability(
 ) -> None:
     """routing だけを一度挿入し、検索の併用条件と call の有効状態を伝える。"""
     prompt = build_complete_prompt(
+        context="背景",
         task="- task",
+        goal="確認結果",
         file_access_mode=FileAccessMode.READONLY,
         path_context=path_context,
-        routing_policy=True,
+        include_routing_policy=True,
         enable_document_search_mcp=enable_document_search_mcp,
         enable_feedback_reporting=True,
     )
     rendered = render_sd_node_as_markdown(*prompt)
     for flag, heading in _POLICY_FLAG_HEADINGS:
-        assert rendered.count(heading) == (1 if flag == "routing_policy" else 0)
+        assert rendered.count(heading) == (1 if flag == "include_routing_policy" else 0)
     routing = rendered.split("# routing policy\n", 1)[1].split("</cmoc_block>", 1)[0]
     required = routing.split("\n**必須**\n", 1)[1].split("\n**禁止**\n", 1)[0]
     prohibited = routing.split("\n**禁止**\n", 1)[1].split("\n**例外**\n", 1)[0]
@@ -236,53 +247,55 @@ def test_complete_prompt_renders_search_routing_for_call_availability(
         )
 
 
-def test_complete_prompt_orders_static_objective_and_dynamic_sections(
+def test_complete_prompt_orders_objective_policies_and_caller_sections(
     customized_prompt_markdown: str,
 ) -> None:
-    """完全 prompt は固定部から動的部へ並べ、call 固有 objective を構築する。"""
+    """冒頭の依頼と基礎規定への参照に続け、規定、固定部、入力を順に置く。"""
+    # 任意項目をすべて指定した場合の順序と内容を完成した Markdown で確認する。
     rendered = customized_prompt_markdown
-    assert '<cmoc_ref target="fundamental_policy"/>' in rendered
-    assert '<cmoc_ref target="objective"/>' in rendered
-    objective = rendered.split('<cmoc_block id="objective">', 1)[1].split(
-        "</cmoc_block>", 1
-    )[0]
-    objective_markers = (
-        "# task\n\n- 対象 prompt を確認すること",
-        "# scope\n\n- 入力された prompt を根拠とすること",
-        "# completion criteria\n\n- prompt の参照関係が妥当であること",
-        "# non-goals\n\n- prompt を変更しないこと",
-    )
-    objective_positions = [objective.index(marker) for marker in objective_markers]
-    assert objective_positions == sorted(objective_positions)
-    assert "# summary" not in objective
-    assert "# goal" not in objective
+    assert objective_sections(rendered) == {
+        "context": "prompt の構成が変わった。",
+        "task": "- 対象 prompt を確認すること",
+        "goal": "参照切れの有無が分かること",
+        "scope": "- 入力された prompt を根拠とすること",
+        "completion criteria": "- prompt の参照関係が妥当であること",
+        "non-goals": "- prompt の改善案の作成",
+    }
     assert '<cmoc_ref target="role"/>' not in rendered
     assert '<cmoc_block id="role">' not in rendered
+
+    # 二つの参照は依頼の直後、基礎規定の外に置く。
+    guide, policies = rendered.split("</cmoc_block>", 1)[1].split(
+        '<cmoc_block id="fundamental_policy">', 1
+    )
+    assert guide.strip().startswith("# この依頼に適用する規定\n")
+    for name in ("objective", "fundamental_policy"):
+        assert rendered.count(f'<cmoc_block id="{name}">') == 1
+        assert guide.count(f'<cmoc_ref target="{name}"/>') == 1
     markers = (
-        "# プロンプト内の重要な情報",
-        '<cmoc_block id="fundamental_policy">',
+        "# file access policy (readonly)",
+        "# fundamental policy",
         "# reference policy",
+        "</cmoc_block>",
+        "# reference integrity policy",
+        "# spec policy",
+        "# realization policy",
         "# caller static",
-        '<cmoc_block id="objective">',
         "# caller dynamic",
         "# place holder definition",
     )
-    positions = [rendered.index(marker) for marker in markers]
+    positions = [policies.index(marker) for marker in markers]
     assert positions == sorted(positions)
 
 
 def test_complete_prompt_omits_unset_optional_objective_sections(
     default_prompt_markdown: str,
 ) -> None:
-    """task だけの call では未指定の objective 項目を描画しない。"""
-    objective = default_prompt_markdown.split('<cmoc_block id="objective">', 1)[
-        1
-    ].split("</cmoc_block>", 1)[0]
-    assert "# task\n\n- {{repo-root}} ツリー内の realization file を修正すること" in (
-        objective
-    )
-    for omitted_heading in ("# scope", "# completion criteria", "# non-goals"):
-        assert omitted_heading not in objective
+    """必須の三項目だけを渡すと、任意項目の見出しは出力されない。"""
+    # 実行時入力を足しても、依頼には必須項目しかない。
+    objective = objective_sections(default_prompt_markdown)
+    assert list(objective) == ["context", "task", "goal"]
+    assert "{{repo-root}} ツリー内の realization file を確認" in objective["task"]
 
 
 def test_complete_prompt_renders_file_classification_boundaries(
@@ -290,16 +303,20 @@ def test_complete_prompt_renders_file_classification_boundaries(
 ) -> None:
     """基本定義だけを挿入し、四区分と owning repository の判定境界を伝える。"""
     prompt = build_complete_prompt(
+        context="背景",
         task="- task",
+        goal="確認結果",
         file_access_mode=FileAccessMode.READONLY,
         path_context=path_context,
-        cmoc_basic_instruction=True,
+        include_cmoc_basic_instruction=True,
         enable_feedback_reporting=True,
     )
 
     rendered = render_sd_node_as_markdown(*prompt)
     for flag, heading in _POLICY_FLAG_HEADINGS:
-        assert rendered.count(heading) == (1 if flag == "cmoc_basic_instruction" else 0)
+        assert rendered.count(heading) == (
+            1 if flag == "include_cmoc_basic_instruction" else 0
+        )
     for expected in (
         "分類の対象",
         "四区分と役割",
@@ -329,10 +346,12 @@ def test_complete_prompt_merges_equal_root_definitions_and_rejects_conflicts(
 
     with pytest.raises(ValueError, match="Conflicting placeholder definition"):
         build_complete_prompt(
+            context="背景",
             task="- task",
+            goal="確認結果",
             file_access_mode=FileAccessMode.READONLY,
             path_context=context,
-            aux_placeholder_def={"work-root": context.work_root / "other-worktree"},
+            additional_placeholders={"work-root": context.work_root / "other-worktree"},
             enable_feedback_reporting=True,
         )
 

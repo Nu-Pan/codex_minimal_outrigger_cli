@@ -4,7 +4,7 @@
 - `{{work-root}}/reference/src/reference/prompt_builder/complete_prompt.py`
 - `{{work-root}}/reference/src/reference/prompt_builder/policy/realization.py`
 - `{{work-root}}/reference/src/reference/request_builder/decision/format.py`
-- `{{work-root}}/reference/src/reference/request_builder/decision/apply/launch_exec.py`
+- `{{work-root}}/reference/src/reference/request_builder/decision/apply/build_request.py`
 - `{{work-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py`
 - `{{work-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.json`
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 import reference.other.path_model as path_model_module
-from _request_builder_support import reference_schema_path
+from _request_builder_support import objective_sections, reference_schema_path
 from reference.mcp.decision_validation import (
     VALIDATION_MCP_SERVER,
     VALIDATION_TOOL_NAME,
@@ -23,7 +23,7 @@ from reference.mcp.decision_validation import (
 from reference.other.path_model import AgentCallPathContext
 from reference.other.struct_doc import SDHeader, SDPolicy, render_sd_node_as_markdown
 from reference.prompt_builder.complete_prompt import build_complete_prompt
-from reference.request_builder.decision.apply.launch_exec import (
+from reference.request_builder.decision.apply.build_request import (
     build_decision_apply_realization_request,
     build_decision_apply_spec_request,
 )
@@ -36,13 +36,6 @@ from acp.builder.realization.refactor.fork.file_review_and_fix import (
     build_realization_refactor_request,
 )
 from basic.acp import AgentCallParameter, FileAccessMode
-
-
-def _objective_section(prompt: str) -> str:
-    """完全 prompt から caller 固有 objective block の本文を取り出す。"""
-    return prompt.split('<cmoc_block id="objective">', 1)[1].split("</cmoc_block>", 1)[
-        0
-    ]
 
 
 @pytest.fixture
@@ -79,10 +72,12 @@ def test_realization_policy_includes_checks_without_selecting_repairs(
     """realization policy 直下に状態・判定・検証の三つの SDPolicy を並べる。"""
     _, run_worktree = editing_run_paths
     prompt = build_complete_prompt(
+        context="実装とテストの見直し",
         task="realization の確認",
+        goal="仕様への適合を判断できること",
         file_access_mode=FileAccessMode.REALIZATION_WRITE,
         path_context=AgentCallPathContext(agent_call_cwd=run_worktree),
-        realization_policy=True,
+        include_realization_policy=True,
     )
     (header,) = [
         node
@@ -154,12 +149,18 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     assert "reference, spec, realization は読み書き禁止" in prompt
     assert "Git metadata は配置先によらず変更禁止" in prompt
     assert "`{{work-root}}/decision/**/*.md`" in prompt
-    policy = prompt.split("# decision policy\n", 1)[1].split(
-        '<cmoc_block id="objective">', 1
-    )[0]
+    # 検証の順序、修正の判断基準、報告を作業固有の固定部分で伝える。
+    static = prompt.split("# 形式検証と修正の順序\n", 1)[1]
+    procedure, rest = static.split("# decision policy\n", 1)
+    policy, report = rest.split("# 形式検証の報告\n", 1)
+    assert (
+        f"最初に MCP tool `{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}`" in procedure
+    )
+    assert "decision 全体を検証" in procedure
+    assert "形式違反が報告された場合に限り修正" in procedure
+    assert "一部だけを修正した場合も" in procedure
+    assert "最後の修正後に検証 MCP を実行" in procedure
     assert "参照用 ID は decision 全体で一意" in policy
-    assert "最初に検証 MCP で decision 全体を検証" in policy
-    assert "形式違反が報告された場合に限り修正" in policy
     assert "作業開始時点の decision 全体を基準" in policy
     # 重複 ID の片方を振り直すだけで、本文を変えずに参照先を選べてしまう。
     assert "新旧の ID に関係する decision 内のすべての参照を一体" in policy
@@ -176,26 +177,26 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     assert "その判断に依存する変更をすべて見送り、独立して行える修正" in policy
     assert "検証 MCP の合格を、参照先を選ぶ根拠にしてはいけない" in policy
     # 検証 MCP の引数と応答の形式は test_decision_validation_contract.py で検査する。
-    objective = _objective_section(prompt)
-    assert "decision file すべて" in objective
-    assert "ステージ済み・未ステージ・未追跡の変更を保つ" not in objective
-    assert "決定内容と参照先を保ち" in objective.split("# scope", 1)[0]
-    assert f"`{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}`" in objective
+    objective = objective_sections(prompt)
+    scope = objective["scope"]
+    criteria = objective["completion criteria"]
+    assert "decision file すべて" in scope
+    assert "ステージ済み・未ステージ・未追跡の変更を保つ" not in prompt
+    assert "決定内容と参照の意図を保ったまま" in objective["goal"]
     assert (
-        "検証 MCP が指摘した形式違反と、それに関連する decision 内の参照に限定"
-        in objective
+        "検証 MCP が指摘した形式違反と、それに関連する decision 内の参照に限定" in scope
     )
-    assert "最後の修正後に検証 MCP を実行" in objective
-    assert "`status` が `ok` かつ `problems` が空配列" in objective
-    assert "一部だけを修正した場合も" in objective
-    assert "決定内容と意味" in objective
-    assert "一意で形式が正しい既存 ID を保持" in objective
-    assert "修正したファイルと ID" in objective
-    assert "問題ごとに該当箇所（関係する見出しや参照を含む）" in objective
-    assert "未解消の理由" in objective
-    assert "検証結果を取得できない" in objective
-    assert "合格を確認できなかった場合は、作業が未完了" in objective
-    assert "決定事項の追加・削除" in objective.split("# non-goals", 1)[1]
+    assert "決定事項の追加・削除" in scope
+    assert "non-goals" not in objective
+    assert "保存済みの最終状態" in criteria
+    assert "`status` が `ok` かつ `problems` が空配列" in criteria
+    assert "決定内容と意味、参照先" in criteria
+    assert "一意で形式が正しい既存 ID が保たれている" in criteria
+    assert "修正したファイルと ID" in report
+    assert "問題ごとに該当箇所（関係する見出しや参照を含む）" in report
+    assert "未解消の理由" in report
+    assert "検証結果を取得できない" in report
+    assert "合格を確認できなかった場合は、作業が未完了" in report
     assert "コマンドまたはスクリプトで機械的に検証" not in prompt
     for heading in (
         "# reference policy",
@@ -242,22 +243,37 @@ def test_decision_apply_builder_passes_commit_references(
     assert ("realization は読み書き禁止" in parameter.prompt) == (target == "spec")
     assert "# decision policy" not in parameter.prompt
     assert parameter.structured_output_schema_path == reference_schema_path(
-        "decision", "apply", "launch_exec.json"
+        "decision", "apply", "build_request.json"
     )
     assert parameter.enable_document_search_mcp is True
     assert parameter.agent_call_cwd == run_worktree.resolve()
     assert f"- {{{{repo-root}}}} = {root.resolve()}" in parameter.prompt
     assert f"- {{{{work-root}}}} = {run_worktree.resolve()}" in parameter.prompt
-    assert "base-commit" in parameter.prompt
-    assert "fork-commit" in parameter.prompt
     assert "diff --git" not in parameter.prompt
-    assert f"各時点の {source} に属する" in parameter.prompt
-    assert "差分の取得に失敗した場合は作業を止める" in parameter.prompt
-    objective = _objective_section(parameter.prompt)
-    assert "# task" in objective
-    assert f"{source} の変更を {target} に反映" in objective
-    scope, criteria = objective.split("# scope", 1)[1].split("# completion criteria", 1)
-    assert f"{target} すべてが修正対象" in scope
+    # 比較対象の値は規定と比較手順の後の専用ブロックだけに置く。
+    fixed, dynamic = parameter.prompt.split('<cmoc_block id="decision_apply_change">')
+    commits, tail = dynamic.split("</cmoc_block>", 1)
+    assert tail.strip().startswith("# place holder definition")
+    for label, commit in (("始点", "base-commit"), ("終点", "fork-commit")):
+        assert f"- {label}: `{commit}`" in commits
+        assert parameter.prompt.count(commit) == 1
+    policies, comparison = fixed.split("# Git での比較と読み取りの制限\n")
+    assert f"# {target} policy" in policies
+    assert "本文を取得する前に各 commit のパスとファイル種別で分類" in comparison
+    assert f"各時点の {source} に属する" in comparison
+    assert "現在の無視設定や検索結果で除外しない" in comparison
+    assert "追加・削除・移動も調べ" in comparison
+    assert "区分をまたぐ移動は比較対象側の削除または追加" in comparison
+    assert "読み取り禁止の側の本文は取得しない" in comparison
+    assert "指定区間の履歴でも各時点の読み取り制限を守り" in comparison
+    assert "差分の取得に失敗した場合は作業を止める" in comparison
+    objective = objective_sections(parameter.prompt)
+    scope = objective["scope"]
+    criteria = objective["completion criteria"]
+    assert '<cmoc_ref target="decision_apply_change"/>' in scope
+    assert f"始点と終点の commit における {source}。" in scope
+    assert f"{target} の修正は反映に必要な範囲" in scope
+    assert "差分に直接現れない関連箇所" in scope
     # Git 差分を取る同期元と、影響を確認する参照元の範囲は異なる。
     assert parameter.prompt.count("# reference integrity policy\n") == 1
     for instruction in (
@@ -268,24 +284,25 @@ def test_decision_apply_builder_passes_commit_references(
     assert ("変更の影響を確認する参照元は、realization に限る" in scope) == (
         target == "realization"
     )
-    assert (
-        f"終点の {source} のうち従うべき条件と作業結果の {target} との間に齟齬がない"
-        in criteria
-    )
+    goal = objective["goal"]
+    assert f"影響を受ける {target} がすべて、終点で有効な decision の要求" in goal
+    if target == "spec":
+        assert "明示された委任を含む" in goal
+        assert "関連する仕様とも整合" in goal
+        assert "realization を読み取らずに" in criteria
+    else:
+        assert "同期後の spec を満たし、関連箇所とも整合" in goal
+        assert "最終状態で合格を確認" in criteria
+        assert "realization の編集が不要でも同じ条件を満たす" in criteria
     assert "追従対象の変更は始点と終点の commit で" in criteria
     assert "今回の編集は作業ツリーの編集前後で原文を照合" in criteria
     assert "差分に現れないファイルも含め、影響を受ける参照の整合性" in criteria
-    assert "周辺への影響についても整合性が取れている" in criteria
-    assert "指定区間の履歴" in criteria
-    assert "委任先の本文に差分がなくても、委任の追加・変更・解除" in objective
-    assert "現在の無視設定や検索結果で除外しない" in objective
-    assert "区分をまたぐ移動は比較対象側の削除または追加" in objective
-    assert "読み取り禁止の側の本文は取得しない" in objective
+    assert f"両端の差分が空でも、指定区間の履歴で取り消された {source}" in criteria
+    assert "委任先の本文に差分がなくても、委任の追加・変更・解除" in scope
     assert (
         "未完了の場合は残った範囲と理由"
         in parameter.structured_output_schema_path.read_text()
     )
-    assert f"# {target} policy" in parameter.prompt
     assert parameter.prompt.count("# realization policy\n") == (target == "realization")
     assert ("変更後の検証と報告" in parameter.prompt) == (target == "realization")
     assert "# 所見の判断基準" not in parameter.prompt
@@ -325,16 +342,19 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
     assert (
         "`evidences[].path` は変更 path の申告または照合に使用しない" in review.prompt
     )
-    review_objective = _objective_section(review.prompt)
-    assert "# task" in review_objective
-    assert "仕様不適合と致命的な問題を調査・修正" in review_objective
-    assert "これらの修正にはテスト実行時間の短縮を求めない" in review_objective
-    assert "# scope" in review_objective
-    assert "# completion criteria" in review_objective
-    assert "修正対象となる問題も、根拠のある改善も見つからない場合" in review_objective
-    assert "この agent call 内で修正後の再調査と所定の検証を終えている" in (
-        review_objective
-    )
+    # 仕様不適合と致命的な問題の修正は、短縮効果を条件としない。
+    objective = objective_sections(review.prompt)
+    goal = objective["goal"]
+    assert "テスト実行時間の短縮につながるかにかかわらず" in goal
+    assert "仕様不適合と致命的な問題が修正されている" in goal
+    assert "テスト実行時間の短縮につながる改善に具体的な根拠" in goal
+    assert "必要な回帰検出能力" in goal and "テストと実装のムダ" in goal
+    assert "{{target-path}}" in objective["scope"]
+    assert "無関係な機能の再設計" in objective["scope"]
+    assert "一定の短縮率を達成" in objective["non-goals"]
+    completion = objective["completion criteria"]
+    assert "修正対象となる問題も、根拠のある改善も見つからない場合" in completion
+    assert "この呼び出し内で修正後の再調査と所定の検証を終えている" in completion
     assert "# realization oracle reference policy" not in review.prompt
     assert "# realization findings policy" not in review.prompt
     assert "# cmoc basic instruction" in review.prompt
@@ -353,7 +373,5 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
         "failed",
         "incomplete",
     ]
-    assert "テストと実装のムダ" in review_objective
-    assert "必要な回帰検出能力" in review_objective
     assert "focused test だけで済ませたり" in review.prompt
     assert "Real Codex CLI を使う test" in review.prompt
