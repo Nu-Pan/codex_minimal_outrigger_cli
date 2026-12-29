@@ -1,6 +1,6 @@
 """`cmoc decision apply` の spec 同期と realization 追従用のリクエスト。
 
-plan と共通の `build_decision_format_request` で構築した別の call で
+`build_decision_format_request` で構築した別の call で
 decision の形式検証に合格してから同期を開始する。
 """
 

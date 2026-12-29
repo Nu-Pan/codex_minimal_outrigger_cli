@@ -43,6 +43,9 @@ from _report_support import (
     report_section,
     report_text,
 )
+from reference.request_builder.decision.assist.launch_tui import (
+    build_decision_assist_request,
+)
 
 import commons.runtime_cli as runtime_cli
 import commons.runtime_git as git_module
@@ -61,6 +64,7 @@ import sub_commands.decision.apply as apply_module
 import sub_commands.realization.refactor as refactor_module
 import sub_commands.run.abandon as run_abandon_module
 from basic.acp import AgentCallParameter, FileAccessMode
+from commons.runtime_codex_exec import run_codex_exec
 from commons.runtime_codex_recovery import check_recovery_interruption
 from commons.runtime_config import load_config, write_config
 from commons.runtime_decision_validation import validate_decisions
@@ -5525,8 +5529,9 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
     setup_codex_home(tmp_path, monkeypatch)
     completed = '{"type":"turn.completed"}\n'
 
-    def validate_first_call(index, call):
-        if index == 1:
+    def validate_first_apply_and_assist(index, call):
+        if index in (1, 4):
+            assert (Path(call["cwd"]) == root) == (index == 4)
             assert call_decision_validation(call["argv"]) == {
                 "status": "ok",
                 "problems": [],
@@ -5546,9 +5551,15 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
                 completed,
                 json.dumps({"status": "incomplete", "report": "検証未実施"}),
             ),
+            (
+                0,
+                '{"type":"thread.started","thread_id":"019efe07-4886-7423-b252-625febbe31eb"}\n'
+                + completed,
+                "assist で検証",
+            ),
             (0, completed, "検証済みと申告"),
         ],
-        on_call=validate_first_call,
+        on_call=validate_first_apply_and_assist,
     )
     first = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
     assert first.exit_code == 1, first.output
@@ -5566,8 +5577,15 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
     assert _state(state_path)["run"]["state"] == "error"
     abandon = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
     assert abandon.exit_code == 0, abandon.output
+    # 同じ内容でも、main の assist の合格は次の apply の検証を代替しない。
+    run_codex_exec(
+        build_decision_assist_request("決定を検証してください"),
+        root=root,
+        config=load_config(root),
+    )
+    assert len(calls) == 4
     second = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
-    assert second.exit_code == 1 and len(calls) == 4
+    assert second.exit_code == 1 and len(calls) == 5
     assert (
         "検証 MCP の実行結果がありません" in terminal_primary_report(second).read_text()
     )

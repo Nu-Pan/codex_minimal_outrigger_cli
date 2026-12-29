@@ -124,13 +124,13 @@ class CmocConfigCodex:
                 model="gpt-6.3-astra",
                 reasoning_effort="max",
             ),
-            # 人間の判断材料になるため、要求の照合と提案の精度を優先する。
-            "build_decision_plan_request": CodexCallConfig(
+            # 決定の相談・編集では、要求の照合と参照の整合性を重視する。
+            "build_decision_assist_request": CodexCallConfig(
                 model_provider="openai",
                 model="gpt-6.3-astra",
                 reasoning_effort="max",
             ),
-            # plan と apply の形式修正では、機械検証だけでは確認できない参照の意図を保つ。
+            # apply の形式修正では、機械検証だけでは確認できない参照の意図を保つ。
             "build_decision_format_request": CodexCallConfig(
                 model_provider="openai",
                 model="gpt-6.3-astra",

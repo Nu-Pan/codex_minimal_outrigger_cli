@@ -595,7 +595,7 @@ def real_stdio_reporter_probe(monkeypatch):
 def handoff_source(tmp_path, monkeypatch):
     """実行中の送信側 TUI に結び付いた MCP context を用意する。"""
     source = EditorInputHandoffSource(
-        "decision plan",
+        "decision assist",
         "exec_000002_2026-09-29_15-04",
         "cc_000011_2026-09-29_15-04",
         tmp_path / "sender.jsonl",

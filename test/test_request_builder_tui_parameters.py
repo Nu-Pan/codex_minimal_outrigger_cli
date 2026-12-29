@@ -2,8 +2,7 @@
 
 対応する正本:
 - {{work-root}}/reference/src/reference/request_builder/tui/launch_tui.py
-- {{work-root}}/reference/src/reference/request_builder/decision/plan/launch_tui.py
-- {{work-root}}/reference/src/reference/request_builder/decision/format.py
+- {{work-root}}/reference/src/reference/request_builder/decision/assist/launch_tui.py の build_decision_assist_request
 - {{work-root}}/reference/src/reference/prompt_builder/editor_input.py
 """
 
@@ -21,9 +20,8 @@ from reference.mcp.editor_input_handoff.body import (
 from reference.mcp.editor_input_handoff.guide import build_editor_input_handoff_guide
 from reference.other.doc_ref_model import DocRef, render_doc_ref_as_multiline_md
 from reference.request_builder.basic import AgentCallParameter
-from reference.request_builder.decision.format import build_decision_format_request
-from reference.request_builder.decision.plan.launch_tui import (
-    build_decision_plan_request,
+from reference.request_builder.decision.assist.launch_tui import (
+    build_decision_assist_request,
 )
 from reference.request_builder.tui.launch_tui import build_tui_request
 
@@ -123,7 +121,7 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
 
 
 @pytest.mark.usefixtures("tui_builder_directory")
-@pytest.mark.parametrize("builder", [build_tui_request, build_decision_plan_request])
+@pytest.mark.parametrize("builder", [build_tui_request, build_decision_assist_request])
 def test_initial_prompt_preserves_user_example(
     builder: Callable[[str], AgentCallParameter],
 ) -> None:
@@ -140,7 +138,7 @@ def test_initial_prompt_preserves_user_example(
 
 
 @pytest.mark.usefixtures("tui_builder_directory")
-@pytest.mark.parametrize("builder", [build_tui_request, build_decision_plan_request])
+@pytest.mark.parametrize("builder", [build_tui_request, build_decision_assist_request])
 def test_initial_prompt_keeps_markdown_inside_the_input_block(
     builder: Callable[[str], AgentCallParameter],
     handoff_source: EditorInputHandoffSource,
@@ -172,7 +170,7 @@ def test_initial_prompt_keeps_markdown_inside_the_input_block(
 
 
 @pytest.mark.usefixtures("tui_builder_directory")
-@pytest.mark.parametrize("builder", [build_tui_request, build_decision_plan_request])
+@pytest.mark.parametrize("builder", [build_tui_request, build_decision_assist_request])
 def test_handoff_guide_identifies_the_receiver_input(
     builder: Callable[[str], AgentCallParameter],
 ) -> None:
@@ -193,7 +191,7 @@ def test_handoff_guide_identifies_the_receiver_input(
 
 
 @pytest.mark.usefixtures("tui_builder_directory")
-@pytest.mark.parametrize("builder", [build_tui_request, build_decision_plan_request])
+@pytest.mark.parametrize("builder", [build_tui_request, build_decision_assist_request])
 def test_initial_prompt_distinguishes_handoff_examples_from_sections(
     builder: Callable[[str], AgentCallParameter],
     handoff_source: EditorInputHandoffSource,
@@ -224,65 +222,39 @@ def test_initial_prompt_distinguishes_handoff_examples_from_sections(
     )
 
 
-def test_decision_plan_separates_formatting_from_the_proposal(
-    tui_builder_directory: Path,
-) -> None:
-    """同じ worktree を使い、形式修正の権限と検証 MCP は提案に渡さない。"""
-    formatting = build_decision_format_request(tui_builder_directory, command="plan")
-    proposal = build_decision_plan_request("ログの保存先を変更したい")
-
-    assert formatting.agent_call_cwd == proposal.agent_call_cwd == tui_builder_directory
-    assert formatting.file_access_mode == FileAccessMode.DECISION_WRITE
-    assert formatting.enable_decision_validation_mcp is True
-    assert formatting.prompt is not None
-    assert "作業開始時点の decision 全体を基準" in formatting.prompt
-    assert "別ファイルの参照や表記を変更しない参照" in formatting.prompt
-    assert "その判断に依存する変更をすべて見送り" in formatting.prompt
-    assert "`status` が `ok` かつ `problems` が空配列" in formatting.prompt
-    assert proposal.file_access_mode == FileAccessMode.DECISION_PLAN
-    assert proposal.enable_decision_validation_mcp is False
-    assert "decision, reference, spec は書き込み禁止" in proposal.prompt
-    assert "realization は読み書き禁止" in proposal.prompt
-    assert "編集プランの実行は人間の担当" in proposal.prompt
-    assert "# decision policy" not in proposal.prompt
-    for heading in ("# spec policy", "# realization policy"):
-        assert heading not in proposal.prompt
-
-
 @pytest.mark.usefixtures("tui_builder_directory")
-def test_decision_plan_requires_investigation_and_evidence() -> None:
-    """調査結果と編集の要否を、根拠をたどれる形で回答するよう求める。"""
-    prompt = build_decision_plan_request(
-        "自動再試行の上限を3回としたい。既にそう決まっているなら変更は不要。"
-    ).prompt
+def test_decision_assist_requires_investigation_and_evidence() -> None:
+    """相談・編集の回答では決定の原文、提案、仕様への影響を区別する。"""
+    prompt = build_decision_assist_request("再試行の上限を変えたい").prompt
     assert prompt is not None
     objective = prompt.split('<cmoc_block id="objective">', 1)[1].split(
         "</cmoc_block>", 1
     )[0]
     task, rest = objective.split("# scope", 1)
     scope, criteria = rest.split("# completion criteria", 1)
-
     assert '<cmoc_ref target="original_user_instruction"/>' in task
-    assert "調査し、その結果に基づいて" in task
-    assert "decision, reference の編集プランを提案する" in task
-    assert "decision, reference, spec の現在の原文を調査の根拠とする" in scope
+    assert "その後の対話で受けた依頼" in task
+    assert "関連する decision・reference・spec の現在の原文" in scope
+    assert "既存の要求と今回の要望・提案を区別" in scope
+    assert "人間の判断が必要な点は示し、それに依存しない作業を進める" in scope
     assert "調査結果と編集の要否を説明" in criteria
-    assert "根拠とした記述を回答から特定できる" in criteria
-    assert "decision の要求として確定している事項" in criteria
-    assert "spec 上で補われている事項を区別" in criteria
-    assert "判断できなかった点は、調査した範囲とともに示す" in criteria
-    # 形式修正を繰り返さない対話でも、根拠の示し方は共通の参照規定に従う。
-    assert "reference policy に従って委任元の decision と委任先の reference" in criteria
+    assert "根拠にした原文を特定" in criteria
     assert (
-        "編集プランと両立しない既存の decision がある場合は、reference policy に従って"
+        "decision の要求（明示された委任を含む）とエージェントが spec で補った仕様を区別"
         in criteria
     )
-    assert "推奨する扱いとその根拠を編集プランに示す" in criteria
+    assert "補った仕様の見直しだけで足りる場合" in criteria
+    assert "変更箇所・内容・満たすべき条件と人間が判断する点" in criteria
+    assert "委任元の decision と委任先の箇所、委ねる事項" in criteria
+    assert "両立しない既存の決定があれば、その決定と扱い、理由" in criteria
+    assert "spec への影響の有無と内容" in criteria
+    assert "判断できなかった点や未完了の作業は、確認した範囲と理由" in criteria
+    assert "自然言語部分は原則として日本語" in criteria
 
 
 @pytest.mark.parametrize(
     "builder",
-    [build_tui_request, build_decision_plan_request],
+    [build_tui_request, build_decision_assist_request],
 )
 def test_resume_builder_keeps_workload_without_initial_input(
     tui_builder_directory, tmp_path, monkeypatch, builder
@@ -290,7 +262,7 @@ def test_resume_builder_keeps_workload_without_initial_input(
     """現在の cwd や過去の prompt を使わず、保存 cwd と元の workload を保つ。"""
     # 保存 cwd を現在 cwd と区別できるよう、初回構築後に別 directory へ移る。
     root = tui_builder_directory
-    # 完全本文は上の新規起動 test と test_decision_plan_cli.py で検査する。
+    # 完全本文は上の新規起動 test と test_decision_assist_cli.py で検査する。
     # ここでは設定だけを比較するため、参照しない本文の構築を省く。
     # 再開側は置換を戻し、実 builder が prompt を返さないことを確かめる。
     with monkeypatch.context() as patch:

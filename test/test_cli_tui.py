@@ -12,17 +12,22 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import click
 import pytest
 import reference.other.path_model as path_model_module
 from _cli_support import runner
 from _git_support import make_repo, run_git
+from _handoff_support import handoff_body, handoff_input
 
 import commons.prompt_editor_input as prompt_editor_input_module
 import commons.runtime_cli as runtime_cli_module
-import sub_commands.decision.plan as plan_module
+import commons.runtime_editor_input_handoff_mcp as handoff_mcp
+import commons.runtime_tui_input as tui_input
+import sub_commands.decision.assist as assist_module
 import sub_commands.tui as tui_module
 from basic.acp import AgentCallParameter, FileAccessMode
 from cmoc_runtime import write_config
+from commons.runtime_editor_input_handoff_protocol import EDITOR_INPUT_REPOSITORY_ENV
 from config.cmoc_config import CmocConfig
 from main import app
 
@@ -71,7 +76,7 @@ def editor_input(
     return supply_input
 
 
-@pytest.mark.parametrize("command", [["tui"], ["decision", "plan"]])
+@pytest.mark.parametrize("command", [["tui"], ["decision", "assist"]])
 # 空 file と空白の分類は test_prompt_editor_input.py に残す。
 # 各 CLI は空白から EmptyPromptInput を受ける経路で、中断後の終了処理を検証する。
 @pytest.mark.parametrize(
@@ -112,10 +117,9 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
         assert doctor_roots == [root]
         ignored_roots.append(target_root)
 
-    for module in (tui_module, plan_module):
-        monkeypatch.setattr(
-            module, "ensure_prompt_editor_roots_ignored", record_editor_roots_ignored
-        )
+    monkeypatch.setattr(
+        tui_input, "ensure_prompt_editor_roots_ignored", record_editor_roots_ignored
+    )
     # doctor は上で置換済みで、入力中断は load_config より前に起きる。
     # 消費しない設定の検証・JSON 保存と directory 作成は準備しない。
 
@@ -155,16 +159,17 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
     builders = []
     for module, name in (
         (tui_module, "build_tui_request"),
-        (plan_module, "build_decision_plan_request"),
+        (assist_module, "build_decision_assist_request"),
     ):
-        builder = Mock(return_value=SimpleNamespace(prompt=skeleton))
+        builder = Mock(
+            return_value=SimpleNamespace(prompt=skeleton, agent_call_cwd=root)
+        )
         builders.append(builder)
         monkeypatch.setattr(module, name, builder)
 
     agent_call = Mock()
     monkeypatch.setattr(prompt_editor_input_module.os, "replace", save_input)
-    monkeypatch.setattr(tui_module, "run_codex_tui", agent_call)
-    monkeypatch.setattr(plan_module, "run_codex_tui", agent_call)
+    monkeypatch.setattr(tui_input, "run_codex_tui", agent_call)
     notify = Mock()
     open_report = Mock()
     monkeypatch.setattr(runtime_cli_module, "notify_terminal_result", notify)
@@ -200,6 +205,70 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
         assert "Traceback" not in result.output
         assert finished["failure"]["classification"] == "handled_failure"
     open_report.assert_not_called()
+
+
+@pytest.mark.parametrize("command", [["tui"], ["decision", "assist"]])
+@pytest.mark.parametrize("failure", ["input", "guide", "spawn", "exit", "cancel"])
+def test_editor_failure_keeps_existing_input_and_closes_target(
+    cli_terminal_directory, monkeypatch, handoff_source, command, failure
+):
+    """同名ファイルと上書き済み本文を保ち、失敗後の送信と初回実行を防ぐ。"""
+    root = cli_terminal_directory
+    monkeypatch.setattr(
+        path_model_module, "_resolve_git_worktree_roots", lambda *_: (root, root)
+    )
+    monkeypatch.setattr(runtime_cli_module, "run_doctor_preprocess", lambda _: None)
+    monkeypatch.setattr(tui_input, "ensure_prompt_editor_roots_ignored", lambda _: None)
+    launch = Mock()
+    monkeypatch.setattr(tui_input, "run_codex_tui", launch)
+    monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(root))
+    editor = prompt_editor_input_module
+    monkeypatch.setattr(editor, "_select_editor", lambda: ["fake-editor"])
+    execution_id = "exec_000001_2000-01-01_00-00"
+    monkeypatch.setattr(editor, "current_execution_id", lambda _: execution_id)
+    body = root / ".cmoc/gu/log/editor_input" / f"{execution_id}_orig.md"
+    guide = body.with_suffix(".guide.md")
+    if failure in {"input", "guide"}:
+        body.parent.mkdir(parents=True, exist_ok=True)
+        (body if failure == "input" else guide).write_bytes(b"existing")
+    displayed = []
+    monkeypatch.setattr(
+        editor, "print", lambda message, **_: displayed.append(message), raising=False
+    )
+    submissions = []
+
+    def edit(argv):
+        if failure == "spawn":
+            raise FileNotFoundError("fake-editor")
+        target_id = displayed[0].removeprefix("editor input handoff target ID: ")
+        submissions.append(handoff_mcp._submit(handoff_input(target_id, "saved")))
+        if failure == "cancel":
+            raise KeyboardInterrupt
+        return SimpleNamespace(returncode=7)
+
+    run = Mock(side_effect=edit)
+    monkeypatch.setattr(editor, "subprocess", SimpleNamespace(run=run))
+    if failure == "cancel":
+        with pytest.raises(click.Abort):
+            runner.invoke(app, command, catch_exceptions=False)
+    else:
+        result = runner.invoke(app, command, catch_exceptions=False)
+        assert result.exit_code != 0
+    launch.assert_not_called()
+    if failure in {"input", "guide"}:
+        run.assert_not_called()
+        assert not displayed
+        assert (body if failure == "input" else guide).read_bytes() == b"existing"
+        return
+    run.assert_called_once_with(["fake-editor", str(body)])
+    target_id = displayed[0].removeprefix("editor input handoff target ID: ")
+    assert handoff_mcp._submit(handoff_input(target_id, "late"))["status"] == "rejected"
+    assert not guide.exists()
+    if failure == "spawn":
+        assert not body.read_bytes()
+    else:
+        assert submissions == [{"status": "accepted"}]
+        assert body.read_text() == handoff_body("saved", handoff_source)
 
 
 # 途中保存・再開は test_document_search.py に実同期を残す。
@@ -271,7 +340,6 @@ def test_tui_runs_editor_and_launches_codex_directly(
         events.append("tui")
         tui_calls.append((parameter, kwargs))
         assert kwargs["purpose"] == "tui codex"
-        assert kwargs["purpose"] == "tui codex"
         assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
         assert parameter.structured_output_schema_path is None
         assert parameter is builder_calls[1][1]
@@ -286,7 +354,7 @@ def test_tui_runs_editor_and_launches_codex_directly(
         "build_tui_request",
         record_build_parameter,
     )
-    monkeypatch.setattr(tui_module, "run_codex_tui", fake_run_codex_tui)
+    monkeypatch.setattr(tui_input, "run_codex_tui", fake_run_codex_tui)
 
     log_dir = root / ".cmoc/gu/log/sub_command"
     result = runner.invoke(app, ["tui"], catch_exceptions=False)
@@ -367,9 +435,9 @@ def test_tui_runs_editor_and_launches_codex_directly(
     assert not (root / ".cmoc" / "logs" / "sub_commands").exists()
 
 
-@pytest.mark.parametrize("is_plan", [False, True], ids=["tui", "decision-plan"])
+@pytest.mark.parametrize("is_assist", [False, True], ids=["tui", "decision-assist"])
 def test_tui_saves_input_and_ignores_both_roots_from_linked_worktree(
-    is_plan: bool,
+    is_assist: bool,
     committed_repository: Path,
     monkeypatch: pytest.MonkeyPatch,
     editor_input: Callable[[str], list[Path]],
@@ -392,8 +460,7 @@ def test_tui_saves_input_and_ignores_both_roots_from_linked_worktree(
     # ここでは linked の設定を main の設定で代用しないことを直接検査する。
     config = CmocConfig(num_parallel=3)
     load_config = Mock(return_value=config)
-    module = plan_module if is_plan else tui_module
-    monkeypatch.setattr(module, "load_config", load_config)
+    monkeypatch.setattr(tui_input, "load_config", load_config)
     monkeypatch.chdir(linked)
     opened_inputs = editor_input("\nlinked worktree task\n")
     tui_calls: list[tuple[AgentCallParameter, dict[str, object]]] = []
@@ -404,38 +471,23 @@ def test_tui_saves_input_and_ignores_both_roots_from_linked_worktree(
         handoff_start.return_value.close.assert_called_once_with()
         tui_calls.append((parameter, kwargs))
 
-    monkeypatch.setattr(module, "run_codex_tui", fake_run_codex_tui)
+    monkeypatch.setattr(tui_input, "run_codex_tui", fake_run_codex_tui)
 
-    if is_plan:
-        from commons.runtime_decision_validation import validate_decisions
-
-        def format_main(parameter, **kwargs):
-            assert parameter.agent_call_cwd == root.resolve()
-            assert parameter.enable_decision_validation_mcp
-            assert "linked worktree task" not in parameter.prompt
-            assert "ステージ済み・未ステージ・未追跡の変更を保つ" in parameter.prompt
-            assert not tui_calls
-            path = root / ".cmoc/gu/validation.json"
-            path.write_text(json.dumps(validate_decisions(root)))
-            return SimpleNamespace(
-                returncode=0, validation_record_path=path, output_text="validated"
-            )
-
-        monkeypatch.setattr(module, "run_codex_exec", format_main)
     result = runner.invoke(
-        app, ["decision", "plan"] if is_plan else ["tui"], catch_exceptions=False
+        app, ["decision", "assist"] if is_assist else ["tui"], catch_exceptions=False
     )
 
     assert result.exit_code == 0, result.output
     assert doctor_roots == [linked.resolve()]
-    assert load_config.call_count == (2 if is_plan else 1)
+    assert load_config.call_count == 1
     assert all(call.args == (linked.resolve(),) for call in load_config.call_args_list)
     assert len(tui_calls) == 1
     parameter, tui_kwargs = tui_calls[0]
     assert tui_kwargs["root"] == root.resolve()
     assert tui_kwargs["config"] is config
-    assert tui_kwargs["purpose"] == ("decision plan" if is_plan else "tui codex")
+    assert tui_kwargs["purpose"] == ("decision assist" if is_assist else "tui codex")
     assert parameter.agent_call_cwd == root.resolve()
+    assert parameter.enable_decision_validation_mcp is is_assist
     [saved_input] = (root / ".cmoc" / "gu" / "log" / "editor_input").glob("*_orig.md")
     assert opened_inputs == [saved_input]
     handoff_start.assert_called_once()
@@ -460,3 +512,37 @@ def test_tui_saves_input_and_ignores_both_roots_from_linked_worktree(
     )
     assert run_git(root, "status", "--short", "--", ".cmoc/gu").stdout.strip() == ""
     assert run_git(linked, "status", "--short", "--", ".cmoc/gu").stdout.strip() == ""
+
+
+@pytest.mark.parametrize("command", [["tui"], ["decision", "assist"]])
+@pytest.mark.parametrize("stage", ["guide", "initial"])
+@pytest.mark.parametrize("wrong_root", [Path("."), Path("/another-main")])
+def test_editor_rejects_changed_or_relative_builder_root(
+    cli_terminal_directory, monkeypatch, command, stage, wrong_root
+):
+    """ガイドも初回実行も開始時の main と照合し、別の場所へ依頼を渡さない。"""
+    root = cli_terminal_directory
+    monkeypatch.setattr(
+        path_model_module, "_resolve_git_worktree_roots", lambda *_: (root, root)
+    )
+    monkeypatch.setattr(runtime_cli_module, "run_doctor_preprocess", lambda _: None)
+    monkeypatch.setattr(tui_input, "ensure_prompt_editor_roots_ignored", lambda _: None)
+
+    def build(text):
+        guide = text == tui_input.ORIGINAL_PROMPT_PLACEHOLDER
+        target = wrong_root if guide == (stage == "guide") else root
+        return SimpleNamespace(agent_call_cwd=target, prompt=text)
+
+    monkeypatch.setattr(assist_module, "build_decision_assist_request", build)
+    monkeypatch.setattr(tui_module, "build_tui_request", build)
+    edit = Mock()
+    launch = Mock()
+    monkeypatch.setattr(tui_input, "edit_prompt_editor_input", edit)
+    monkeypatch.setattr(tui_input, "collect_prompt_editor_input", lambda *_: "task")
+    monkeypatch.setattr(tui_input, "load_config", Mock(return_value=CmocConfig()))
+    monkeypatch.setattr(tui_input, "run_codex_tui", launch)
+    result = runner.invoke(app, command, catch_exceptions=False)
+    assert result.exit_code == 1
+    assert "main worktree と一致しません" in result.output
+    assert edit.call_count == (stage == "initial")
+    launch.assert_not_called()

@@ -10,7 +10,7 @@ editor の待機中は、人間の直接入力に加え、依頼の引き渡し 
 
 - 人間が直接記入する場合に向けた console 案内は、入力する内容を示す、長くても数行程度の簡単な説明とする。文面の生成には入力案内 [DEC-000020] の `build_prompt_editor_input_console_guidance` を使う。
 - 依頼の引き渡しには、宛先の管理 [SPC-000175]、ガイドの生成と保持 [SPC-000176]、取得と上書きの MCP [SPC-000177]、失敗時を含む agent の責務 [SPC-000182] を適用する。
-- 完全 prompt skeleton と入力確定後の完全 prompt は、同じ builder [DEC-000022] で構築する。`cmoc tui` では汎用 TUI 用、`cmoc decision plan` では調査・提案用の builder を使う [DEC-000125]。plan の形式検証・修正には依頼本文を渡さない [DEC-000075]。
+- 完全 prompt skeleton と入力確定後の完全 prompt は、同じ builder [DEC-000022] で構築する。`cmoc tui` では `build_tui_request`、`cmoc decision assist` では `build_decision_assist_request` を使う [DEC-000125]。確定した依頼を初回 exec に渡す [DEC-000075]。
 - 生成済み editor input、handoff ガイド、および skeleton は実行時生成物であり、editor lifecycle または prompt 文面の正本ではない。
 
 skeleton 構築時と実行時のパラメータについて、全 field の比較は行わない。exec 専用の prompt 一致検査も行わない。

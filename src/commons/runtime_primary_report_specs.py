@@ -35,7 +35,7 @@ class PrimaryReportSpec:
 
 
 # 個別仕様が保存先と実行情報を定める現行の非対話末端サブコマンドだけを
-# 登録する。TUI の通知境界を使う tui と decision plan は含めない。
+# 登録する。TUI の通知境界を使う tui と decision assist は含めない。
 # {{work-root}}/spec/app_spec/windows_toast_notification.md
 _PRIMARY_REPORT_SPECS: dict[str, PrimaryReportSpec] = {
     "doctor": PrimaryReportSpec(

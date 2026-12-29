@@ -32,15 +32,16 @@ def build_file_access_policy(
             mode_prohibit = [
                 "decision, reference, spec, realization は書き込み禁止",
             ]
-        case FileAccessMode.DECISION_PLAN:
-            # NOTE
-            #   `cmoc decision plan` 専用
+        case FileAccessMode.DECISION_ASSIST:
+            # 対話を通して同じ上限を保ち、実際の編集はその時点の依頼に限る。
             mode_prohibit = [
-                "decision, reference, spec は書き込み禁止",
+                "編集を依頼されたと判断できない場合は、形式修正を含め decision, reference, spec を変更してはいけない",
+                "decision, reference は依頼された範囲を越えて編集してはいけない",
+                "spec への書き込みは、参照関係の修正を依頼された範囲で decision・spec への参照先 ID と付随する短い説明を直す場合に限る。見出し先頭の項目 ID や仕様の内容を変更してはいけない",
                 "realization は読み書き禁止",
             ]
         case FileAccessMode.DECISION_WRITE:
-            # decision の形式検証・修正ステップだけで使う。
+            # apply の形式検証・修正ステップだけで使う。
             mode_prohibit = [
                 # decision は読み書き許可
                 "reference, spec, realization は読み書き禁止",

@@ -161,10 +161,10 @@
   "reference/src/reference/request_builder/decision/apply/launch_exec.py": {
     "last_investigated_at": null
   },
-  "reference/src/reference/request_builder/decision/format.py": {
+  "reference/src/reference/request_builder/decision/assist/launch_tui.py": {
     "last_investigated_at": null
   },
-  "reference/src/reference/request_builder/decision/plan/launch_tui.py": {
+  "reference/src/reference/request_builder/decision/format.py": {
     "last_investigated_at": null
   },
   "reference/src/reference/request_builder/feedback/report/normalize_issue.json": {
@@ -260,7 +260,7 @@
   "spec/app_spec/sub_command/decision_apply.md": {
     "last_investigated_at": null
   },
-  "spec/app_spec/sub_command/decision_plan.md": {
+  "spec/app_spec/sub_command/decision_assist.md": {
     "last_investigated_at": null
   },
   "spec/app_spec/sub_command/doctor.md": {
@@ -560,6 +560,9 @@
   "src/commons/runtime_state.py": {
     "last_investigated_at": "2026-10-19_21-48-43_025"
   },
+  "src/commons/runtime_tui_input.py": {
+    "last_investigated_at": null
+  },
   "src/commons/runtime_windows_toast.py": {
     "last_investigated_at": "2026-10-19_21-50-31_714"
   },
@@ -581,7 +584,7 @@
   "src/sub_commands/decision/apply.py": {
     "last_investigated_at": null
   },
-  "src/sub_commands/decision/plan.py": {
+  "src/sub_commands/decision/assist.py": {
     "last_investigated_at": null
   },
   "src/sub_commands/doctor.py": {
@@ -710,7 +713,7 @@
   "test/test_codex_session.py": {
     "last_investigated_at": "2026-10-19_06-50-26_015"
   },
-  "test/test_decision_plan_cli.py": {
+  "test/test_decision_assist_cli.py": {
     "last_investigated_at": null
   },
   "test/test_decision_validation.py": {

@@ -22,7 +22,7 @@
         "model": "gpt-6.3-astra",
         "reasoning_effort": "max"
       },
-      "build_decision_plan_request": {
+      "build_decision_assist_request": {
         "model_provider": "openai",
         "model": "gpt-6.3-astra",
         "reasoning_effort": "max"

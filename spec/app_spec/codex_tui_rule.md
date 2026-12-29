@@ -1,12 +1,12 @@
 # [SPC-000073] Codex TUI 呼び出し規約
 
-本書は、汎用 TUI（`cmoc tui`）と `cmoc decision plan` の調査・提案で行う初回 exec と自動移行先の TUI、および後日の `cmoc resume` の対話起動を対象とする。各段階には共通呼び出し規約 [SPC-000001] を適用する。plan で先に行う形式検証・修正 [DEC-000003] は、初回 exec に含めない。
+本書は、汎用 TUI（`cmoc tui`）と `cmoc decision assist` で行う初回 exec と自動移行先の TUI、および後日の `cmoc resume` の対話起動を対象とする。各段階には共通呼び出し規約 [SPC-000001] を適用する。
 
-公開 resume の入口 [SPC-000457]、適格性 [SPC-000459]、workload の保持 [SPC-000460] に従う。各 workload の目的と権限は、汎用 TUI の共通規定 [SPC-000501]、plan の起動パラメータ [SPC-000327] と調査結果の扱い [SPC-000329] に従う。
+公開 resume の入口 [SPC-000457]、適格性 [SPC-000459]、workload の保持 [SPC-000460] に従う。各 workload の目的と権限は、汎用 TUI の共通規定 [SPC-000501]、assist の起動パラメータ [SPC-000327] と相談・編集の範囲 [SPC-000329] に従う。
 
 ## [SPC-000074] TUI の新規起動と対話 resume
 
-汎用 TUI と plan の調査・提案では、初回の 1 ターンを `codex exec` で実行し、その会話を TUI で続ける。長い完全 prompt を argv に載せず、入力確定後の貼り付けや送信操作を人間に要求しないことを目的とする。初回 exec は元の依頼を実行する本命ターンであり、準備や要約だけを行う call ではない。
+汎用 TUI と assist では、初回の 1 ターンを `codex exec` で実行し、その会話を TUI で続ける。長い完全 prompt を argv に載せず、入力確定後の貼り付けや送信操作を人間に要求しないことを目的とする。初回 exec は元の依頼を実行する本命ターンであり、準備や要約だけを行う call ではない。
 
 ### [SPC-000075] TUI 起動と再開の call ID
 
@@ -18,9 +18,9 @@
 
 ### [SPC-000076] 新規起動の二段階実行
 
-新規起動では、所属リポジトリの登録から確定した main worktree を保持する [DEC-000124]。ガイドの雛形、plan の形式検証・修正、初回 exec の各段階で、builder が返した作業先と照合してから使う。不一致ならガイドの提示やその呼び出しを止め、作業先や prompt を書き換えて続行しない。
+新規起動では、所属リポジトリの登録から確定した main worktree を保持する [DEC-000124]。ガイドの雛形と初回 exec の両方で、builder が返した作業先と照合してから使う。不一致ならガイドの提示やその呼び出しを止め、作業先や prompt を書き換えて続行しない。
 
-1. editor input を確定する。plan では独立した形式検証・修正の合格 [SPC-000411] を確認してから、調査・提案の builder で完全 prompt を確定する。汎用 TUI は入力確定後にその builder で構築する。
+1. editor input を確定し、各 workload の builder [SPC-000281] で初回 exec 用の完全 prompt を構築する。assist での検証 MCP の扱い [SPC-000411] に従い、形式違反が残っていても対話を開始できるようにする。
 2. 完全プロンプトの保存と標準入力 [SPC-000037] に従って初回 Codex call 用の完全 prompt を保存し、その保存本文を stdin 入力として初回 exec を開始する。
 3. 非対話呼び出しの会話 ID [SPC-000040] に従って ID を取得し、最終的な成否の判定 [SPC-000052] に従って CLI の正常終了と当該 call の最終成功を確認する。ID の取得だけでは初回完了としない。
 4. 初回 process の終了と必要な記録の保存を確認し、以下の検査済み再開入力を構築する。新しい TUI process 用の設定・MCP・通知を準備する。
@@ -51,11 +51,14 @@ TUI process は対話型の Codex を起動し、端末の入出力を使用す�
 
 ### [SPC-000079] process ごとの資源準備
 
-共用するモデル設定値と、process ごとに準備する資源を区別する。起動管理側は、新しい TUI process の argv override、feedback・handoff・文書検索 MCP の接続・capability・診断 context、および通知設定を準備する。feedback の報告と収集 [SPC-000032]、依頼の引き渡し用 MCP [SPC-000033]、文書検索 MCP [SPC-000034] と、通知の発火と Codex CLI の設定 [SPC-000530]、Windows 通知の送信処理 [SPC-000533] に従って準備・終了処理を行い、終了済み process のものを再使用しない。初回失敗・取消・TUI 起動失敗でも、作成済み資源を回収する。
+共用するモデル設定値と、process ごとに準備する資源を区別する。起動管理側は、初回 exec、自動移行先の TUI、後日の公開 resume で、各 process 用の argv override、MCP の接続・capability・診断 context、および通知設定を準備する。終了済み process のものは再使用せず、初回失敗・取消・TUI 起動失敗でも作成済み資源を回収する [DEC-000097]。
+
+- 両 workload で feedback の報告と収集 [SPC-000032]、依頼の引き渡し用 MCP [SPC-000033]、文書検索 MCP [SPC-000034] を準備する。assist では同じ作業先の形式検証 MCP [SPC-000411] も毎回新しく接続する。
+- 通知の準備・終了処理は、通知の発火と Codex CLI の設定 [SPC-000530]、Windows 通知の送信処理 [SPC-000533] に従う。
 
 #### [SPC-000080] editor input handoff MCP の準備
 
-汎用 TUI と plan の調査・提案の builder [DEC-000022] は、TUI 起動用の初回 exec と対話 resume の両方で MCP を有効にし、初回 exec の完全 prompt に handoff instruction を含める。
+汎用 TUI と assist の builder [DEC-000022] は、TUI 起動用の初回 exec と対話 resume の両方で MCP を有効にし、初回 exec の完全 prompt に handoff instruction を含める。
 
 接続と送信元情報の供給・記録・flush は、依頼の引き渡し用 MCP [SPC-000033] に従う。この準備を skeleton 構築の前提にはしない。送信元情報は、skeleton と入力確定後の完全 prompt のいずれの builder 引数にも含めず、転記用の情報を prompt へ注入しない。
 
@@ -71,7 +74,7 @@ TUI process は対話型の Codex を起動し、端末の入出力を使用す�
 
 ## [SPC-000083] TUI の固定 session ID
 
-cmoc は、ユーザーが TUI 内でセッションを切り替えない前提で振る舞う。TUI の管理対象は、起動時に指定する Codex session ID に固定する。新規起動では、成功した初回 exec で取得した ID を使う。plan では調査・提案の ID を使い、形式検証・修正の ID を使わない [DEC-000097]。後日の公開 resume では、再開対象の適格性と会話選択 [SPC-000459] に従い、再開元の記録から解決した同じ ID を使う。
+cmoc は、ユーザーが TUI 内でセッションを切り替えない前提で振る舞う。TUI の管理対象は、起動時に指定する Codex session ID に固定する。新規起動では、成功した初回 exec で取得した ID を使う [DEC-000097]。後日の公開 resume では、再開対象の適格性と会話選択 [SPC-000459] に従い、再開元の記録から解決した同じ ID を使う。
 
 セッション切り替えの検出・追跡・禁止も、切り替えなかったことの確認も行わない。この前提を TUI の操作監視や agent 向け prompt による強制へ置き換えない。実際にユーザーが切り替えても管理対象の ID は変えず、切り替え先や終了時に画面に表示されていた会話を `cmoc resume` で再開できる保証は持たない。
 
@@ -87,6 +90,6 @@ TUI の call 記録には、Codex CLI の呼び出し記録 [SPC-000035] が定�
 - TUI process の生成・終了と終了コードを確認でき、初回 exec から TUI への移行中と公開 resume の検査から起動までを含め、固定した session ID の同時使用を防げること。
 - 明示した会話を初期 prompt の再送なしで対話再開でき、存在しない会話を新規会話や最新会話で代替しないこと。
 - 保存された cwd と `$CODEX_HOME` の使用場所、起動時の model provider・Model・Reasoning Effort・provider-local 設定・sandbox・承認設定の override が対話 resume に適用され、元の workload の規定を保てること。
-- 再開した process が新しい feedback・handoff・文書検索 MCP の設定と context を使用し、初回 exec を含む終了済み process の接続へ戻らないこと。失敗・取消時も含め、接続・capability・子 process を回収できること。
+- 再開した process がその作業に提供する MCP（assist の形式検証を含む）の新しい設定と context を使用し、初回 exec を含む終了済み process の接続へ戻らないこと。失敗・取消時も含め、接続・capability・子 process を回収できること。
 
 通知専用処理との連携の検証項目は、通知の実装前に確認する外部契約 [SPC-000531] に従う。必要な契約を確認できない場合は未検証事項として残し、推測や Fake の挙動を確定済みの外部契約に置き換えない。

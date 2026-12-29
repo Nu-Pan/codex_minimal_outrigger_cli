@@ -100,7 +100,7 @@ NONINTERACTIVE_SCENARIO_COMMANDS = {
 
 TUI_SCENARIOS = (
     (("tui",), "tui codex"),
-    (("decision", "plan"), "decision plan"),
+    (("decision", "assist"), "decision assist"),
 )
 
 RESUME_COMMAND = ("resume",)
@@ -526,7 +526,10 @@ def _assert_real_codex_call(path: Path, *, tui: bool = False) -> dict[str, objec
     assert override["model_reasoning_effort"] == call_config.reasoning_effort
     search_server = override["mcp_servers"]["cmoc_document_search"]
     validation = override["mcp_servers"]["cmoc_decision_validation"]
-    assert validation["enabled"] is (agent_call_kind == "build_decision_format_request")
+    assert validation["enabled"] is (
+        agent_call_kind
+        in {"build_decision_format_request", "build_decision_assist_request"}
+    )
     if agent_call_kind in {
         "build_decision_format_request",
         "build_primary_report_review_request",
@@ -580,7 +583,7 @@ def _assert_real_codex_call(path: Path, *, tui: bool = False) -> dict[str, objec
     ]
     if agent_call_kind in {
         "build_tui_request",
-        "build_decision_plan_request",
+        "build_decision_assist_request",
     }:
         editor_input_server = override["mcp_servers"]["cmoc_editor_input"]
         assert editor_input_server["enabled_tools"] == [
@@ -1208,15 +1211,6 @@ def test_tui_leaf_commands_and_resume_use_real_codex_response_over_production_pt
     assert len(tui_calls) == 1
     tui_payload = _assert_real_codex_call(next(iter(tui_calls)), tui=True)
     assert tui_payload["purpose"] == tui_purpose
-    if command == ("decision", "plan"):
-        (format_call,) = (
-            path
-            for path in exec_calls
-            if json.loads(path.read_text())["agent_call_kind"]
-            == "build_decision_format_request"
-        )
-        _assert_real_codex_call(format_call)
-        exec_calls.remove(format_call)
     assert len(exec_calls) == 1
     initial_payload = _assert_real_codex_call(next(iter(exec_calls)))
     assert initial_payload["agent_call_kind"] == tui_payload["agent_call_kind"]

@@ -110,7 +110,7 @@ cmoc は、`AgentCallParameter`、`CmocConfig` などから決まる呼び出し
 
 すべての Codex CLI 呼び出しで、専用引数 `--sandbox` を明示する。`AgentCallParameter` を使う呼び出しでは、すべての有効な file access mode [DEC-000020] に `workspace-write` を使う [DEC-000072]。未知の mode は起動前に拒否する。`AgentCallParameter` を使用しない動作確認用の呼び出しでは `--sandbox read-only` を使う [DEC-000131]。
 
-`AgentCallParameter.file_access_mode` は、プロンプトで指示するファイルアクセス制限 [SPC-000017] を選ぶ。`READONLY` と `DECISION_PLAN` でも一時作業領域への書き込みを許容する。OS sandbox でリポジトリ全体への書き込みを禁止することは目的としない。
+`AgentCallParameter.file_access_mode` は、プロンプトで指示するファイルアクセス制限 [SPC-000017] を選ぶ。`READONLY` でも一時作業領域への書き込みを許容する。OS sandbox でリポジトリ全体への書き込みを禁止することは目的としない。
 
 sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_mode` を上書きしてはならない。`workspace-write` を使う呼び出しでは、`/tmp` を書き込み対象に含める補助設定として、`sandbox_workspace_write.exclude_slash_tmp=false` を呼び出し単位で明示的に上書きする。この補助設定には、Codex CLI 引数による設定の上書き [SPC-000011] に従って `--config` を使う。
 
@@ -140,8 +140,8 @@ sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_m
 
 | 作業 | mode |
 |---|---|
-| 形式検証・修正 [DEC-000003] | `DECISION_WRITE` |
-| plan の調査・提案と対話 | `DECISION_PLAN` |
+| apply の形式検証・修正 [DEC-000003] | `DECISION_WRITE` |
+| assist の初回処理・対話・再開（依頼に応じた編集範囲 [SPC-000329]） | `DECISION_ASSIST` |
 | apply の spec 同期 | `SPEC_WRITE` |
 | apply の realization 追従、refactor | `REALIZATION_WRITE` |
 | 汎用 TUI、両 join の競合解消、feedback の修正 | `SPEC_AND_REALIZATION_WRITE` |
@@ -203,7 +203,7 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 
 - agent call ごとの直接設定、値の意味、検証境界、および provider に対する cmoc の責務境界は、モデル提供元と呼び出し設定 [SPC-000065] を正本とする
 - cmoc は各 agent call に使用する設定を、呼び出しごとの直接設定 [SPC-000067] が定める設定取得キーの選択規則と、回復確認時の設定の例外 [SPC-000069] に従って取得する
-- `cmoc decision plan` の形式検証・修正と調査・提案の設定は独立に取得する。調査・提案の初回 exec と移行先 TUI の設定の共用は、TUI 起動での設定の確定 [SPC-000068] に従う
+- `cmoc decision assist` と汎用 TUI での初回 exec と移行先 TUI の設定の共用は、TUI 起動での設定の確定 [SPC-000068] に従う
 - 取得した model provider、Model、Reasoning Effort、および provider-local 設定は、初回、Structured Output の補正、retry、および回復待ち後の再開を含む同一 agent call 内の全 Codex call で変更せず使用する
 - Codex CLI に対する Model と Reasoning Effort は、すべての呼び出しで次の argv により明示的に上書きする
     - Model: `--model`, `{{model-name}}`
@@ -225,7 +225,7 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 
 cmoc は作業の段階と入力に合わせて初期プロンプトを組み立てる [DEC-000046]。呼び出しごとの指示と権限 [DEC-000049] は同じ作業先・対象・段階に対応させる。
 
-指示文の要件 [DEC-000011] は、動的入力や各 policy を組み込んだ最終 prompt で確認する [DEC-000140]。spec の見直しを許す指示 [SPC-000270] は、spec を編集対象とする作業にだけ含める。realization を編集する作業では、エージェントが補った条件も含め現行の spec に従うことを伝える [SPC-000269]。
+指示文の要件 [DEC-000011] は、動的入力や各 policy を組み込んだ最終 prompt で確認する [DEC-000140]。spec の見直しを許す指示 [SPC-000270] は、仕様の内容を編集できる作業にだけ含める。assist には参照の整合性を確認する指示 [DEC-000021] を含め、仕様の見直しを許す指示は含めない [DEC-000082]。realization を編集する作業では、エージェントが補った条件も含め現行の spec に従うことを伝える [SPC-000269]。
 
 ### [SPC-000026] prompt literal の役割と制限
 
@@ -321,26 +321,28 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 
 ## [SPC-000411] decision の形式検証 MCP
 
-- `AgentCallParameter.enable_decision_validation_mcp` [DEC-000020] を有効にするのは plan・apply の形式検証・修正 [DEC-000003] だけとする。回復後も同じ作業先を使う。提案・対話・同期など別の呼び出しには引き継がない。
-- 起動管理側は検証 tool の公開定義 [DEC-000023] に従って local stdio MCP を提供する。plan では main、apply では run の worktree に対象を固定する。利用者の同名 server 設定や tool の入力で検証先を変更できないようにする。
-- 検証対象は decision 全体とし、項目の ID と表題中の参照 [DEC-000001] を区別する。ID を正規化して異なる表記を一致させない。表題の参照切れと、項目 ID の重複はどちらも違反とする。検証のために spec を読まない。
-- 初回も修正後もエージェントが検証 MCP を呼び出す。cmoc はこの呼び出しに属する最後の検証結果を、検証対象となった decision 全体のパスと内容に対応付けて確認する。保存済みの最終状態と一致し、結果が出力 schema に適合し、合格条件 [DEC-000003] を満たす場合だけ次へ進む。
-- 未実行、通信・検査の失敗、違反の残存、検証後の追加・削除・変更、結果と対象の対応が不明な場合はいずれも未完了とする。以前の合格、CLI の正常終了やエージェントの申告で代用しない。検証は決定内容の妥当性や参照意図の保存を保証しない。
-- 未完了の理由と判明した問題箇所を記録して人間に示す。plan は途中の修正を残し [DEC-000121]、apply は失敗した単位の取り消し規則 [DEC-000132] に従う。
+作業ごとの builder [DEC-000022] が `AgentCallParameter.enable_decision_validation_mcp` [DEC-000020] を有効にするのは次の二つの用途に限る。起動管理側は検証 tool の公開定義 [DEC-000023] に従い、検証を有効にした各 Codex process に local stdio MCP で `cmoc_decision_validation.validate` を提供する。同名の外部設定や tool の入力で検証先を変更させず、無効な呼び出しでは外部設定による提供も防ぐ [DEC-000072]。
+
+検証 MCP は固定した作業先に保存された最新の decision 全体を読み、ファイルを変更しない。項目の ID と表題中の参照 [DEC-000001] を区別し、ID を正規化して異なる表記を一致させない。表題の参照切れと項目 ID の重複はどちらも違反とする。検証 MCP は spec を読まず、SPC 参照や外部リンクを検査しない。形式の合格だけでは決定内容の妥当性や参照意図の保存を保証できない。
+
+- **assist の初回 exec・自動移行先の対話・後日の再開**　いずれも対話と同じ main worktree に固定する。decision を編集したら、エージェントは最後の保存後に検証し、結果と残った問題を示す。依頼外の違反は修正せず報告し、検証できなければ理由を示す [DEC-000121]。参照の意図や spec に関わる参照は原文で確かめる [SPC-000329]。cmoc は検証合格を初回処理の成功、対話への移行・継続・再開の条件にしない。
+- **apply の形式検証・修正**　回復後も同じ run worktree に固定する。エージェントは最初に検証し、検査が正常に終了して違反が報告された場合に限って修正を行う。決定内容や参照先の推測を要する箇所は変更せず、場所と理由を報告する。修正したら最後の保存後に再検証する。cmoc はこの呼び出しに属する最後の結果を検証対象全体のパスと内容に対応付け、保存済みの最終状態と一致し、出力 schema に適合し、`status == "ok"` かつ `problems == []` の場合だけ spec 同期へ進む [DEC-000003]。
+    - 未実行、通信・検査の失敗、違反の残存、検証後の追加・削除・変更、結果と対象の対応が不明な場合はいずれも未完了とする。assist を含む別の呼び出しの結果、以前の合格、CLI の正常終了やエージェントの申告で代用しない。
+    - 未完了の理由と判明した問題箇所を記録して人間に示す。失敗した単位の取り消し規則 [DEC-000132] に従う。
 
 ## [SPC-000034] 文書検索 MCP
 
 検索の対象、信頼境界、同期、結果、失敗、および資源管理は、cmoc 専用文書検索 [SPC-000147] を正本とする。本節は call と MCP 接続の責務を所有する。
 
 - 検索 MCP の有効化を `AgentCallParameter` [DEC-000020] で呼び出し単位に指定する。builder が完全 prompt を構築する場合は、検索の有効状態を起動パラメータと一致させる。
-- decision plan の調査・提案、汎用 TUI、decision apply の spec 同期と realization 追従、refactor の所見調査・修正、feedback の normalization・remediation、および run/session join の競合解消では、関連原文への到達のため検索を提供する。decision の形式検証・修正、短い応答だけで可用性を確認する回復 probe、固定した report 本文だけを読む重要事項確認用 call では検索を無効にする。
+- `decision assist` と汎用 TUI の初回 exec・対話・再開、`decision apply` の spec 同期と realization 追従、refactor の所見調査・修正、feedback の normalization・remediation、および run/session join の競合解消では、関連原文への到達のため検索を提供する。apply の形式検証・修正、短い応答だけで可用性を確認する回復 probe、固定した report 本文だけを読む重要事項確認用 call では検索を無効にする。
 - 各 call では検索要求時の自動同期を使う。起動時の検索設定・検索用コンポーネントの検査と索引同期は、doctor 前処理の実行手順 [SPC-000128]、検索索引の同期 [SPC-000141] に従う。Structured Output の補正・retry・再開でも検索の有効状態と work-root を維持する。
 - 有効な各 Codex process に local stdio MCP 接続を設ける。検索 server の cwd、実行ファイル、引数、許可 tool、approval behavior、起動・tool 期限、および信頼された context の供給を、呼び出し単位の argv override で管理する。設定の符号化には Codex CLI 引数による設定の上書き [SPC-000011] を使う。
 - 起動管理側は、内側の検索要求の全体上限に停止・回収・返送の余裕を加えて、外側の MCP tool 期限を設定する。有効な設定変更時も、実行途中の動的延長に依存せずこの関係を保つ。内側の期限と停止は、文書検索の排他・期限・終了 [SPC-000155] に従う。余裕の具体値は実装に委ね、文書検索の受入条件 [SPC-000158] で連携を検証する。
 - 起動管理側は、検索の診断記録を呼出し元のサブコマンドログへ届け、実行 ID・Codex call・対象 work-root と対応付ける信頼された context を供給する。context は MCP 引数や agent の申告から決めない。記録と相関の要件は、索引同期の診断記録 [SPC-000119] に従う。
 - server namespace と公開 tool の正確な名前は、検索 tool の公開定義 [DEC-000023] の `SEARCH_MCP_SERVER` と `SEARCH_TOOL_NAME` を使う。この namespace の user/project 設定に依存せず、別 server・tool・work-root への差替えを許さない。無効な call では同名の外部設定を残して検索を提供してはならない。
 - 通常の検索 tool は human approval、auto-review、command escalation を要求せず利用できるよう設定する。これは sandbox、permission profile、network access、file access mode の拡張を意味しない。
-- `$CODEX_HOME/config.toml` を書き換えない。既存 feedback/handoff MCP の設定と接続を保持して共存させ、検索設定の注入で上書き・無効化しない。
+- `$CODEX_HOME/config.toml` を書き換えない。同じ呼び出しで有効な feedback・handoff・decision 形式検証 MCP の設定と接続を保持して共存させ、検索設定の注入で上書き・無効化しない。
 - Codex process の終了時は起動管理側が接続を閉じ、検索側の子 process 回収まで確認する。TUI と `codex exec` のどちらにも同じ接続境界を適用する。
 
 ## [SPC-000035] Codex CLI 呼び出し情報の保存

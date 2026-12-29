@@ -1,26 +1,21 @@
-"""decision の形式検証 MCP、保存状態の照合と plan の停止条件 [SPC-000411]。"""
+"""decision の形式検証 MCP、保存状態の照合と apply の停止条件 [SPC-000411]。"""
 
 import json
 from types import SimpleNamespace
 
 import pytest
-from _cli_support import runner
-from _git_support import run_git
 from jsonschema import Draft202012Validator
 from reference.mcp.decision_validation import (
     VALIDATION_TOOL_INPUT_SCHEMA,
     VALIDATION_TOOL_OUTPUT_SCHEMA,
 )
 
-import commons.runtime_cli as runtime_cli
-import sub_commands.decision.plan as plan
 from commons.runtime_decision_validation import (
     require_decision_validation,
     validate_decisions,
 )
 from commons.runtime_decision_validation_mcp import _response
 from commons.runtime_errors import CmocError
-from main import app
 
 
 def test_validation_checks_exact_ids_across_documents(cli_repository):
@@ -141,47 +136,3 @@ def test_validation_only_accepts_the_last_success_for_exact_saved_tree(
     saved["result"]["extra"] = 1
     record.write_text(json.dumps(saved))
     reject()
-
-
-def test_plan_keeps_edits_and_stops_when_validation_is_stale(
-    ready_content_session, tmp_path, monkeypatch
-):
-    """形式修正が合格後に変わったら、利用者の各差分と未確定の修正を残す。"""
-    root, _, _ = ready_content_session
-    readme = root / "README.md"
-    readme.write_text("staged\n")
-    run_git(root, "add", "README.md")
-    readme.write_text("unstaged\n")
-    (root / "new.txt").write_text("user\n")
-    head = run_git(root, "rev-parse", "HEAD").stdout
-    monkeypatch.setattr(runtime_cli, "run_doctor_preprocess", lambda *_: None)
-    monkeypatch.setattr(
-        plan,
-        "edit_prompt_editor_input",
-        lambda _root, path, _guide: path.write_text("提案してください"),
-    )
-    monkeypatch.setattr(
-        plan, "run_codex_tui", lambda *args, **kwargs: pytest.fail("stale validation")
-    )
-
-    def format_document(parameter, **kwargs):
-        assert parameter.agent_call_cwd == root
-        assert "提案してください" not in parameter.prompt
-        path = root / "decision/new.md"
-        path.write_text("# [DEC-000010] 修正\n")
-        record = tmp_path / "result.json"
-        record.write_text(json.dumps(validate_decisions(root)))
-        path.write_text("# [DEC-000010] 再修正\n")
-        return SimpleNamespace(
-            returncode=0, validation_record_path=record, output_text="修正完了"
-        )
-
-    monkeypatch.setattr(plan, "run_codex_exec", format_document)
-    result = runner.invoke(app, ["decision", "plan"], catch_exceptions=False)
-    assert result.exit_code == 1, result.output
-    assert "最後の検証後" in result.output
-    assert run_git(root, "rev-parse", "HEAD").stdout == head
-    assert run_git(root, "show", ":README.md").stdout == "staged\n"
-    assert readme.read_text() == "unstaged\n"
-    assert (root / "new.txt").read_text() == "user\n"
-    assert (root / "decision/new.md").read_text() == "# [DEC-000010] 再修正\n"

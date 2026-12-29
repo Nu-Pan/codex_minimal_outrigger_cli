@@ -3,7 +3,7 @@
 正本仕様:
 - {{work-root}}/spec/app_spec/sub_command/doctor.md
 - {{work-root}}/spec/app_spec/sub_command/tui.md
-- {{work-root}}/spec/app_spec/sub_command/decision_plan.md
+- 決定の相談・編集の入口 [SPC-000321]
 - {{work-root}}/spec/app_spec/sub_command/decision_apply.md
 - {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
 - {{work-root}}/spec/app_spec/sub_command/editing_run.md
@@ -63,7 +63,7 @@ def test_public_cli_leaf_commands_match_spec(cli_command: click.Command) -> None
         ("doctor",),
         ("feedback", "report"),
         ("feedback", "close"),
-        ("decision", "plan"),
+        ("decision", "assist"),
         ("decision", "apply"),
         ("realization", "refactor"),
         ("run", "abandon"),
@@ -100,9 +100,30 @@ def test_help_renders_without_typer_click_compatibility_error(
     assert "run" in rendered
 
     runner = CliRunner()
-    for command_path in (("decision", "apply"), ("run", "join")):
+    for command_path in (
+        ("decision", "assist"),
+        ("decision", "apply"),
+        ("run", "join"),
+    ):
         result = runner.invoke(cli_command, [*command_path, "--help"])
         assert result.exit_code == 0, result.output
+
+
+def test_assist_replaces_plan_without_arguments(cli_command, tmp_path, monkeypatch):
+    """公開名を help と補完で揃え、旧名や追加の引数は処理開始前に拒否する。"""
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    group = cli_command.commands["decision"]
+    with click.Context(group, info_name="decision") as context:
+        assert {item.value for item in group.shell_complete(context, "")} == {
+            "assist",
+            "apply",
+        }
+        help_text = group.get_help(context)
+        assert "assist" in help_text and "plan" not in help_text
+    for args in (["plan"], ["assist", "extra"], ["assist", "--resume"]):
+        assert runner.invoke(cli_command, ["decision", *args]).exit_code == 2
+    assert not (tmp_path / ".cmoc").exists()
 
 
 @pytest.mark.parametrize("workload", ["apply", "refactor"])

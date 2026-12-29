@@ -1,7 +1,6 @@
-"""decision plan と decision apply に共通する形式検証・修正用のリクエスト。"""
+"""`cmoc decision apply` の形式検証・修正用のリクエスト。"""
 
 from pathlib import Path
-from typing import Literal
 
 from reference.mcp.decision_validation import (
     VALIDATION_MCP_SERVER,
@@ -13,42 +12,28 @@ from reference.prompt_builder.complete_prompt import build_complete_prompt
 from reference.request_builder.basic import AgentCallParameter, FileAccessMode
 
 
-def build_decision_format_request(
-    agent_call_cwd: Path, command: Literal["plan", "apply"]
-) -> AgentCallParameter:
+def build_decision_format_request(agent_call_cwd: Path) -> AgentCallParameter:
     """decision の決定内容を保ち、形式だけを検証・修正する非対話 call を構築する。
 
-    plan ではユーザー指示の確定後、apply では spec 同期前にそれぞれ実行する。
-    検証は MCP tool が行い、エージェントが必要な修正と再検証を行う。
+    spec 同期前に検証 MCP で検査し、エージェントが必要な修正と再検証を行う。
 
     Args:
-        agent_call_cwd: plan では main worktree、apply では run worktree の root。
-        command: 形式検証・修正を実行する decision サブコマンド。
+        agent_call_cwd: apply の run worktree の root。
     """
-    if command not in ("plan", "apply"):
-        raise ValueError(f"Unknown decision command: {command!r}")
-    path_context = AgentCallPathContext.for_worktree_root(
-        agent_call_cwd, kind="main" if command == "plan" else "linked"
-    )
+    # 形式修正は apply の隔離された作業先だけで行う。
+    path_context = AgentCallPathContext.for_worktree_root(agent_call_cwd, kind="linked")
 
     # decision 全体の検査が必要なので、差分や文書検索による対象の絞り込みはしない。
     file_access_mode = FileAccessMode.DECISION_WRITE
     validation_tool = f"{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}"
-    scope = (
-        "- 対象は `{{work-root}}` ツリー内の decision file すべて\n"
-        "- 修正は、検証 MCP が指摘した形式違反と、それに関連する decision 内の参照に限定すること"
-    )
-    # plan は人間の作業中のファイルを直接扱う。
-    if command == "plan":
-        scope += (
-            "\n- 現在の保存内容を基準に、ステージ済み・未ステージ・未追跡の変更を保つこと。"
-            "変更の退避や巻き戻し、ステージ、commit は行わず、途中で止める場合も行った形式修正を残すこと"
-        )
     complete_prompt = build_complete_prompt(
         task=f"""
         決定内容と参照先を保ち、MCP tool `{validation_tool}`（検証 MCP）による形式検証に合格するよう decision を修正すること
         """,
-        scope=scope,
+        scope="""
+        - 対象は `{{work-root}}` ツリー内の decision file すべて
+        - 修正は、検証 MCP が指摘した形式違反と、それに関連する decision 内の参照に限定すること
+        """,
         completion_criteria="""
         - 一部だけを修正した場合も、変更を保存し、最後の修正後に検証 MCP を実行すること。検証後に対象が変わったら decision 全体を再検証すること
         - 最後の検証で `status` が `ok` かつ `problems` が空配列の場合だけ、形式検証に合格したと判断すること

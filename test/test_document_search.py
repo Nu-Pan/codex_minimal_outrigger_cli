@@ -1775,7 +1775,7 @@ def test_stdio_mcp_discovers_only_search_and_reports_not_ready(
         "config": None,
         "log_context": {
             "path": str(log_path),
-            "command": "decision plan",
+            "command": "decision assist",
             "execution_id": "exec_test",
             "codex_call_id": "cc_test",
         },
@@ -1855,7 +1855,7 @@ def test_stdio_mcp_discovers_only_search_and_reports_not_ready(
     assert events[-1]["failure_code"] == "NOT_READY"
     assert events[-1]["decision_seconds"]["post_sync_search"] is None
     assert all(event["codex_call_id"] == "cc_test" for event in events)
-    assert all(event["command"] == "decision plan" for event in events)
+    assert all(event["command"] == "decision assist" for event in events)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is unavailable")

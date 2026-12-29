@@ -36,14 +36,14 @@ def build_reference_policy() -> tuple[PlaceholderMap, SDHeader]:
 
 
 def build_reference_integrity_policy() -> tuple[PlaceholderMap, SDHeader]:
-    """spec の編集と変更への追従に共通する、参照の確認・修正基準を構築する。"""
+    """文書の編集と変更への追従に共通する、参照の確認・修正基準を構築する。"""
     # 参照元を調査できるかと、その参照を編集できるかを分けて判断させる。
     return (
         {},
         SDHeader(
             "reference integrity policy",
             SDPolicy(
-                what_is_this="spec の編集や decision・spec の変更への追従で影響を受ける参照を、次の基準で確認すること",
+                what_is_this="decision・reference・spec の編集やその変更への追従で影響を受ける参照を、次の基準で確認すること",
                 require=(
                     "確認対象は、この作業の調査範囲内で読み取りを許された参照元に限ること",
                     "項目の新設・変更・削除では、その範囲で見出しと新旧の ID に関係するすべての参照を一体として扱うこと",
