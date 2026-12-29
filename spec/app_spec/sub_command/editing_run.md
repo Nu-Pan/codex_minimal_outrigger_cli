@@ -16,7 +16,7 @@ feedback report の自然完了と正常なユーザー中断は、いずれも�
 
 汎用の `cmoc run fork` は提供しない。`cmoc session fork`、`cmoc session join`、および `cmoc session abandon` は維持し、外側の session lifecycle として扱う。
 
-`cmoc decision plan`（形式検証・修正を含む）、`cmoc tui`、run を作らない cmoc 自身の機械的更新、および session join の conflict 解消は、この editing run lifecycle の対象ではない。
+`cmoc decision assist`（編集を任された場合を含む）、`cmoc tui`、run を作らない cmoc 自身の機械的更新、および session join の conflict 解消は、この editing run lifecycle の対象ではない。
 
 `cmoc feedback close` も編集 run を作らない。未終了の feedback run との排他は、`feedback close` の事前条件 [SPC-000371] に従う。
 
@@ -24,7 +24,7 @@ run の隔離資源と一般 lifecycle は、run の作業隔離 [SPC-000286] �
 
 ## [SPC-000339] 公開コマンド名
 
-決定についての相談には `cmoc decision plan` [DEC-000002]、反映には `cmoc decision apply` [DEC-000004]、実装とテストの改善には `cmoc realization refactor` [DEC-000015] を公開する。このうち plan は編集 run を作らない。編集 run を開始するだけのコマンドは設けない [DEC-000129]。廃止したコマンド名を alias として受け付けず、help、自動補完、report、console、およびログには公開コマンド名を使う [DEC-000079]。
+決定の相談・編集には `cmoc decision assist` [DEC-000002]、反映には `cmoc decision apply` [DEC-000004]、実装とテストの改善には `cmoc realization refactor` [DEC-000015] を公開する。このうち assist は編集 run を作らない [DEC-000121]。編集 run を開始するだけのコマンドは設けない [DEC-000129]。廃止したコマンド名を alias として受け付けず、help、自動補完、report、console、およびログには公開コマンド名を使う [DEC-000079]。
 
 run の分岐を表す fork、`run.fork_commit`、各 commit の名称 [SPC-000547]、および作業ごとの builder・agent call 種別 [DEC-000022] と設定キー [DEC-000094] は、公開 CLI の階層とは区別する。
 

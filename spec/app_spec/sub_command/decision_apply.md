@@ -17,7 +17,7 @@ Git の差分による反映 [DEC-000047] では、decision と委任先の変�
 - 両段階で同じ始点 [DEC-000005] を使う。
     - `session.last_joined_apply_fork_commit` が `null` でない場合は、その commit。
     - `null` の場合は `session.session_fork_commit`。
-- cmoc は各段階で始点と終点の commit ID を渡す。plan の提案や対話履歴は入力にしない [DEC-000004]。agent は作業先の `{{work-root}}` で指定された両 commit 間の差分を Git から取得する [SPC-000030]。
+- cmoc は各段階で始点と終点の commit ID を渡す。assist の提案や対話履歴は入力にしない [DEC-000004]。agent は作業先の `{{work-root}}` で指定された両 commit 間の差分を Git から取得する [SPC-000030]。
 - 本文の取得前に各 commit のパスとファイル種別で分類する [SPC-000275]。現在の作業先で存在しない、無視されている、または検索に出ないことを理由に、その commit で追跡された対象を除外しない。
 - 追加・削除・移動を拾い、区分をまたぐ移動は対象側で追加または削除として扱う。読み取り禁止の側の本文は取得しない [DEC-000058]。例えば `decision/a.md` が `decision/a.txt` に変わった場合、spec 同期では decision の削除を確認し、realization に移った本文は取得しない。
 - 始点と終点それぞれの decision から委任範囲を特定し、委任の変更と委任された内容の変更を反映する [SPC-000267]。
@@ -31,7 +31,7 @@ Git の差分による反映 [DEC-000047] では、decision と委任先の変�
 
 形式検証・修正、spec 同期、realization 追従には、`{{cmoc-run-worktree}}` を cwd とする独立した非対話の agent call [SPC-000003] を一回ずつ使う。指示文と起動パラメータは作業ごとの呼び出し [DEC-000022] に従う。
 
-- 形式検証・修正では decision だけを読み書きし、内容を変えずに形式違反を修正する。検証 MCP の合格 [SPC-000411] を確認してから spec 同期へ進む [DEC-000003]。
+- 形式検証・修正では `build_decision_format_request` に run worktree の root だけを引数として渡す。decision だけを読み書きし、決定内容を変えずに指摘された形式違反と関連する参照を修正する [DEC-000003]。今回の検証 MCP の合格 [SPC-000411] を確認してから spec 同期へ進む。
 - spec 同期では decision・reference・spec を読み、今回の差分を反映するために spec だけを編集する。影響の及ぶ範囲では、エージェントが補った仕様を見直せる [SPC-000270]。この段階では realization を読み書きしない。
 - realization 追従では、decision の要求と同期後の spec に照らして適合性を判断し [SPC-000272]、realization だけを編集する。今回変更されていない仕様も遵守する。spec に問題が残っていれば、影響と未完了の範囲を示す [SPC-000268]。
 

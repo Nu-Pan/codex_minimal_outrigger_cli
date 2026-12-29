@@ -180,13 +180,13 @@ def test_codex_call_ids_are_process_safe_on_same_timestamp(
 
 # 実採番と log の結合は上の並行 test に残す。以下の cwd・home・schema の検査では
 # nonpersistent_codex_ids を使い、採番のたびの SQLite transaction と同期を省く。
-def test_run_codex_exec_uses_agent_call_cwd_independent_of_decision_plan(
+def test_run_codex_exec_uses_agent_call_cwd_and_relative_home(
     cli_repository: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     nonpersistent_codex_ids: None,
 ) -> None:
-    """パラメータの cwd と pure-reference read の権限境界を検証する。
+    """パラメータの cwd と sandbox の指定を検証する。
 
     正本仕様:
         {{work-root}}/spec/app_spec/codex_common_rule.md
@@ -230,7 +230,7 @@ def test_run_codex_exec_uses_agent_call_cwd_independent_of_decision_plan(
 
     result = run_codex_exec(
         codex_parameter(
-            FileAccessMode.DECISION_PLAN,
+            FileAccessMode.READONLY,
             agent_call_cwd=agent_call_cwd,
         ),
         root=root,
@@ -291,7 +291,7 @@ def test_run_codex_exec_uses_linked_worktree_context(
         )
     )
     parameter = replace(
-        codex_parameter(FileAccessMode.DECISION_PLAN, agent_call_cwd=linked),
+        codex_parameter(FileAccessMode.READONLY, agent_call_cwd=linked),
         structured_output_schema_path=schema_source,
     )
 

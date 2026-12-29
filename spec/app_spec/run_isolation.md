@@ -10,7 +10,7 @@ run が使用する branch、commit、および worktree の定義と命名は�
 
 編集 run は、正常終了前に同じ invocation 内で自動 join する。対象 workload、正常中断、失敗時の明示 join・abandon、および workload 固有 recovery の境界は、編集 run の対象 [SPC-000338]、正常終了時の自動 join [SPC-000344]、run の join 失敗と復旧 [SPC-000355] に従う。復旧が別 invocation になるため、run とサブコマンド呼び出しを 1:1 の概念として扱ってはいけない。
 
-`cmoc decision apply` は、形式検証・修正から spec 同期、realization 追従までを一つの編集 run で扱う [DEC-000004]。`cmoc decision plan` の形式検証・修正と調査・提案、汎用 TUI、run を作らない cmoc 自身の機械的更新、および session join の conflict 解消は、編集 run に含めない [SPC-000338]。
+`cmoc decision apply` は、形式検証・修正から spec 同期、realization 追従までを一つの編集 run で扱う [DEC-000004]。`cmoc decision assist` の相談・編集、汎用 TUI、run を作らない cmoc 自身の機械的更新、および session join の conflict 解消は、編集 run に含めない [SPC-000338]。
 
 ## [SPC-000289] git branch
 

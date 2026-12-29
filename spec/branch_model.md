@@ -38,7 +38,7 @@ cmoc は、人間が作業する session と、そこから隔離して成果物
 - `cmoc session fork` が `{{local-branch}}` から作成する `{{cmoc-managed-branch}}` である。
 - 命名規則は `cmoc/session/{{session-id}}` とする。
 - `{{session-id}}` の発行と保持は、session の分岐手順 [SPC-000478] と `{{cmoc-session-branch}}` の命名規則 [SPC-000479] に従う。
-- ユーザーはこの branch 上で decision・reference を編集し、spec・realization への反映結果を確認する [DEC-000030]。
+- ユーザーは decision・reference [DEC-000030] の変更や関連する参照の修正を確認し、採用分をこの branch 上で commit する。要求を反映したら spec・realization への反映結果を確かめる [DEC-000043]。
 
 ### [SPC-000545] `{{cmoc-session-home-branch}}`
 

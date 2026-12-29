@@ -100,7 +100,7 @@ collector は、call-scoped capability から次の context を確定する。ag
 
 subcommand の識別情報には、サブコマンド名と、実行 ID の開始表示 [SPC-000089] で定める `{{execution-id}}` を使用する。他の識別情報と log は、その観測を受理した実行 ID に対応付ける。
 
-cmoc が指定した作業と権限を、agent が申告した制約 `workload_limitation` [DEC-000023] と分けて記録する。例えば `decision plan` の形式修正と調査・提案、同じ `realization_edit` 設定を使う apply の追従と refactor を区別する。権限の上限だけから対話中の依頼範囲を推測したり、依頼やプロンプトの全文を context に複製したりしない。
+cmoc が指定した作業と権限を、agent が申告した制約 `workload_limitation` [DEC-000023] と分けて記録する。例えば `decision assist` の相談・編集と `decision apply` の形式修正、同じ `realization_edit` 設定を使う apply の追従と refactor を区別する。権限の上限だけから対話中の依頼範囲を推測したり、依頼やプロンプトの全文を context に複製したりしない。
 
 reporter の提供が有効な call では、同一 agent call の初回 call と Structured Output の correction call は、同じ agent call ID を使用する。Codex call ID と capability は、初回 call、correction call、および TUI process ごとに分ける。
 

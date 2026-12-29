@@ -133,7 +133,7 @@ def _cmoc_decision_apply_body() -> TerminalResult:
                 require_clean_worktree(worktree)
                 agent_head = head_commit(worktree)
                 if role == "decision":
-                    parameter = build_decision_format_request(worktree, "apply")
+                    parameter = build_decision_format_request(worktree)
                 else:
                     stage["diff_end_commit"] = agent_head
                     builder = (

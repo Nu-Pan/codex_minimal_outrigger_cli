@@ -146,13 +146,13 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
     根拠: {{work-root}}/spec/app_spec/prompt_editor_input.md
     {{work-root}}/reference/src/reference/request_builder/decision/format.py
     {{work-root}}/reference/src/reference/request_builder/decision/apply/launch_exec.py
-    {{work-root}}/reference/src/reference/request_builder/decision/plan/launch_tui.py
+    {{work-root}}/reference/src/reference/request_builder/decision/assist/launch_tui.py の build_decision_assist_request
     """
     target = _packaged_layout(
         packaged_sources, tmp_path, "basic", "commons", "reference"
     )
 
-    # root 探索の実 Git 境界は test_basic_runtime.py と調査 TUI の結合 test に残す。
+    # root 探索の実 Git 境界は test_basic_runtime.py と assist の結合 test に残す。
     # builder・正本 schema・editor input・handoff guide は packaged module の実経路を通す。
     # submission のない TCP 起動は省き、登録・取得・上書き・drain は
     # test_editor_input_handoff.py、editor と target の結合は test_prompt_editor_input.py に残す。
@@ -180,23 +180,24 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
             "realization = build_decision_apply_realization_request('base','end',Path.cwd()/'linked'); "
             "assert spec.structured_output_schema_path == realization.structured_output_schema_path; "
             "assert set(json.loads(spec.structured_output_schema_path.read_text())['required']) == {'status','report'}; "
-            "path_model._resolve_git_worktree_roots = lambda start_path=None: (Path.cwd(), Path.cwd()); "
             "from reference.mcp.decision_validation import "
             "VALIDATION_MCP_SERVER, VALIDATION_TOOL_NAME; "
             "from reference.request_builder.decision.format import "
             "build_decision_format_request; "
-            "decision_format = build_decision_format_request(Path.cwd(), command='plan'); "
+            "decision_format = build_decision_format_request(Path.cwd()/'linked'); "
             "assert decision_format.enable_decision_validation_mcp is True; "
             "assert f'{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}' "
             "in decision_format.prompt; "
-            "from reference.request_builder.decision.plan.launch_tui import "
-            "build_decision_plan_request as build_plan; "
-            "investigation = build_plan('investigate decision'); "
-            "assert investigation.file_access_mode.value == 'decision_plan'; "
-            "assert investigation.agent_call_cwd == Path.cwd(); "
-            "assert investigation.enable_document_search_mcp is True; "
-            "assert investigation.enable_editor_input_handoff_mcp is True; "
-            "assert 'investigate decision' in investigation.prompt; "
+            "path_model._resolve_git_worktree_roots = lambda start_path=None: (Path.cwd(), Path.cwd()); "
+            "from reference.request_builder.decision.assist.launch_tui import "
+            "build_decision_assist_request as build_assist; "
+            "assist = build_assist('investigate decision'); "
+            "assert assist.file_access_mode.value == 'decision_assist'; "
+            "assert assist.agent_call_cwd == Path.cwd(); "
+            "assert assist.enable_document_search_mcp is True; "
+            "assert assist.enable_decision_validation_mcp is True; "
+            "assert assist.enable_editor_input_handoff_mcp is True; "
+            "assert 'investigate decision' in assist.prompt; "
             "listed = handoff_mcp._response({"
             "'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list', 'params': {}}); "
             "assert [tool['name'] for tool in listed['result']['tools']] "
@@ -208,7 +209,7 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
             "lambda root: 'exec_000000_2000-01-01_00-00'; "
             "input_path = "
             "editor_input.reserve_prompt_editor_input(Path.cwd()); "
-            "skeleton = build_plan("
+            "skeleton = build_assist("
             "editor_input.ORIGINAL_PROMPT_PLACEHOLDER).prompt; "
             "assert skeleton in build_editor_input_handoff_guide(skeleton); "
             "editor_input.start_editor_input_handoff = "
@@ -225,11 +226,11 @@ def test_decision_builders_and_prompt_editor_import_from_packaged_layout(
             "editor_input.subprocess.run = real_subprocess_run; "
             "original = editor_input.collect_prompt_editor_input("
             "Path.cwd(), input_path); "
-            "p = build_plan(original); "
+            "p = build_assist(original); "
             "assert input_path.read_text(encoding='utf-8') == "
             "'decision を調査する'; "
             "assert p.structured_output_schema_path is None; "
-            "assert p.file_access_mode.value == 'decision_plan'; "
+            "assert p.file_access_mode.value == 'decision_assist'; "
             "assert p.enable_document_search_mcp is True; "
             "original_instruction = p.prompt.split("
             "'<cmoc_block id=\"original_user_instruction\">', 1)[1].split("

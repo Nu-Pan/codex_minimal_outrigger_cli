@@ -143,7 +143,7 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
     )
     parameter = AgentCallParameter(
         "realization_edit",
-        FileAccessMode.DECISION_PLAN,
+        FileAccessMode.REALIZATION_WRITE,
         "prompt",
         None,
         root,
@@ -239,7 +239,7 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
         assert log["model_provider"] == base_call_config.model_provider
         assert log["model"] == base_call_config.model
         assert log["reasoning_effort"] == base_call_config.reasoning_effort
-        assert log["file_access_mode"] == "decision_plan"
+        assert log["file_access_mode"] == "realization_write"
     initial_log = next(log for log in main_logs if "resume" not in log["argv"])
     resume_log = next(log for log in main_logs if "resume" in log["argv"])
     resume_entry = next((path, log) for path, log in main_entries if log is resume_log)

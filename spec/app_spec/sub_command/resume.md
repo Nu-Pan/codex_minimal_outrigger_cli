@@ -2,7 +2,7 @@
 
 ## [SPC-000457] 目的と公開入口
 
-終了済みの cmoc 実行を実行 ID で指定し、その実行で固定した Codex session ID の会話を、元の TUI workload の制約で続ける [DEC-000039]。公開再開入口は `cmoc resume <exec-id>` だけとする。`cmoc tui` と `cmoc decision plan` に個別の再開オプションを設けない。
+終了済みの cmoc 実行を実行 ID で指定し、その実行で固定した Codex session ID の会話を、元の TUI workload の制約で続ける [DEC-000039]。公開再開入口は `cmoc resume <exec-id>` だけとする。`cmoc tui` と `cmoc decision assist` に個別の再開オプションを設けない。
 
 必須の位置引数は再開元の実行 ID 一つとし、TUI 種別や Codex session ID をユーザーに再指定させない。実行 ID の書式と採番は、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251] に従う。
 
@@ -15,7 +15,7 @@ cmoc は、呼び出し元と同じ repository の指定実行 ID に対応す�
 | ログに記録された最外側のサブコマンド | 解決する TUI 種別 |
 |---|---|
 | `cmoc tui` | 汎用 TUI |
-| `cmoc decision plan` | 調査・提案の TUI |
+| `cmoc decision assist` | 決定の相談・編集の TUI |
 | `cmoc resume` | その実行に保存された解決済みの TUI 種別 |
 | その他 | 非 TUI の実行として拒否する |
 
@@ -25,7 +25,7 @@ cmoc は、呼び出し元と同じ repository の指定実行 ID に対応す�
 
 再開する会話は、TUI の固定 session ID [SPC-000083] に従って選ぶ。対象は、次のすべてを確認できる実行とし、満たさない場合は拒否する。
 
-- 初回 exec の正常な process 終了と call の最終成功。`decision plan` では調査・提案の成功と会話 ID を確認する。形式検証・修正の成功や会話 ID は使わない [DEC-000097]。
+- 初回 exec の正常な process 終了と call の最終成功 [DEC-000097]。
 - 必要なログに欠落・破損・解釈不能・対応の不整合がなく、固定した Codex session ID を一意に特定できること。
 - 最外側の cmoc 実行と、関連する起動済みの全 Codex process の終了。process の未起動と、起動後の終了確認不能を区別する。
 - 再開時の作業種別と起動環境の保持 [SPC-000460] に従う workload と環境の一致。
@@ -34,16 +34,16 @@ cmoc は、呼び出し元と同じ repository の指定実行 ID に対応す�
 
 - `cmoc resume` の実行 ID も同じ条件で次の再開元にできる。初回成功は、その実行が引き継いだ根拠で判断する。その実行自身のログから種別と適格性を判断できるものとし、過去の再開元ログを連鎖的にたどることを要求しない。必要な記録の保存は、TUI 再開のための実行記録 [SPC-000121] に従う。
 - 同じ実行 ID を後日再指定した場合は、そこに記録された会話のその時点の続きへ戻る。指定した cmoc 実行の終了時点へ会話や作業状態を巻き戻す意味ではない。
-- 機能導入前の実行も、必要な記録が存在する場合だけ対象とする。不足情報を推測する互換処理は要求しない。
+- 機能導入前の実行も、必要な記録が存在し、現在の種別と権限を保てる場合だけ対象とする。旧コマンドの読み取り専用の対話は、その再開履歴も含めて assist として再開しない [DEC-000097]。不足情報を推測する互換処理は要求しない。
 
 ## [SPC-000460] workload と起動環境の保持
 
-汎用 TUI の共通規定 [SPC-000501] または `decision plan` の起動パラメータ [SPC-000327] と調査結果の扱い [SPC-000329] に従う。再開によって作業範囲やファイルアクセスの権限を拡張せず、plan の形式検証・修正を繰り返さない [SPC-000325]。
+汎用 TUI の共通規定 [SPC-000501] または `decision assist` の起動パラメータ [SPC-000327] と相談・編集の範囲 [SPC-000329] に従う。再開によって作業範囲やファイルアクセスの権限を拡張しない。assist の新規起動手順 [SPC-000325] は繰り返さない。
 
 保存された agent call 種別と file access mode を維持し、解決した workload の builder の選択値と一致することを起動前に確認する。一致しない場合は値を上書きして合わせず、制約を保持できないものとして拒否する。検査済みの再開入力 `TuiResumeTarget` [DEC-000020] を次の builder [DEC-000022] に渡し、初期 prompt なしの再開パラメータを構築する。
 
 - 汎用 TUI には `build_tui_request` を使う。
-- `decision plan` の調査・提案には `build_decision_plan_request` を使う。
+- `decision assist` には `build_decision_assist_request` を使う。
 
 cwd は、ログに保存された実際の cwd を照合して明示設定する。存在するディレクトリであり、保存時の work-root と同じ worktree、かつ呼び出し元と同じ repository に属することを確認する。現在の cmoc process の cwd で代用しない。path context の導出は、呼び出しごとの作業先 [SPC-000005] に従う。
 

@@ -20,7 +20,7 @@ class FakeCodexResult:
         self.output_json = output_json
 
 
-def call_decision_validation(argv: list[str]) -> dict:
+def call_decision_validation(argv: list[str], *, expect_error: bool = False) -> dict:
     """Fake Codex に渡された設定で実際の検証 MCP に接続する。"""
     server = codex_override_config(argv)["mcp_servers"]["cmoc_decision_validation"]
     assert server["enabled"] and server["required"]
@@ -40,7 +40,7 @@ def call_decision_validation(argv: list[str]) -> dict:
         check=True,
     )
     result = json.loads(reply.stdout)["result"]
-    assert not result["isError"]
+    assert result["isError"] is expect_error
     return result["structuredContent"]
 
 

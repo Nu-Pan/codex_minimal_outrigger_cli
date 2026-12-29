@@ -11,6 +11,10 @@ from typing import Any
 from jsonschema import SchemaError
 from jsonschema.protocols import Validator
 from reference.mcp.editor_input_handoff.body import EditorInputHandoffSource
+from reference.request_builder.decision.assist.launch_tui import (
+    build_decision_assist_request,
+)
+from reference.request_builder.tui.launch_tui import build_tui_request
 
 from basic.acp import AgentCallParameter
 from basic.path_model import AgentCallPathContext
@@ -25,6 +29,7 @@ from .runtime_codex_profile import (
     extract_resume_token,
     prepare_codex_override_args,
     prepare_schema,
+    reserve_validation_record,
     resolve_codex_home,
     run_codex_subprocess,
     validate_codex_home,
@@ -65,12 +70,11 @@ from .runtime_results import (
 )
 
 _MAX_OUTPUT_CORRECTIONS = 2
-_TUI_AGENT_CALL_KINDS = frozenset(
-    {
-        "build_tui_request",
-        "build_decision_plan_request",
-    }
-)
+# 初回 exec の再試行禁止と、対話移行・公開再開の builder 選択で共用する。
+TUI_REQUEST_BUILDERS = {
+    "tui": build_tui_request,
+    "decision_assist": build_decision_assist_request,
+}
 
 
 def _save_interrupted_process_logs(
@@ -328,7 +332,10 @@ def run_codex_exec(
             ["対話 TUI の起動経路を使用してください。"],
             f"tui_resume_session_id: {parameter.tui_resume_session_id}",
         )
-    tui_initial = parameter.agent_call_kind in _TUI_AGENT_CALL_KINDS
+    tui_initial = any(
+        parameter.agent_call_kind == builder.__name__
+        for builder in TUI_REQUEST_BUILDERS.values()
+    )
     if tui_initial and parameter.structured_output_schema_path is not None:
         raise CmocError(
             "TUI 起動用の初回 exec に Structured Output は指定できません。",
@@ -357,10 +364,7 @@ def run_codex_exec(
     codex_env = codex_subprocess_env(codex_home)
     agent_call_id = new_id(root, "ac")
     # 同一 agent call の再開に限り、最後の検証を引き継ぐ。
-    validation_record = None
-    if parameter.enable_decision_validation_mcp:
-        validation_record = log_dir / f"{agent_call_id}_decision_validation.json"
-        validation_record.touch(exist_ok=False)
+    validation_record = reserve_validation_record(parameter, log_dir, agent_call_id)
     override_args = prepare_codex_override_args(
         parameter,
         config,

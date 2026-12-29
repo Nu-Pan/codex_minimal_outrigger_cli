@@ -25,10 +25,10 @@ from reference.request_builder.decision.apply.launch_exec import (
     build_decision_apply_realization_request,
     build_decision_apply_spec_request,
 )
-from reference.request_builder.decision.format import build_decision_format_request
-from reference.request_builder.decision.plan.launch_tui import (
-    build_decision_plan_request,
+from reference.request_builder.decision.assist.launch_tui import (
+    build_decision_assist_request,
 )
+from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.feedback.report.normalize_issue import (
     build_feedback_issue_normalization_request,
 )
@@ -92,7 +92,7 @@ def test_reference_policy_is_selected_independently(
         assert (requirement in rendered) == bool(reference_policy)
 
 
-@pytest.mark.parametrize("builder", [build_decision_plan_request, build_tui_request])
+@pytest.mark.parametrize("builder", [build_decision_assist_request, build_tui_request])
 def test_reference_policy_distinguishes_evidence_from_location_reports(
     prompt_repository, builder
 ):
@@ -188,13 +188,13 @@ def test_reference_integrity_preserves_intent_within_scope(prompt_repository):
             id="tui",
         ),
         pytest.param(
-            lambda root: build_decision_plan_request("task"),
-            ("reference",),
-            False,
-            id="decision-plan",
+            lambda root: build_decision_assist_request("task"),
+            ("reference", "reference integrity"),
+            True,
+            id="decision-assist",
         ),
         pytest.param(
-            lambda root: build_decision_format_request(root, command="plan"),
+            lambda root: build_decision_format_request(root / "run"),
             (),
             True,
             id="decision-format",
@@ -262,7 +262,7 @@ def test_reference_integrity_preserves_intent_within_scope(prompt_repository):
 def test_request_builders_select_reference_policy_and_decision_validation(
     prompt_repository, build_request, reference_policies, decision_validation_enabled
 ):
-    """参照規定を重複なく選択し、decision 形式修正だけに検証 MCP を提供する。"""
+    """参照規定を重複なく選択し、assist と apply の形式修正にだけ検証 MCP を提供する。"""
     request = build_request(prompt_repository)
     for name in ("reference", "reference integrity"):
         count = request.prompt.count(f"# {name} policy\n")

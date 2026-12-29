@@ -39,14 +39,14 @@
 
 1. 対象リポジトリで `cmoc doctor` を実行し、設定と文書検索の準備を確認する。
 2. 作業を始めるブランチで `cmoc session fork` を実行する。
-3. 相談が必要なら `cmoc decision plan` を使う。エディタで依頼を確定すると、main worktree の decision を形式検証・修正し、読み取り専用の調査と対話に進む。形式修正は失敗時にも未コミットで残るので確認する。
-4. 人間が固定する要求は `decision/` の Markdown に書き、必要な詳細は `reference/` に置く。採用した変更を session ブランチに commit し、作業ツリーとステージを clean にする。
-5. `cmoc decision apply` を実行する。commit 済みの変更を基に、decision の形式検証・修正、`spec/` の仕様の同期、実装やテストの追従が順番に進む。plan の実行は任意で、対話内容は apply に渡らない。正常終了すると結果が session に自動で取り込まれる。
+3. 必要に応じて `cmoc decision assist` で決定について相談する。相談だけなら決定や仕様は変更しない。最初からでも対話の途中からでも、`decision/` や `reference/` の編集を依頼できる。形式違反が残っていても対話を続けられる。
+4. main worktree で元からの変更と依頼した編集を確認する。失敗や取消の前に保存された編集も残る。関連する参照の修正を含めて採用分を session ブランチに commit し、作業ツリーとステージを clean にする。自分で直接編集してもよい。
+5. `cmoc decision apply` を実行する。commit 済みの変更を基に、decision の形式検証・修正、`spec/` の仕様の同期、実装やテストの追従が順番に進む。assist の対話内容は apply に渡らない。正常終了すると結果が session に自動で取り込まれる。
 6. report と差分を確認し、採用する場合は `cmoc session join` で分岐元に取り込む。
 
 apply が途中で止まったら、まず report で取り込み状況を確認する。未取り込みなら `cmoc run join` で確定済みの段階を取り込むか、`cmoc run abandon` で run を破棄する。失敗後に途中成果を取り込んでも次回の apply は前の比較始点から確認する。
 
-個別の修正依頼には `cmoc tui` を使う。終了した対話は `cmoc resume <実行ID>` で再開できる。詳しい操作と復旧方法は [cmoc 使用方法](spec/app_spec/usage.md) を参照。
+個別の修正依頼には `cmoc tui` を使う。`cmoc tui` と `cmoc decision assist` の対話は `cmoc resume <実行ID>` で再開できる。旧コマンドの読み取り専用の対話やその再開履歴は対象外。詳しい操作と復旧方法は [cmoc 使用方法](spec/app_spec/usage.md) [SPC-000512] を参照。
 
 ## 開発時の通常検証
 

@@ -15,18 +15,21 @@ from uuid import NAMESPACE_URL, uuid5
 import pytest
 import reference.other.path_model as path_model_module
 import typer
+from _cli_support import runner
 from _codex_support import (
+    call_decision_validation,
     codex_arg_value,
     codex_override_config,
     setup_codex_home,
     stub_codex_overrides,
 )
 from _command_support import write_python_executable
+from _git_support import run_git
 from _handoff_support import handoff_input
 from reference.other.cmoc_config import CodexCallConfig
 from reference.other.struct_doc import SDHeader
-from reference.request_builder.decision.plan.launch_tui import (
-    build_decision_plan_request,
+from reference.request_builder.decision.assist.launch_tui import (
+    build_decision_assist_request,
 )
 from reference.request_builder.tui.launch_tui import build_tui_request
 
@@ -34,6 +37,7 @@ import commons.runtime_cli as runtime_cli
 import commons.runtime_codex_exec as exec_module
 import commons.runtime_codex_tui as tui_module
 import commons.runtime_logging as logging_module
+import commons.runtime_tui_input as tui_input
 import commons.runtime_windows_toast as toast_module
 from basic.acp import AgentCallParameter, FileAccessMode
 from commons.runtime_codex_profile import process_group_has_running_member
@@ -51,6 +55,7 @@ from commons.runtime_logging import (
 from commons.runtime_paths import logs_dir
 from commons.runtime_results import CommandResult
 from config.cmoc_config import CmocConfig
+from main import app
 
 SESSION_ID = "019efe07-4886-7423-b252-625febbe31eb"
 SUCCESS = (
@@ -62,9 +67,9 @@ SUCCESS = (
 BUILDERS = [
     pytest.param(build_tui_request, "tui", id="tui"),
     pytest.param(
-        build_decision_plan_request,
-        "decision plan",
-        id="investigation",
+        build_decision_assist_request,
+        "decision assist",
+        id="assist",
     ),
 ]
 
@@ -97,18 +102,27 @@ def directory(tmp_path, monkeypatch, nonpersistent_execution_ids):
     return root
 
 
-@pytest.fixture
-def initial_request(directory, monkeypatch):
+@pytest.fixture(
+    params=[build_tui_request, build_decision_assist_request], ids=["tui", "assist"]
+)
+def initial_request(directory, monkeypatch, request):
     """制御検査には実 builder の設定と短い入力本文を渡す。"""
     # 完全文面は builder 専用 test、保存・stdin との結合は下の complete_prompt で検査する。
     # 本文を評価しないケースでは規定の構築・描画・保存を重ねない。
     # 置換は初回構築中だけに限定し、起動管理側の再開 builder は実処理を通す。
+    builder = request.param
     with monkeypatch.context() as patch:
         patch.setattr(
-            "reference.request_builder.tui.launch_tui.build_complete_prompt",
+            f"{builder.__module__}.build_complete_prompt",
             lambda **_kwargs: [SDHeader("task", "request")],
         )
-        return build_tui_request("request")
+        return builder("request")
+
+
+def initial_command(parameter):
+    if parameter.agent_call_kind == build_decision_assist_request.__name__:
+        return "decision assist"
+    return "tui"
 
 
 @contextmanager
@@ -262,6 +276,10 @@ def test_complete_prompt_and_initial_handoff_use_saved_stdin_and_actual_call(
         resume_call = json.loads(Path(prepared["call_log_path"]).read_text())
         # 検索設定は call 固有の context で一度だけ渡し、汎用設定を重ねない。
         for argv in (calls[0]["argv"], resume_call["argv"]):
+            validation = codex_override_config(argv)["mcp_servers"][
+                "cmoc_decision_validation"
+            ]
+            assert validation["enabled"] is (builder is build_decision_assist_request)
             assert (
                 sum(arg.startswith("mcp_servers.cmoc_document_search=") for arg in argv)
                 == 1
@@ -330,7 +348,7 @@ def test_initial_terminal_failure_never_retries_or_transitions(
     recovery = Mock(side_effect=AssertionError("must not probe or wait"))
     monkeypatch.setattr(tui_module, "_run_codex_tui_process", transition)
     monkeypatch.setattr(exec_module, "wait_for_recovery", recovery)
-    with call_log(directory) as logger:
+    with call_log(directory, initial_command(initial_request)) as logger:
         with pytest.raises(CmocError, match="Codex CLI 呼び出しが失敗"):
             tui_module.run_codex_tui(
                 initial_request,
@@ -392,8 +410,10 @@ def test_prompt_save_failure_starts_no_process(directory, monkeypatch, initial_r
     process.assert_not_called()
 
 
-def test_initial_and_transition_share_start_time_settings(directory, monkeypatch):
-    parameter = build_tui_request("original task")
+def test_initial_and_transition_share_start_time_settings(
+    directory, monkeypatch, initial_request
+):
+    parameter = initial_request
     config = CmocConfig()
     config.codex.agent_calls[parameter.agent_call_kind] = CodexCallConfig(
         "openai", "initial-model", "low"
@@ -430,6 +450,19 @@ def test_initial_and_transition_share_start_time_settings(directory, monkeypatch
     transition.assert_called_once()
 
 
+def test_transition_rejects_different_initial_permissions(
+    directory, monkeypatch, initial_request
+):
+    """初回の権限が再開用 builder と異なる場合は、自動移行で広げない。"""
+    initial = fake_initial(monkeypatch)
+    dialogs = fake_tui(monkeypatch)
+    parameter = replace(initial_request, file_access_mode=FileAccessMode.READONLY)
+    with pytest.raises(CmocError, match="再開条件が元の記録と一致しません"):
+        tui_module.run_codex_tui(parameter, root=directory, config=CmocConfig())
+    assert len(initial) == 1
+    assert not dialogs
+
+
 def test_accepted_cancellation_wins_over_success(
     directory, monkeypatch, initial_request
 ):
@@ -441,7 +474,7 @@ def test_accepted_cancellation_wins_over_success(
     monkeypatch.setattr(tui_module, "_run_codex_tui_process", transition)
     notify = Mock()
     monkeypatch.setattr(tui_module, "notify_terminal_result", notify)
-    with call_log(directory) as logger:
+    with call_log(directory, initial_command(initial_request)) as logger:
         with pytest.raises(TuiStartupCancelled):
             tui_module.run_codex_tui(
                 initial_request,
@@ -623,6 +656,7 @@ def test_public_resume_rejects_ineligible_source(directory, monkeypatch, tmp_pat
         "unknown_exit",
         "unknown_session",
         "inconsistent_kind",
+        "initial_access_mode",
         "missing_output",
         "bad_uuid",
         "home_changed",
@@ -644,7 +678,12 @@ def test_public_resume_rejects_ineligible_source(directory, monkeypatch, tmp_pat
             elif condition == "unknown_session":
                 record["fixed_session_id"] = None
             elif condition == "inconsistent_kind":
-                record["tui_kind"] = "decision_plan"
+                record["tui_kind"] = "decision_assist"
+            elif condition == "initial_access_mode":
+                initial = next(
+                    row for row in rows if row["event"] == "tui_initial_exec"
+                )
+                initial["file_access_mode"] = "decision_plan"
             elif condition == "missing_output":
                 path = Path(record["initial_output_path"])
                 restore_files.callback(path.write_bytes, path.read_bytes())
@@ -679,6 +718,55 @@ def test_public_resume_rejects_ineligible_source(directory, monkeypatch, tmp_pat
                 tui_module.resume_codex_tui(source.stem, directory)
         assert len(calls) == 1, condition
         assert tui_calls == [], condition
+
+
+def test_assist_rejects_old_read_only_conversations_and_mismatched_permissions(
+    directory, monkeypatch
+):
+    """旧コマンドとその再開履歴を、現在の権限で開かない。"""
+    _, source = failed_initial_success(
+        directory, monkeypatch, build_decision_assist_request, "decision assist"
+    )
+    write_config(directory / ".cmoc/gt/config.json", CmocConfig())
+    runtime_cli.run_cli_subcommand(
+        lambda: tui_module.resume_codex_tui(source.stem, directory).returncode,
+        command_name="resume",
+        doctor_preprocess=False,
+        tui_process=True,
+    )
+    [resumed] = set(logs_dir(directory).glob("*.jsonl")) - {source}
+    dialogs = fake_tui(monkeypatch)
+    for log in (source, resumed):
+        # JSONL と call log の値をそろえ、記録どうしが一致しても拒否することを確認する。
+        rows = [json.loads(line) for line in log.read_text().splitlines()]
+        files = {Path(row["call_log_path"]) for row in rows if "call_log_path" in row}
+        calls = {path: json.loads(path.read_text()) for path in files}
+        for changes in (
+            {"file_access_mode": "decision_plan"},
+            {"agent_call_kind": "build_decision_plan_request"},
+            {
+                "tui_kind": "decision_plan",
+                "agent_call_kind": "build_decision_plan_request",
+                "file_access_mode": "decision_plan",
+                **(
+                    {"subcommand": "decision plan", "command": "decision plan"}
+                    if log == source
+                    else {}
+                ),
+            },
+        ):
+
+            def update(row):
+                return json.dumps(
+                    {key: changes.get(key, value) for key, value in row.items()}
+                )
+
+            log.write_text("".join(update(row) + "\n" for row in rows))
+            for path, call in calls.items():
+                path.write_text(update(call))
+            with pytest.raises(CmocError, match="再開条件を満たしません"):
+                tui_module.resume_codex_tui(log.stem, directory)
+            assert dialogs == []
 
 
 def test_public_resume_rejects_non_tui_and_invalid_id(directory):
@@ -869,8 +957,8 @@ def test_concurrent_initial_handoffs_keep_process_sources(directory, monkeypatch
                 [
                     (build_tui_request, "tui"),
                     (
-                        build_decision_plan_request,
-                        "decision plan",
+                        build_decision_assist_request,
+                        "decision assist",
                     ),
                 ],
             )
@@ -1001,7 +1089,10 @@ def test_notification_failure_preserves_tui_execution(directory, monkeypatch, fa
         callback.close.assert_called_once()
 
 
-def test_initial_and_tui_keep_separate_process_resources(directory, monkeypatch):
+@pytest.mark.parametrize(("builder", "command"), BUILDERS)
+def test_initial_and_tui_keep_separate_process_resources(
+    directory, monkeypatch, builder, command
+):
     contexts = []
     closed = []
 
@@ -1037,9 +1128,9 @@ def test_initial_and_tui_keep_separate_process_resources(directory, monkeypatch)
         assert contexts[1]["codex_session_id"] == SESSION_ID
 
     fake_tui(monkeypatch, on_call=observe)
-    with call_log(directory):
+    with call_log(directory, command):
         tui_module.run_codex_tui(
-            build_tui_request("request"),
+            builder("request"),
             root=directory,
             config=CmocConfig(),
         )
@@ -1065,7 +1156,7 @@ def test_session_lease_covers_initial_transition_and_public_validation(
     fake_tui(monkeypatch, on_call=contested)
     runtime_cli.run_cli_subcommand(
         lambda: tui_module.run_codex_tui(initial_request, root=directory).returncode,
-        command_name="tui",
+        command_name=initial_command(initial_request),
         doctor_preprocess=False,
         tui_process=True,
     )
@@ -1175,3 +1266,203 @@ def test_tui_process_waits_with_inherited_output_and_records_exit(
             release.touch()
     assert len(initial_calls) == 1
     assert "fake interactive output" in capfd.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("instruction", "validation"),
+    [
+        ("変更案を相談したい。編集はしないでください。", "unused"),
+        ("決定が分かりにくい。", "violations"),
+        ("編集の要否も方法も任せるので、必要なら決定を直してください。", "error"),
+    ],
+)
+def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
+    committed_repository,
+    tmp_path,
+    monkeypatch,
+    feedback_without_transport,
+    instruction,
+    validation,
+):
+    """形式違反のある main で初回・移行・再開の作業先と MCP を確かめる。"""
+    root = committed_repository
+    monkeypatch.chdir(root)
+    home = setup_codex_home(tmp_path, monkeypatch)
+    write_config(root / ".cmoc/gt/config.json", CmocConfig())
+    (root / "decision").mkdir()
+    document = root / "decision/bad.md"
+    document.write_bytes(b"\xff" if validation == "error" else b"# missing ID\n")
+    # 同名の設定があっても、各プロセスで main に固定した検証先を渡す。
+    (home / "config.toml").write_text(
+        '[mcp_servers.cmoc_decision_validation]\ncommand = "external"\n'
+    )
+    monkeypatch.setattr(runtime_cli, "run_doctor_preprocess", lambda _: None)
+    monkeypatch.setattr(
+        tui_input,
+        "edit_prompt_editor_input",
+        lambda _, path, guide: path.write_text(f"  {instruction}\n"),
+    )
+    records = []
+
+    def observe(call):
+        servers = codex_override_config(call["argv"])["mcp_servers"]
+        for name in ("cmoc_feedback", "cmoc_editor_input", "cmoc_document_search"):
+            assert servers[name]["enabled"]
+        server = servers["cmoc_decision_validation"]
+        assert server["enabled"] and server["required"]
+        assert server["cwd"] == server["args"][-2] == str(root)
+        assert server["command"] != "external"
+        record = Path(server["args"][-1])
+        assert record.is_file() and not record.read_bytes() and record not in records
+        records.append(record)
+        if validation != "unused":
+            value = call_decision_validation(
+                call["argv"], expect_error=validation == "error"
+            )
+            if validation == "error":
+                assert value["status"] == "error"
+            else:
+                assert value["status"] == "ok" and value["problems"]
+
+    initial = fake_initial(monkeypatch, on_call=observe)
+    dialogs = fake_tui(monkeypatch, on_call=observe)
+    result = runner.invoke(app, ["decision", "assist"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    [source] = logs_dir(root).glob("*.jsonl")
+    resumed = runner.invoke(app, ["resume", source.stem], catch_exceptions=False)
+    assert resumed.exit_code == 0, resumed.output
+    assert len(records) == 3 and len(dialogs) == 2
+    assert all(call["argv"][-2:] == ["resume", SESSION_ID] for call in dialogs)
+    [call] = initial
+    prompt = call["prompt"]
+    assert prompt == build_decision_assist_request(instruction).prompt
+    assert instruction in prompt
+    assert "# file access policy (decision_assist)" in prompt
+    assert "# reference integrity policy" in prompt
+    assert "# spec policy" not in prompt and "# realization policy" not in prompt
+    assert "# decision policy" not in prompt
+    assert "相談や案の提示だけ" in prompt
+    assert (
+        "編集を依頼されたと判断できない場合は、形式修正を含め decision, reference, spec を変更してはいけない"
+        in prompt
+    )
+    assert "最初からでも、相談の途中からでも" in prompt
+    assert "要否や方法も任された場合は自分で判断" in prompt
+    assert "案の事前承認を一律に求めない" in prompt
+    assert "realization は読み書き禁止" in prompt
+    assert "実装の現状や不具合の有無を断定しない" in prompt
+    assert (
+        "参照関係の修正を依頼された範囲で decision・spec への参照先 ID と付随する短い説明"
+        in prompt
+    )
+    assert "見出し先頭の項目 ID や仕様の内容を変更してはいけない" in prompt
+    assert (
+        "参照の意図と DEC・SPC の参照関係は検証結果だけで判断せず、原文で確認" in prompt
+    )
+    assert "ステージ済み・未ステージ・未追跡の変更を保つ" in prompt
+    assert "退避・巻き戻し・ステージ・commit は行わず" in prompt
+    assert "提案と実際の変更を区別" in prompt
+    assert "編集したファイルと該当する項目 ID を、元からの変更と区別" in prompt
+    assert (
+        "decision を編集した場合は、最後の保存後に MCP tool `cmoc_decision_validation.validate` で decision 全体の形式を検証し、結果を示す"
+        in prompt
+    )
+    assert "依頼外の違反は修正せず報告" in prompt
+    assert "検証できなければ理由を示す" in prompt
+    for path in logs_dir(root).glob("*.jsonl"):
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        for row in rows:
+            if row["event"] in {"tui_initial_exec", "tui_process_prepared"}:
+                assert row["agent_call_kind"] == "build_decision_assist_request"
+                assert row["file_access_mode"] == FileAccessMode.DECISION_ASSIST.value
+                assert row["cwd"] == str(root)
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "cancel"])
+def test_assist_leaves_user_changes_and_saved_edits(
+    committed_repository, tmp_path, monkeypatch, feedback_without_transport, outcome
+):
+    """前処理後の作業内容と、停止前に保存した編集を main に残す。"""
+    root = committed_repository
+    monkeypatch.chdir(root)
+    setup_codex_home(tmp_path, monkeypatch)
+    write_config(root / ".cmoc/gt/config.json", CmocConfig())
+    (root / "decision").mkdir()
+    doc = root / "decision/item.md"
+    doc.write_text("# [DEC-000010] staged\n")
+    run_git(root, "add", "decision/item.md")
+    doc.write_text("# [DEC-000010] unstaged\n")
+    untracked = root / "new.txt"
+    untracked.write_text("user\n")
+    head = run_git(root, "rev-parse", "HEAD").stdout
+    index = run_git(root, "ls-files", "--stage").stdout
+    monkeypatch.setattr(runtime_cli, "run_doctor_preprocess", lambda _: None)
+    monkeypatch.setattr(
+        tui_input,
+        "edit_prompt_editor_input",
+        lambda _, path, guide: path.write_text("item.md に決定を追記してください"),
+    )
+
+    def edit(call):
+        assert "item.md に決定を追記してください" in call["prompt"]
+        assert doc.read_text() == "# [DEC-000010] unstaged\n"
+        assert untracked.read_text() == "user\n"
+        with doc.open("a") as stream:
+            stream.write("追加の決定\n")
+        if outcome == "cancel":
+            exec_module.current_recovery_cancellation().set()
+
+    initial = fake_initial(
+        monkeypatch, returncode=7 if outcome == "failure" else 0, on_call=edit
+    )
+    dialogs = fake_tui(monkeypatch)
+    result = runner.invoke(app, ["decision", "assist"], catch_exceptions=False)
+    assert (result.exit_code == 0) == (outcome == "success"), result.output
+    assert len(initial) == 1 and len(dialogs) == (outcome == "success")
+    assert run_git(root, "rev-parse", "HEAD").stdout == head
+    assert run_git(root, "ls-files", "--stage").stdout == index
+    assert doc.read_text() == "# [DEC-000010] unstaged\n追加の決定\n"
+    assert untracked.read_text() == "user\n"
+    assert not list((root / ".cmoc/gu/worktree").glob("*"))
+    assert not list((root / ".cmoc/gu/session").glob("*.json"))
+    if outcome != "success":
+        [source] = logs_dir(root).glob("*.jsonl")
+        with pytest.raises(CmocError, match="再開条件を満たしません"):
+            tui_module.resume_codex_tui(source.stem, root)
+        assert not dialogs
+
+
+@pytest.mark.parametrize(("builder", "command"), BUILDERS)
+def test_initial_success_log_write_failure_blocks_transition_and_resume(
+    directory, monkeypatch, builder, command
+):
+    """初回終了の成功を保存できなければ、移行・完了通知・再開を認めない。"""
+    original = SubcommandLogger.event
+    failed = []
+
+    def event(logger, kind, **fields):
+        if kind == "tui_initial_exec" and fields.get("status") == "succeeded":
+            failed.append(fields["process_state"])
+            raise OSError("log write failed")
+        original(logger, kind, **fields)
+
+    monkeypatch.setattr(SubcommandLogger, "event", event)
+    notify = Mock()
+    monkeypatch.setattr(tui_module, "notify_terminal_result", notify)
+    fake_initial(monkeypatch)
+    dialogs = fake_tui(monkeypatch)
+    with pytest.raises(typer.Exit):
+        runtime_cli.run_cli_subcommand(
+            lambda: tui_module.run_codex_tui(
+                builder("request"), root=directory, config=CmocConfig()
+            ),
+            command_name=command,
+            doctor_preprocess=False,
+            tui_process=True,
+        )
+    [source] = logs_dir(directory).glob("*.jsonl")
+    assert failed == ["exited"]
+    with pytest.raises(CmocError, match="再開条件を満たしません"):
+        tui_module.resume_codex_tui(source.stem, directory)
+    notify.assert_not_called()
+    assert not dialogs

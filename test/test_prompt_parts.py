@@ -345,8 +345,8 @@ def test_file_access_policy_titles_and_bodies_match_modes(
         FileAccessMode.READONLY: {
             "decision, reference, spec, realization は書き込み禁止"
         },
-        FileAccessMode.DECISION_PLAN: {
-            "decision, reference, spec は書き込み禁止",
+        FileAccessMode.DECISION_ASSIST: {
+            "decision, reference は依頼された範囲を越えて編集してはいけない",
             "realization は読み書き禁止",
         },
         FileAccessMode.DECISION_WRITE: {"reference, spec, realization は読み書き禁止"},

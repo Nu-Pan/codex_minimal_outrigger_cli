@@ -11,10 +11,10 @@
 
 - `decision apply` の realization 追従、`realization refactor` の所見調査・修正、feedback の issue remediation は `realization_edit` の設定を共有する。`decision apply` の spec 同期には独立した `spec_edit` を使う [DEC-000022]
 - run join と session join の競合解消 call は、共通 request builder が指定する一つの `agent_call_kind` で設定を共有する。run join は workload の自動 join と明示的な `cmoc run join` の両方を含む。共通 builder と各 join の入力は競合解消の呼び出し [DEC-000022] に従う
-- `decision plan` と `decision apply` の形式検証・修正には同じ `build_decision_format_request` の設定を使う。plan の調査・提案、汎用 TUI、feedback normalization、primary report の重要事項確認、および quota availability probe は、それぞれ独立した個別設定を持つ
+- `decision assist` は `build_decision_assist_request`、`decision apply` の形式検証・修正は `build_decision_format_request` の設定を使う。汎用 TUI、feedback normalization、primary report の重要事項確認、および quota availability probe は、それぞれ独立した個別設定を持つ
 - `agent_calls` のキー集合は作業ごとの builder [DEC-000022] が返す `agent_call_kind` の集合と一致させる。共有設定を使う作業ごとに別の entry や上書きを設けない
 - 共有設定と各個別設定は、model provider ID、Model 名、および Reasoning Effort 名を必須の直接文字列として持つ
-- 共有設定、必要な個別設定、または provider 定義が欠落しているか、定められた構造・型・値の制約・参照整合性を満たさない場合は、値を推測せず Codex CLI の起動前にエラーとする。対応する entry が欠落しても、`agent_call_kind` と異なるキーを使う設定取得へ fallback してはならない
+- 共有設定、必要な個別設定、または provider 定義が欠落しているか、定められた構造・型・値の制約・参照整合性を満たさない場合は、値を推測せず Codex CLI の起動前にエラーとする。旧キーが残る場合も含め、キーの過不足や provider 定義の欠落には手動修正を案内する [DEC-000094]。`agent_call_kind` と異なるキーや既定値で代用しない
 - primary report の重要事項確認には、確認対象に含まれる本命 call の設定を流用しない。call の責務と builder は、重要事項の確認用呼び出し [SPC-000104] に従う
 - cmoc は、三つの直接文字列について、別名への解決、近い値への丸め、または fallback を行ってはならない
 - cmoc は、Model、Reasoning Effort、および model provider の組み合わせに対する互換性検査や allowlist を持たない
@@ -26,9 +26,9 @@
 
 ### [SPC-000068] TUI 起動での設定の確定
 
-汎用 TUI と `decision plan` の調査・提案では、初回 exec の開始時に、元の workload の `agent_call_kind` に対応する model provider・Model・Reasoning Effort・provider-local 設定を取得して確定する。初回 exec と自動移行先 TUI は別の agent call だが、その確定値を共用し、移行時には再取得しない。一回の起動操作の途中で設定が変わることを避けるためである。
+汎用 TUI と `decision assist` では、初回 exec の開始時に、元の workload の `agent_call_kind` に対応する model provider・Model・Reasoning Effort・provider-local 設定を取得して確定する。初回 exec と自動移行先 TUI は別の agent call だが、その確定値を共用し、移行時には再取得しない。一回の起動操作の途中で設定が変わることを避けるためである。
 
-plan で先に行う形式検証・修正の設定は、調査・提案に引き継がない。後日の公開 `cmoc resume` は、再開時点の同じ workload の設定を取得する。`resume` 専用の agent call 種別や設定 entry は設けない。
+後日の公開 `cmoc resume` は、再開時点の同じ workload の設定を取得する。`resume` 専用の agent call 種別や設定 entry は設けない。
 
 共用するのは設定値であり、process の接続や実行 context ではない。各 process への設定適用と MCP・通知の準備は、プロセスごとの資源準備 [SPC-000079] に従う。
 
