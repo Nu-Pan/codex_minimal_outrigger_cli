@@ -176,7 +176,7 @@ def test_codex_callback_notifies_only_fixed_session_turn_once(
     arguments = [
         "codex-tui-callback",
         str(state_root),
-        "decision plan",
+        "decision assist",
         "repository",
         "root-session",
         payload,
@@ -200,7 +200,7 @@ def test_codex_callback_notifies_only_fixed_session_turn_once(
         results = [future.result() for future in futures]
 
     assert results == [0, 0]
-    assert calls == [("cmoc decision plan", "repository — 応答完了")]
+    assert calls == [("cmoc decision assist", "repository — 応答完了")]
     assert "prompt secret" not in repr(calls)
     assert "assistant secret" not in repr(calls)
 
@@ -212,7 +212,7 @@ def test_codex_callback_notifies_only_fixed_session_turn_once(
         )
         == 0
     )
-    assert calls[-1] == ("cmoc decision plan", "repository — 応答完了")
+    assert calls[-1] == ("cmoc decision assist", "repository — 応答完了")
     assert len(calls) == 2
 
     # 切り替え先から callback が来ても、通知対象の ID は固定したままにする。
@@ -405,7 +405,7 @@ def test_tui_callback_commands_run_as_standalone_scripts(
 ) -> None:
     """stdin/argv の standalone 境界と process 間の重複排除を検証する。"""
     callback = runtime_windows_toast.create_tui_notification_callback(
-        "decision plan",
+        "decision assist",
         tmp_path / "repository",
         "root-session",
     )
@@ -475,7 +475,7 @@ def test_tui_callback_commands_run_as_standalone_scripts(
             json.loads(line) for line in recorded_toast.read_text().splitlines()
         ] == [
             {
-                "title": "cmoc decision plan",
+                "title": "cmoc decision assist",
                 "message": "repository — 応答完了",
             }
         ]

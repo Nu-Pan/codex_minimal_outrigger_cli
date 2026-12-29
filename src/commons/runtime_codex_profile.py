@@ -560,7 +560,7 @@ def file_access_to_sandbox_mode(mode: FileAccessMode) -> str:
     match mode:
         case (
             FileAccessMode.READONLY
-            | FileAccessMode.DECISION_PLAN
+            | FileAccessMode.DECISION_ASSIST
             | FileAccessMode.DECISION_WRITE
             | FileAccessMode.SPEC_WRITE
             | FileAccessMode.REALIZATION_WRITE
@@ -844,10 +844,22 @@ def _mcp_python_path() -> str:
     return os.pathsep.join(map(str, sources))
 
 
+def reserve_validation_record(
+    parameter: AgentCallParameter, directory: Path, agent_call_id: str
+) -> Path | None:
+    """検証 MCP を提供する呼び出しに専用の記録先を確保する。"""
+    # apply の同一 call 内の回復に限り同じ記録を使い、対話移行時には作り直す。
+    if not parameter.enable_decision_validation_mcp:
+        return None
+    record = directory / f"{agent_call_id}_decision_validation.json"
+    record.touch(exist_ok=False)
+    return record
+
+
 def _validation_mcp_override_args(
     parameter: AgentCallParameter, record: Path | None
 ) -> list[str]:
-    # 検証 server の予約名は形式修正以外の call でも確実に閉じる。
+    # 無効な呼び出しでも同名の外部設定を上書きする。
     enabled = parameter.enable_decision_validation_mcp
     server: dict[str, JsonTomlValue] = {
         "command": sys.executable,

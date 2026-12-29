@@ -25,10 +25,10 @@ from reference.request_builder.decision.apply.launch_exec import (
     build_decision_apply_realization_request,
     build_decision_apply_spec_request,
 )
-from reference.request_builder.decision.format import build_decision_format_request
-from reference.request_builder.decision.plan.launch_tui import (
-    build_decision_plan_request,
+from reference.request_builder.decision.assist.launch_tui import (
+    build_decision_assist_request,
 )
+from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.feedback.report.normalize_issue import (
     build_feedback_issue_normalization_request,
 )
@@ -69,7 +69,10 @@ def settings_root(tmp_path, monkeypatch, nonpersistent_codex_ids):
     root.mkdir()
     run = root / "run"
     run.mkdir()
-    setup_codex_home(tmp_path, monkeypatch)
+    home = setup_codex_home(tmp_path, monkeypatch)
+    (home / "config.toml").write_text(
+        '[mcp_servers.cmoc_decision_validation]\ncommand = "external"\nenabled = true\n'
+    )
     monkeypatch.chdir(root)
     monkeypatch.setattr(
         path_model,
@@ -118,10 +121,12 @@ def assert_launch(call, config, parameter):
             selected.model_provider
         ].settings
     }
-    assert (
-        override["mcp_servers"]["cmoc_decision_validation"]["enabled"]
-        == parameter.enable_decision_validation_mcp
-    )
+    validation = override["mcp_servers"]["cmoc_decision_validation"]
+    assert validation["enabled"] == parameter.enable_decision_validation_mcp
+    assert validation["command"] != "external"
+    if not parameter.enable_decision_validation_mcp:
+        assert not validation["enabled_tools"]
+        assert validation["disabled_tools"] == ["validate"]
     assert (
         override["mcp_servers"]["cmoc_document_search"]["enabled"]
         == parameter.enable_document_search_mcp
@@ -183,8 +188,8 @@ def test_individual_builders_select_their_own_entries(settings_root, monkeypatch
     root = settings_root
     builders_and_args = [
         (build_tui_request, ("task",)),
-        (build_decision_plan_request, ("question",)),
-        (build_decision_format_request, (root, "plan")),
+        (build_decision_assist_request, ("question",)),
+        (build_decision_format_request, (root / "run",)),
         (build_feedback_issue_normalization_request, ("{}", "[]", root / "run")),
         (build_primary_report_review_request, (root / "report.md", root)),
         (build_quota_availability_probe_request, (root,)),
@@ -256,14 +261,26 @@ def test_shared_settings_remain_fixed_across_output_corrections(
         assert_launch(call, original, parameter)
 
 
-@pytest.mark.parametrize("invalid", ["missing_shared", "override", "missing_provider"])
+@pytest.mark.parametrize(
+    "invalid",
+    ["missing_shared", "override", "missing_provider", "missing_assist", "old_key"],
+)
 def test_invalid_saved_settings_fail_before_codex_launch(
     settings_root, monkeypatch, invalid
 ):
     root = settings_root
     parameter = build_decision_apply_realization_request("base", "head", root / "run")
     data = config_to_dict(CmocConfig())
-    if invalid == "missing_shared":
+    if invalid in {"old_key", "missing_assist"}:
+        calls = data["codex"]["agent_calls"]
+        if invalid == "old_key":
+            calls["build_decision_plan_request"] = calls[
+                "build_decision_assist_request"
+            ]
+        else:
+            del calls["build_decision_assist_request"]
+        parameter = build_decision_assist_request("相談する")
+    elif invalid == "missing_shared":
         del data["codex"]["agent_calls"]["realization_edit"]
     elif invalid == "override":
         data["codex"]["agent_calls"]["realization_edit"]["overrides"] = {

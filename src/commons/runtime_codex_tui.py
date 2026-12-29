@@ -11,22 +11,19 @@ from typing import Any
 from uuid import UUID
 
 from reference.mcp.editor_input_handoff.body import EditorInputHandoffSource
-from reference.request_builder.decision.plan.launch_tui import (
-    build_decision_plan_request,
-)
-from reference.request_builder.tui.launch_tui import build_tui_request
 
 from basic.acp import AgentCallParameter, TuiResumeTarget
 from basic.path_model import AgentCallPathContext
 from config.cmoc_config import CmocConfig
 
 from .runtime_cli import mark_current_tui_process_started
-from .runtime_codex_exec import run_codex_exec
+from .runtime_codex_exec import TUI_REQUEST_BUILDERS, run_codex_exec
 from .runtime_codex_profile import (
     classify_codex_call,
     codex_subprocess_env,
     document_search_mcp_override_args,
     prepare_codex_override_args,
+    reserve_validation_record,
     resolve_codex_home,
     run_codex_subprocess,
     validate_codex_home,
@@ -51,16 +48,22 @@ from .runtime_windows_toast import (
     notify_terminal_result,
 )
 
-_BUILDERS = {
-    "tui": build_tui_request,
-    "decision_plan": build_decision_plan_request,
-}
+_WORKLOAD_FIELDS = (
+    "tui_record_version",
+    "subcommand",
+    "agent_call_kind",
+    "file_access_mode",
+    "cwd",
+    "work_root",
+    "repo_root",
+    "codex_home",
+)
 
 
 def _kind(parameter: AgentCallParameter) -> str:
     """正本 builder に対応する workload を識別する。"""
     # 起動管理に別の workload 分類や設定 entry を持ち込まない。
-    for kind, builder in _BUILDERS.items():
+    for kind, builder in TUI_REQUEST_BUILDERS.items():
         if parameter.agent_call_kind == builder.__name__:
             return kind
     raise CmocError(
@@ -144,6 +147,21 @@ def _initial_evidence(result: CodexExecResult) -> dict[str, Any]:
     }
 
 
+def _matches_resume(parameter: AgentCallParameter, record: dict[str, Any]) -> bool:
+    """再開用 builder の戻り値が元の呼び出しの制約と会話 ID を保つか確認する。"""
+    return (
+        parameter.agent_call_kind,
+        parameter.file_access_mode.value,
+        str(parameter.agent_call_cwd),
+        parameter.tui_resume_session_id,
+    ) == (
+        record["agent_call_kind"],
+        record["file_access_mode"],
+        record["cwd"],
+        record.get("initial_session_id", record["fixed_session_id"]),
+    )
+
+
 def _run_codex_tui_process(
     parameter: AgentCallParameter,
     *,
@@ -159,6 +177,19 @@ def _run_codex_tui_process(
     assert parameter.tui_resume_session_id is not None
     paths = AgentCallPathContext(parameter.agent_call_cwd)
     codex_home = resolve_codex_home(paths.agent_call_cwd)
+    # 初回と同じ制約であることを、自動移行でも process の準備前に確かめる。
+    if (
+        not _matches_resume(parameter, record)
+        or str(paths.agent_call_cwd) != record["cwd"]
+        or str(paths.work_root) != record["work_root"]
+        or str(paths.repo_root) != record["repo_root"]
+        or str(codex_home.resolve()) != record["codex_home"]
+    ):
+        raise CmocError(
+            "TUI の再開条件が元の記録と一致しません。",
+            ["作業先・権限と初回の起動記録を確認してください。"],
+            f"execution_id: {record['execution_id']}",
+        )
     validate_codex_home(codex_home)
     agent_call_id = new_id(root, "ac")
     codex_call_id = new_id(root, "cc")
@@ -182,6 +213,9 @@ def _run_codex_tui_process(
     call: dict[str, Any] = {}
     attempted = False
     try:
+        validation_record = reserve_validation_record(
+            parameter, directory, agent_call_id
+        )
         overrides = None
         # 通知の準備・符号化失敗は通知だけを無効化し、TUI 起動を継続する。
         try:
@@ -195,13 +229,18 @@ def _run_codex_tui_process(
                     path_context=paths,
                     notification_command=callback.command,
                     include_document_search=False,
+                    validation_record_path=validation_record,
                 )
         except Exception:
             pass
         # 通知付きの構築が成功した場合は、同じ設定を再構築しない。
         if overrides is None:
             overrides = prepare_codex_override_args(
-                parameter, config, path_context=paths, include_document_search=False
+                parameter,
+                config,
+                path_context=paths,
+                include_document_search=False,
+                validation_record_path=validation_record,
             )
         overrides.extend(
             document_search_mcp_override_args(
@@ -212,9 +251,9 @@ def _run_codex_tui_process(
                 logger=logger,
             )
         )
-        # 0.162.1 は指定 ID が見つからなければ終了し、prompt 不在を保持する。
-        # https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/cli/src/main.rs#L2581-L2612
-        # https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/tui/src/lib.rs#L1556-L1587
+        # 0.180.0 は今回の override と指定 ID を使い、ID が見つからなければ終了する。
+        # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/cli/src/main.rs#L2727-L2755
+        # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/tui/src/lib.rs#L1801-L1829
         argv = [
             "codex",
             *overrides,
@@ -466,7 +505,7 @@ def run_codex_tui(
                     record["codex_home"],
                 )
             lease.acquire(record["initial_session_id"])
-            resume = _BUILDERS[record["tui_kind"]](
+            resume = TUI_REQUEST_BUILDERS[record["tui_kind"]](
                 resume=TuiResumeTarget(
                     record["initial_session_id"], paths.agent_call_cwd
                 )
@@ -506,6 +545,9 @@ def _validate_initial_process_records(
     ):
         raise ValueError("initial process success or exit is unconfirmed")
     for row in initial:
+        for key in _WORKLOAD_FIELDS:
+            if row[key] != record[key]:
+                raise ValueError(f"initial process {key} is inconsistent")
         for key in (
             "execution_id",
             "agent_call_id",
@@ -531,16 +573,9 @@ def _validate_tui_process_records(
     """生成と終了の対応を検査し、会話の内部状態を再開条件にしない。"""
     # 同一 invocation の workload・環境・固定 ID が途中で変わっていないことを確認する。
     fields = (
-        "tui_record_version",
+        *_WORKLOAD_FIELDS,
         "execution_id",
-        "subcommand",
         "tui_kind",
-        "agent_call_kind",
-        "file_access_mode",
-        "cwd",
-        "work_root",
-        "repo_root",
-        "codex_home",
         "resumed_from_execution_id",
         "fixed_session_id",
         "session_id_source",
@@ -673,12 +708,14 @@ def _validated_resume_record(
         ):
             raise ValueError("unsupported or inconsistent startup record")
         kind = record.get("tui_kind")
-        builder = _BUILDERS[kind]
+        builder = TUI_REQUEST_BUILDERS[kind]
         command = record.get("subcommand")
-        if command not in {"tui", "decision plan", "resume"} or (
-            command != "resume"
-            and kind != {"tui": "tui", "decision plan": "decision_plan"}[command]
-        ):
+        expected_command = (
+            "resume"
+            if record["resumed_from_execution_id"] is not None
+            else kind.replace("_", " ")
+        )
+        if command != expected_command:
             raise ValueError("subcommand and workload are inconsistent")
         if (
             record.get("phase") not in {"tui_finished", "tui_failed"}
@@ -751,6 +788,7 @@ def _validated_resume_record(
             or str(paths.work_root) != record["work_root"]
             or str(paths.repo_root) != record["repo_root"]
             or paths.repo_root != root.resolve()
+            or (kind == "decision_assist" and paths.agent_call_cwd != paths.repo_root)
         ):
             raise ValueError("saved cwd, worktree or repository does not match")
         if (
@@ -761,10 +799,7 @@ def _validated_resume_record(
         parameter = builder(
             resume=TuiResumeTarget(record["initial_session_id"], paths.agent_call_cwd)
         )
-        if (
-            parameter.agent_call_kind != record["agent_call_kind"]
-            or parameter.file_access_mode.value != record["file_access_mode"]
-        ):
+        if not _matches_resume(parameter, record):
             raise ValueError("workload constraints do not match")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise CmocError(

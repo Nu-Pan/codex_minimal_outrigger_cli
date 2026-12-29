@@ -239,13 +239,13 @@ def session_abandon() -> None:
     cmoc_session_abandon_impl()
 
 
-@decision_app.command("plan")
-def decision_plan() -> None:
-    """decision の形式を確認・修正し、調査と編集案の相談を開始する。"""
-    # {{work-root}}/spec/app_spec/sub_command/decision_plan.md
-    from sub_commands.decision.plan import cmoc_decision_plan_impl
+@decision_app.command("assist")
+def decision_assist() -> None:
+    """決定について相談し、必要に応じて編集を依頼する。"""
+    # 決定の相談・編集の公開入口 [SPC-000321]。
+    from sub_commands.decision.assist import cmoc_decision_assist_impl
 
-    cmoc_decision_plan_impl()
+    cmoc_decision_assist_impl()
 
 
 @decision_app.command("apply")

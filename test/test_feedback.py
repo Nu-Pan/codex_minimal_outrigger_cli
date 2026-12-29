@@ -952,9 +952,7 @@ def test_complete_prompt_includes_feedback_instruction_exactly_once(
     feedback_prompt_directory: Path,
 ) -> None:
     """報告が有効な call の基礎規定に、共通の判定基準と報告手順を一度だけ含める。"""
-    parameter = build_decision_format_request(
-        feedback_prompt_directory, command="apply"
-    )
+    parameter = build_decision_format_request(feedback_prompt_directory)
     assert parameter.enable_feedback_reporting
     prompt = parameter.prompt
     assert prompt is not None
@@ -4594,15 +4592,39 @@ def test_observed_worktree_and_permissions_survive_raw_cleanup(tmp_path):
     log = repo / "execution.log"
     log.write_text("log")
     context = _context(repo, head_commit="a" * 40)
-    context.update(work_root=str(linked), subcommand="decision plan")
-    for index, (kind, mode) in enumerate(
-        [
-            ("build_decision_format_request", "decision_write"),
-            ("build_decision_plan_request", "decision_plan"),
-        ]
+    for worktree, command, kind, mode, content in (
+        (
+            repo,
+            "decision assist",
+            "build_decision_assist_request",
+            "decision_assist",
+            b"main",
+        ),
+        (
+            linked,
+            "decision apply",
+            "build_decision_format_request",
+            "decision_write",
+            b"linked",
+        ),
+        (
+            linked,
+            "decision apply",
+            "build_decision_format_request",
+            "decision_write",
+            None,
+        ),
     ):
-        context.update(agent_call_kind=kind, file_access_mode=mode)
+        context.update(
+            work_root=str(worktree),
+            subcommand=command,
+            agent_call_kind=kind,
+            file_access_mode=mode,
+        )
         payload = _payload()
+        payload["workload_limitation"] = (
+            "相談のみ" if worktree == repo else "形式修正のみ"
+        )
         payload["evidence"].append(
             {"kind": "log", "path": str(log), "text": "共通の診断記録"}
         )
@@ -4610,12 +4632,13 @@ def test_observed_worktree_and_permissions_survive_raw_cleanup(tmp_path):
         observation = read_json_object(raw)
         assert validate_observation_envelope(observation) == []
         target, diagnostic = observation["evidence_fingerprints"]
-        assert target["normalized_path"] == str(linked / "README.md")
+        assert target["normalized_path"] == str(worktree / "README.md")
         assert diagnostic["normalized_path"] == str(log)
-        assert target["state"] == ("missing" if index else "hashed")
-        if not index:
-            assert target["sha256"] == sha256_bytes(b"linked")
-            (linked / "README.md").unlink()
+        assert target["state"] == ("missing" if content is None else "hashed")
+        if content is not None:
+            assert target["sha256"] == sha256_bytes(content)
+            if worktree == linked:
+                (linked / "README.md").unlink()
         candidate = feedback_report_module._new_candidate(
             observation, "agent\0" + observation["observation_id"]
         )
@@ -4627,7 +4650,7 @@ def test_observed_worktree_and_permissions_survive_raw_cleanup(tmp_path):
         }
         for item in issue["representative_evidence"]:
             assert item["workload"] == {
-                "subcommand": "decision plan",
+                "subcommand": command,
                 "agent_call_kind": kind,
                 "file_access_mode": mode,
                 "workload_limitation": payload["workload_limitation"],

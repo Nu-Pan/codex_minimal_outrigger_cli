@@ -61,7 +61,7 @@ def test_config_defaults_define_direct_settings_for_every_agent_call() -> None:
         "realization_edit",
         "build_merge_conflict_resolution_request",
         "build_tui_request",
-        "build_decision_plan_request",
+        "build_decision_assist_request",
         "build_decision_format_request",
         "build_feedback_issue_normalization_request",
         "build_primary_report_review_request",
@@ -266,18 +266,26 @@ def test_saved_config_rejects_missing_call_without_doctor_completion(
         "build_realization_refactor_request",
         "build_feedback_issue_remediation_request",
         "build_run_join_conflict_resolution_request",
+        "build_decision_plan_request",
         "custom_call",
     ],
 )
-@pytest.mark.parametrize("replace_shared", [False, True], ids=["extra", "replacement"])
+@pytest.mark.parametrize(
+    "replace_original", [False, True], ids=["extra", "replacement"]
+)
 def test_saved_config_rejects_unrecognized_call_keys(
-    tmp_path, config_data, kind, replace_shared
+    tmp_path, config_data, kind, replace_original
 ):
     """builder 別 entry と未知の種別を、追加・共有設定の代用のどちらでも拒否する。"""
     calls = config_data["codex"]["agent_calls"]
-    calls[kind] = dict(calls["realization_edit"])
-    if replace_shared:
-        del calls["realization_edit"]
+    original_kind = (
+        "build_decision_assist_request"
+        if kind == "build_decision_plan_request"
+        else "realization_edit"
+    )
+    calls[kind] = dict(calls[original_kind])
+    if replace_original:
+        del calls[original_kind]
     path = tmp_path / ".cmoc/gt/config.json"
     path.parent.mkdir(parents=True)
     original = json.dumps(config_data) + "\n"
@@ -286,7 +294,8 @@ def test_saved_config_rejects_unrecognized_call_keys(
     for repair_missing in (False, True):
         with pytest.raises(CmocError) as error:
             sync_config(tmp_path, repair_missing=repair_missing)
-        field = "realization_edit" if replace_shared else kind
+        field = original_kind if replace_original else kind
+        assert "手動" in error.value.next_actions[0]
         assert f"codex.agent_calls.{field}" in error.value.detail
         assert path.read_text() == original
 

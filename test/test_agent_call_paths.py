@@ -25,10 +25,10 @@ from reference.request_builder.decision.apply.launch_exec import (
     build_decision_apply_realization_request,
     build_decision_apply_spec_request,
 )
-from reference.request_builder.decision.format import build_decision_format_request
-from reference.request_builder.decision.plan.launch_tui import (
-    build_decision_plan_request,
+from reference.request_builder.decision.assist.launch_tui import (
+    build_decision_assist_request,
 )
+from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.feedback.report.normalize_issue import (
     build_feedback_issue_normalization_request,
 )
@@ -105,7 +105,7 @@ def test_requests_use_verified_main_and_linked_roots(
     assert resolve_run_root() == run
     with pytest.raises(ValueError, match="run-root"):
         resolve_run_root(main)
-    for builder in (build_tui_request, build_decision_plan_request):
+    for builder in (build_tui_request, build_decision_assist_request):
         _assert_request(builder("調査する"), main, main)
         for saved in (run, nested):
             resumed = builder(resume=TuiResumeTarget("saved-session", saved))
@@ -117,13 +117,12 @@ def test_requests_use_verified_main_and_linked_roots(
     monkeypatch.chdir(tmp_path)
     before, after = "1" * 40, "2" * 40
     for request in (
-        build_decision_format_request(main, command="plan"),
         build_primary_report_review_request(main / "report.md", main),
         build_session_join_conflict_resolution_request(before, after, main),
     ):
         _assert_request(request, main, main)
     for request in (
-        build_decision_format_request(run, command="apply"),
+        build_decision_format_request(run),
         build_decision_apply_spec_request(before, after, run),
         build_decision_apply_realization_request(before, after, run),
         build_realization_refactor_request(run / "README.md", run),
@@ -145,7 +144,7 @@ def test_builders_require_the_selected_worktree_root(
     nested.mkdir()
 
     for build in (
-        lambda cwd: build_decision_format_request(cwd, command="apply"),
+        build_decision_format_request,
         lambda cwd: build_decision_apply_spec_request("a", "b", cwd),
         lambda cwd: build_decision_apply_realization_request("a", "b", cwd),
         lambda cwd: build_realization_refactor_request(cwd / "file", cwd),
@@ -157,8 +156,6 @@ def test_builders_require_the_selected_worktree_root(
             build(main)
         with pytest.raises(ValueError, match="worktree root"):
             build(nested)
-    with pytest.raises(ValueError, match="main worktree root"):
-        build_decision_format_request(run, command="plan")
     with pytest.raises(ValueError, match="main worktree root"):
         build_primary_report_review_request(main / "report.md", run)
     with pytest.raises(ValueError, match="worktree root"):
@@ -218,13 +215,13 @@ def test_linked_worktree_pointing_to_common_dir_cannot_become_main(
     for resolve in (resolve_work_root, resolve_repo_root, resolve_run_root):
         with pytest.raises(ValueError):
             resolve()
-    for builder in (build_tui_request, build_decision_plan_request):
+    for builder in (build_tui_request, build_decision_assist_request):
         with pytest.raises(ValueError):
             builder("調査する")
         with pytest.raises(ValueError):
             builder(resume=TuiResumeTarget("saved-session", nested))
     with pytest.raises(ValueError):
-        build_decision_format_request(run, command="plan")
+        build_decision_format_request(run)
     with pytest.raises(ValueError):
         build_primary_report_review_request(main / "report.md", run)
     with pytest.raises(ValueError):
@@ -291,7 +288,7 @@ def test_linked_metadata_must_map_uniquely_in_both_directions(
     with pytest.raises(ValueError):
         AgentCallPathContext(run)
     with pytest.raises(ValueError):
-        build_decision_format_request(run, command="apply")
+        build_decision_format_request(run)
     with pytest.raises(ValueError, match="run-root"):
         resolve_run_root(run)
 
@@ -329,7 +326,7 @@ def test_registration_conflicts_use_the_resolved_worktree_path(
     with pytest.raises(ValueError):
         AgentCallPathContext(run)
     with pytest.raises(ValueError):
-        build_decision_format_request(run, command="apply")
+        build_decision_format_request(run)
     with pytest.raises(ValueError, match="run-root"):
         resolve_run_root(run)
     if root == main:
@@ -350,8 +347,8 @@ def test_unrelated_stale_registration_does_not_block_valid_worktrees(
     backlink = main / ".git/worktrees" / run.name / "gitdir"
     backlink.write_text(f"{run}/../{run.name}/.git\n")
 
-    _assert_request(build_decision_format_request(main, command="plan"), main, main)
-    _assert_request(build_decision_format_request(run, command="apply"), run, main)
+    assert AgentCallPathContext.for_worktree_root(main, kind="main").repo_root == main
+    _assert_request(build_decision_format_request(run), run, main)
 
 
 def test_refactor_uses_only_paths_resolved_inside_the_run(
@@ -390,13 +387,11 @@ def test_external_linked_worktree_needs_verifiable_main(
     external = tmp_path / "external"
     run_git(main, "worktree", "add", "--detach", str(external), "HEAD")
     with pytest.raises(ValueError):
-        build_decision_format_request(external, command="apply")
+        build_decision_format_request(external)
 
     # Git に対応する作業先を登録すれば、祖先にない main も検証できる。
     run_git(main, "config", "core.worktree", str(main))
-    _assert_request(
-        build_decision_format_request(external, command="apply"), external, main
-    )
+    _assert_request(build_decision_format_request(external), external, main)
 
 
 def test_ambiguous_main_worktrees_require_a_unique_mapping(
@@ -409,14 +404,14 @@ def test_ambiguous_main_worktrees_require_a_unique_mapping(
     _separate_metadata(main, storage / ".git")
     run = _add_run(main)
     with pytest.raises(ValueError):
-        build_decision_format_request(main, command="plan")
+        AgentCallPathContext.for_worktree_root(main, kind="main")
     with pytest.raises(ValueError):
-        build_decision_format_request(run, command="apply")
+        build_decision_format_request(run)
 
     # Git に main を明示すると、storage は作業先ではなくなる。
     run_git(main, "config", "core.worktree", str(main))
-    _assert_request(build_decision_format_request(main, command="plan"), main, main)
-    _assert_request(build_decision_format_request(run, command="apply"), run, main)
+    assert AgentCallPathContext.for_worktree_root(main, kind="main").repo_root == main
+    _assert_request(build_decision_format_request(run), run, main)
 
 
 def test_run_placeholder_uses_only_the_nearest_worktree(
@@ -465,7 +460,7 @@ def test_broken_metadata_never_selects_outer_repository(
         init_repo(inner)
         (inner / ".git/HEAD").write_text("invalid HEAD\n")
     with pytest.raises(ValueError):
-        build_decision_format_request(inner, command="plan")
+        AgentCallPathContext.for_worktree_root(inner, kind="main")
 
 
 @pytest.mark.parametrize("kind", ["main", "linked"])
@@ -529,9 +524,10 @@ def test_git_failure_never_retargets_a_request(
     monkeypatch.setattr(subprocess, "run", git_response)
     monkeypatch.chdir(work)
     with pytest.raises(ValueError):
-        build_decision_format_request(
-            work, command="apply" if kind == "linked" else "plan"
-        )
+        if kind == "linked":
+            build_decision_format_request(work)
+        else:
+            build_decision_assist_request("相談する")
     with pytest.raises(ValueError):
         build_tui_request("調査する")
 

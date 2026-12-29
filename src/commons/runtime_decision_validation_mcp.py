@@ -1,4 +1,4 @@
-"""形式修正 call の固定 work-root だけを検査する stdio MCP。"""
+"""対話と形式修正で、呼び出しごとに固定した work-root だけを検査する stdio MCP。"""
 
 import json
 import sys
