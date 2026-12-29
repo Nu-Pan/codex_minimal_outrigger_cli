@@ -246,7 +246,9 @@ cmoc の `bin` を `PATH` に加えて `cmoc` として呼び出せるように�
 
 # [DEC-000080] cmoc 自身の開発環境
 
-Windows 11 上の WSL2 Ubuntu 24.04 と VS Code で開発する。Python 3.12.3 以上のプロジェクト仮想環境 `.venv` を使い、依存関係は `pyproject.toml` で管理する。JavaScript の使用は文書検索の推論処理に限る。
+Windows 11 上の WSL2 Ubuntu 26.04 LTS と VS Code で開発する。cmoc 自身の実行・開発・検証に使う Python は、Ubuntu 26.04 LTS 標準の 3.14 系に固定し、パッチバージョンの更新を許容する。
+
+プロジェクト仮想環境 `.venv` を使い、依存関係は `pyproject.toml` で管理する。`project.requires-python` は `==3.14.*` とする。JavaScript の使用は文書検索の推論処理に限る。
 
 CLI は Typer で実装し、`src/main.py` が引数の解釈までを担う。開発対象の worktree で、realization の各サブコマンドの処理は `src/sub_commands`、共通処理は `src/commons`、テストは `test` に置く。reference に委ねた定義 [DEC-000019] は委任先を直接使う。
 
