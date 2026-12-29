@@ -181,7 +181,7 @@ def build_complete_prompt(
         objective,
         SDHeader(
             "この依頼に適用する規定",
-            f"上記の依頼 {objective.ref_tag} には、以下の基礎規定 {fundamental_policy.ref_tag} が適用されます。",
+            f"上記の依頼 {objective.ref_tag} には、以下の基礎規定 {fundamental_policy.ref_tag} が適用される。",
         ),
         fundamental_policy,
     ]

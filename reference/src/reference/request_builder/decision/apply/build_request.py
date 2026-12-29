@@ -87,10 +87,10 @@ def _build_decision_apply_request_impl(
             apply_from = "decision, reference"
             apply_to = "spec"
             context = """
-            このリポジトリでは、人間が今後も守りたい要求を decision に記録し、エージェントがその要求を具体化した仕様を spec に記録します。
-            今回は、指定された二つの Git commit の間で生じた要求の変更を、仕様に反映する段階です。
+            このリポジトリでは、人間が今後も守りたい要求を decision に記録し、エージェントがその要求を具体化した仕様を spec に記録する。
+            今回は、指定された二つの Git commit の間で生じた要求の変更を、仕様に反映する段階である。
             """
-            task = "要求の変更が仕様に与える影響を調べ、必要に応じて spec を編集してください。"
+            task = "要求の変更が仕様に与える影響を調べ、必要に応じて spec を編集すること。"
             goal = "今回の変更の影響を受ける spec がすべて、終点で有効な decision の要求（明示された委任を含む）を満たし、関連する仕様とも整合していること。"
             reference_scope = (
                 "decision, reference, spec に限る。realization 内の参照は対象外とする"
@@ -104,10 +104,10 @@ def _build_decision_apply_request_impl(
             apply_from = "decision, reference, spec"
             apply_to = "realization"
             context = """
-            このリポジトリでは、人間が decision に記録した要求を spec で具体化し、実装やテストなどを realization と呼びます。
-            今回は、指定された二つの Git commit の間で生じた要求や仕様の変更を、実装やテストに反映する段階です。
+            このリポジトリでは、人間が decision に記録した要求を spec で具体化し、実装やテストなどを realization と呼ぶ。
+            今回は、指定された二つの Git commit の間で生じた要求や仕様の変更を、実装やテストに反映する段階である。
             """
-            task = "要求や仕様の変更が realization に与える影響を調べ、必要な修正と検証を行ってください。"
+            task = "要求や仕様の変更が realization に与える影響を調べ、必要な修正と検証を行うこと。"
             goal = "今回の変更の影響を受ける realization がすべて、終点で有効な decision の要求と同期後の spec を満たし、関連箇所とも整合していること。"
             reference_scope = "realization に限る"
             verification = "追従対象の変更と今回の編集の両方から必要な検証・テストを特定し、最終状態で合格を確認していること。委任先のコードを直接使う場合など、realization の編集が不要でも同じ条件を満たすこと"

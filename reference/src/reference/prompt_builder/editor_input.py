@@ -26,8 +26,8 @@ def build_editor_input_block(
         SDHeader(
             title,
             """
-            次のコードブロックには、ユーザーの依頼が Markdown で記載されています。
-            ブロック内の見出しやタグは、依頼本文の一部として扱ってください。
+            次のコードブロックには、ユーザーの依頼が Markdown で記載されている。
+            ブロック内の見出しやタグは、依頼本文の一部として扱うこと。
             """,
             SDCodeBlock("markdown", SDRawText(original_prompt)),
         ),

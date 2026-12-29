@@ -49,11 +49,11 @@ def build_tui_request(
         )
         complete_prompt = build_complete_prompt(
             context="""
-            このリポジトリでは、人間が決めた要求を decision に、その要求を具体化した仕様を spec に記録します。
-            仕様に従う実装やテストなどを realization と呼びます。
+            このリポジトリでは、人間が決めた要求を decision に、その要求を具体化した仕様を spec に記録する。
+            仕様に従う実装やテストなどを realization と呼ぶ。
             """,
             task=f"""
-            後半の「オリジナルプロンプト」{original_prompt_block.ref_tag} とその後の対話でユーザーが依頼した作業を行ってください。
+            後半の「オリジナルプロンプト」{original_prompt_block.ref_tag} とその後の対話でユーザーが依頼した作業を行うこと。
             """,
             goal="人間が定めた要求とこのセッションの規定を守り、ユーザーが求めた回答や成果物、変更が得られていること。",
             scope="""

@@ -103,10 +103,10 @@ def build_merge_conflict_resolution_request(
     file_access_mode = FileAccessMode.SPEC_AND_REALIZATION_WRITE
     prompt = build_complete_prompt(
         context="""
-        この作業ツリーでは、`{{source_commit}}` を `{{target_commit}}` にマージする途中で競合が発生しています。
-        仕様を記したファイルを spec、実装やテストなどを realization と呼びます。
+        この作業ツリーでは、`{{source_commit}}` を `{{target_commit}}` にマージする途中で競合が発生している。
+        仕様を記したファイルを spec、実装やテストなどを realization と呼ぶ。
         """,
-        task="両 branch の変更を調べ、編集が許された競合を作業ツリー上で解消してください。未解決の競合があれば理由を報告してください。",
+        task="両 branch の変更を調べ、編集が許された競合を作業ツリー上で解消すること。未解決の競合があれば理由を報告すること。",
         goal="両 branch の両立可能な変更が保たれ、編集できる競合が可能な限り多く解決されていること。",
         scope="""
         - 競合解消とそれに伴う編集の対象は spec と realization に限る

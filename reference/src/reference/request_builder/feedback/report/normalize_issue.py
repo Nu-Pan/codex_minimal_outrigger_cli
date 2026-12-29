@@ -45,11 +45,11 @@ def build_feedback_issue_normalization_request(
     )
     prompt = build_complete_prompt(
         context="""
-        作業中に見つかった問題の報告（observation）が届いています。
-        既存の案件（issue）についての追加報告かもしれません。
+        作業中に見つかった問題の報告（observation）が届いている。
+        既存の案件（issue）についての追加報告かもしれない。
         """,
         task=f"""
-        今回の報告 {query_observation_block.ref_tag} と既存の案件 {known_issue_block.ref_tag} を比較し、同じ問題を扱う候補があるか判定してください。
+        今回の報告 {query_observation_block.ref_tag} と既存の案件 {known_issue_block.ref_tag} を比較し、同じ問題を扱う候補があるか判定すること。
         """,
         goal="今回の報告がどの案件に該当するか、または候補のどれにも該当しないかが明らかになっていること。",
         scope="""
