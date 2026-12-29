@@ -1,26 +1,8 @@
+## decision 方式への移行（2026-12-29 完了）
 
-## oracle, realization システムを考え直す
-
-- `memo/rethinking_cmoc_basic_instruction.md`
-- 移行開始前の最後の git commit は `36dfd0cfe6c672de2fd770f9e15706205e840ca1`
-- 移行関係の諸々は全て `{{work-root}}/transition` に押し込む
-- 作業用プロンプト（工程 4 の起草・指摘反映）
-    ```markdown
-    `transition/README.md` の「4. エージェントが decision を起草し、人間がレビューして確定する」を進めてください。
-    工程 3 と spec の採番は完了しています。今回の移行の工程 4 に限り、AI エージェントが `decision/**/*.md` を直接起草・修正し、人間が文面をレビューして確定します。
-
-    `transition/rethinking_oracle_and_realization.md` と `transition/README.md` の「採用済みの方針」・工程 1・4 を踏まえ、採番済みの spec と改訂済みの reference を確認してください。
-    初稿がなければ、今後も残す既存事項と新仕様の決定を簡潔に書き、各見出しに DEC ID を付けてください。候補ごとの採否を私に求める必要はありません。
-    草案があれば、その文面を起点に下の指摘を関連箇所にも反映してください。既存の決定の ID と私が加えた編集は保ってください。
-
-    `transition/migrate.py check-docs` をプロジェクトの Python で実行し、reference への委任先と内容も照合してください。
-    変更箇所と、特に確認してほしい判断や不整合を、該当する DEC ID と根拠を添えて簡潔に報告してください。
-    reference・spec・製品コードは編集せず、私が文面を確定するまで工程 5 には進まないでください。
-
-    ## 草案への指摘
-
-    （ここに記入。初稿の依頼時は空欄）
-    ```
+- 移行準備前は `36dfd0cfe6c672de2fd770f9e15706205e840ca1`、移設直前は `f3520b09061a9a160df0e857c2c095519a42cfb4`。
+- 移行後の基準は `8487abb8b32db35c5522e9bb2359ff6d3ae71557`。
+- 新しい session で `decision plan` から `decision assist` への変更を `decision apply` で反映し、`2e2a0f7fc` で取り込んだ。
 - 後回しにしている TODO
     - `launch_exec`, `launch_tui` じゃなくて `build_request` に統一したい
     - `build_complete_prompt` の引数 `task` は `goal` の方が適切かも
