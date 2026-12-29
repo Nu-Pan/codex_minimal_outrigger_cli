@@ -70,14 +70,14 @@ apply の両段階、両 join の競合解消、feedback の同一性判定・�
 - **apply の形式検証・修正**　[format.py](../reference/src/reference/request_builder/decision/format.py)\
   `build_decision_format_request`
 
-- **決定の相談・編集と再開**　[decision/assist/launch_tui.py](../reference/src/reference/request_builder/decision/assist/launch_tui.py)\
+- **決定の相談・編集と再開**　[decision/assist/build_request.py](../reference/src/reference/request_builder/decision/assist/build_request.py)\
   `build_decision_assist_request`
 
-- **spec 同期と realization 追従**　[launch_exec.py](../reference/src/reference/request_builder/decision/apply/launch_exec.py)（[出力 schema](../reference/src/reference/request_builder/decision/apply/launch_exec.json)）\
+- **spec 同期と realization 追従**　[decision/apply/build_request.py](../reference/src/reference/request_builder/decision/apply/build_request.py)（[出力 schema](../reference/src/reference/request_builder/decision/apply/build_request.json)）\
   `build_decision_apply_spec_request`\
   `build_decision_apply_realization_request`
 
-- **汎用 TUI と再開**　[tui/launch_tui.py](../reference/src/reference/request_builder/tui/launch_tui.py)\
+- **汎用 TUI と再開**　[tui/build_request.py](../reference/src/reference/request_builder/tui/build_request.py)\
   `build_tui_request`
 
 - **run join の入力**　[run/join/conflict_resolution.py](../reference/src/reference/request_builder/run/join/conflict_resolution.py)\
