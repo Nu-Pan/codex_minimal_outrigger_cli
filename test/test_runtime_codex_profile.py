@@ -23,6 +23,7 @@ from _codex_support import (
     codex_parameter,
     setup_codex_home,
 )
+from reference.mcp.feedback.remediation import REMEDIATION_MCP_SERVER
 from reference.other import path_model as path_model_module
 from reference.other.cmoc_config import CodexCallConfig, CodexModelProviderConfig
 
@@ -44,6 +45,7 @@ from commons.runtime_feedback_protocol import (
     FEEDBACK_COLLECTOR_PORT_ENV,
     FEEDBACK_PROTOCOL_ENV,
 )
+from commons.runtime_feedback_remediation_mcp import REMEDIATION_CONNECTION_ENV
 from config.cmoc_config import CmocConfig, JsonTomlValue
 
 
@@ -120,6 +122,7 @@ def test_prepare_codex_overrides_use_call_defaults_without_home_config(
         FEEDBACK_CAPABILITY_ENV: "exclude",
         FEEDBACK_COLLECTOR_PORT_ENV: "exclude",
         FEEDBACK_PROTOCOL_ENV: "exclude",
+        REMEDIATION_CONNECTION_ENV: "exclude",
         EDITOR_INPUT_REPOSITORY_ENV: "exclude",
         EDITOR_INPUT_SOURCE_ENV: "exclude",
     }
@@ -147,6 +150,7 @@ def test_codex_overrides_disable_feedback_reporter_for_selected_call() -> None:
         FEEDBACK_CAPABILITY_ENV: "exclude",
         FEEDBACK_COLLECTOR_PORT_ENV: "exclude",
         FEEDBACK_PROTOCOL_ENV: "exclude",
+        REMEDIATION_CONNECTION_ENV: "exclude",
         EDITOR_INPUT_REPOSITORY_ENV: "exclude",
         EDITOR_INPUT_SOURCE_ENV: "exclude",
     }
@@ -164,7 +168,8 @@ def test_codex_overrides_reject_unknown_file_access_mode() -> None:
 
 
 @pytest.mark.parametrize(
-    "server_name", ["cmoc_document_search", "cmoc_decision_validation"]
+    "server_name",
+    ["cmoc_document_search", "cmoc_decision_validation", REMEDIATION_MCP_SERVER],
 )
 def test_reserved_mcp_rejects_external_transport_collision(
     server_name: str,
@@ -182,6 +187,7 @@ def test_reserved_mcp_rejects_external_transport_collision(
         codex_parameter(FileAccessMode.READONLY, agent_call_cwd=tmp_path),
         enable_document_search_mcp=server_name == "cmoc_document_search",
         enable_decision_validation_mcp=server_name == "cmoc_decision_validation",
+        enable_feedback_remediation_mcp=server_name == REMEDIATION_MCP_SERVER,
     )
     argv = [
         "codex",

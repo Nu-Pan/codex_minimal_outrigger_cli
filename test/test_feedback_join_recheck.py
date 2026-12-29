@@ -6,6 +6,7 @@ import pytest
 from _cli_support import runner, terminal_primary_report
 from _git_support import SESSION_ID, current_branch, run_git
 from _report_support import report_metadata
+from reference.mcp.feedback.remediation import RemediationTool
 from test_feedback import _fake_result, _remediation_output, _store_agent_issue
 
 from cmoc_runtime import load_state_for_branch
@@ -28,7 +29,7 @@ def _repair(root, identity, calls):
         (parameter.agent_call_cwd / "README.md").write_text("run repair\n")
         output = _remediation_output(identity, "fixed")
         output["result"]["changed_paths"] = ["README.md"]
-        return _fake_result(root, output)
+        return _fake_result(root, output, _kwargs["remediation"])
 
     return call
 
@@ -69,7 +70,9 @@ def test_changed_join_keeps_inputs_and_rechecks_on_next_report(
             report,
             "run_codex_exec",
             lambda *_args, **_kwargs: _fake_result(
-                root, _remediation_output(identity, "human_required")
+                root,
+                _remediation_output(identity, "human_required"),
+                _kwargs["remediation"],
             ),
         )
         assert _invoke()["result"] == "attention"
@@ -104,16 +107,20 @@ def test_changed_join_keeps_inputs_and_rechecks_on_next_report(
     manifest = json.loads((root / receipt["manifest"]["path"]).read_text())
     checkpoint = root / manifest["processing"]["remediation_checkpoints"][-1]["path"]
     checkpoint_bytes = checkpoint.read_bytes()
-    assert (
-        json.loads(checkpoint_bytes)["structured_output"]["result"]["status"] == "fixed"
-    )
+    assert json.loads(checkpoint_bytes)["proposal"]["result"]["status"] == "fixed"
     assert not (feedback_root(root) / "finalization.json").exists()
     assert not load_state_for_branch(root, current_branch(root))[2].run.branch
 
     def recheck(parameter, **_kwargs):
+        # 再確認にも固定された担当だけを渡す。
         calls.append("recheck")
-        assert json.loads(parameter.prompt)["issue_id"] == identity
-        return _fake_result(root, _remediation_output(identity, "already_resolved"))
+        issue = _kwargs["remediation"].call(RemediationTool.GET_ISSUE, {})
+        assert issue["issue_id"] == identity
+        return _fake_result(
+            root,
+            _remediation_output(identity, "already_resolved"),
+            _kwargs["remediation"],
+        )
 
     monkeypatch.setattr(report, "run_codex_exec", recheck)
     assert _invoke()["result"] == "ok"
@@ -189,7 +196,9 @@ def test_changed_basis_after_publication_failure_discards_only_staged_artifacts(
             report,
             "run_codex_exec",
             lambda *_args, **_kwargs: _fake_result(
-                root, _remediation_output(identity, "human_required")
+                root,
+                _remediation_output(identity, "human_required"),
+                _kwargs["remediation"],
             ),
         )
         assert _invoke()["result"] == "attention"

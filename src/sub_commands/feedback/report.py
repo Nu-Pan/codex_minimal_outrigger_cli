@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema.exceptions import SchemaError
+from reference.mcp.feedback.remediation import build_remediation_tools
 from reference.other.struct_doc import render_sd_node_as_markdown
 
 from acp.builder.feedback.normalize_issue import (
@@ -68,6 +69,7 @@ from commons.runtime_feedback_store import (
     _has_symlink_component,
     canonical_json_bytes,
     feedback_root,
+    machine_workload_limitation,
     mask_feedback_text,
     observation_path,
     parse_rfc3339,
@@ -536,7 +538,7 @@ def _processing_versions() -> _JsonObject:
         "normalization_schema": sha256_bytes(normalize_schema.read_bytes()),
         "remediation_builder": _builder_version_hash(
             verify_builder,
-            (prompt_renderer,),
+            (prompt_renderer, _builder_source_path(build_remediation_tools)),
         ),
         "remediation_schema": sha256_bytes(verify_schema.read_bytes()),
         "deterministic_processing": _combined_file_hash(
@@ -545,6 +547,7 @@ def _processing_versions() -> _JsonObject:
                 state_path,
                 module_path.with_name("remediation.py"),
                 module_path.with_name("decision.py"),
+                module_path.with_name("submission.py"),
                 module_path.with_name("recovery.py"),
                 state_path.with_name("runtime_feedback_run_state.py"),
                 state_path.with_name("runtime_feedback_intake.py"),
@@ -875,23 +878,13 @@ def _merge_observation(
         # bounded な表示用 evidence に入りきらない追加根拠も再確認を必要とする。
         # 元の worktree と raw 消費後も、権限上限と申告された制約を別々に残す。
         # 呼び出しごとの ID、時刻、hint は判定の差に数えない。
-        workload = {
-            key: context[key]
-            for key in ("subcommand", "agent_call_kind", "file_access_mode")
-            if isinstance(context, dict) and key in context
-        }
-        if "workload_limitation" in payload:
-            workload["workload_limitation"] = payload["workload_limitation"]
+        evidence_input = remediation_evidence(observation)
+        workload = evidence_input["workload"]
         decision_evidence = candidate.setdefault("decision_evidence", [])
         digest = sha256_bytes(
             canonical_json_bytes(
                 {
-                    "payload": {
-                        key: value
-                        for key, value in payload.items()
-                        if key != "deduplication_hint"
-                    },
-                    "workload": workload,
+                    **evidence_input,
                     "fingerprints": observation.get("evidence_fingerprints", []),
                 }
             )
@@ -1650,8 +1643,29 @@ def _apply_machine_aggregate_to_candidate(
     candidate["machine_state"] = aggregate
 
 
+def remediation_evidence(observation: _JsonObject) -> _JsonObject:
+    """判定入力の識別と MCP 照会に同じ申告・権限・制約を使う。"""
+    # 集約用の hint は担当の判定に渡さない。
+    payload = observation["payload"]
+    context = observation.get("context")
+    workload = {
+        key: context[key]
+        for key in ("subcommand", "agent_call_kind", "file_access_mode")
+        if isinstance(context, dict) and key in context
+    }
+    if "workload_limitation" in payload:
+        workload["workload_limitation"] = payload["workload_limitation"]
+    return {
+        "payload": {
+            key: value for key, value in payload.items() if key != "deduplication_hint"
+        },
+        "workload": workload,
+    }
+
+
 def _remediation_candidate_payload(candidate: _JsonObject) -> _JsonObject:
-    """verification agent に渡す機械集約済み candidate field だけを返す。"""
+    """修正用 MCP から照会できる機械集約済みの判定資料を返す。"""
+    # 同一性判定用の hint や集計の内部情報は公開しない。
     names = (
         "schema_version",
         "candidate_id",
@@ -1668,7 +1682,15 @@ def _remediation_candidate_payload(candidate: _JsonObject) -> _JsonObject:
         "latest_fingerprints",
         "reference_ids",
     )
+    machine = candidate.get("machine_state")
     return {name: candidate[name] for name in names} | {
+        "detection": {
+            key: machine[key]
+            for key in ("rule_id", "threshold_counts", "window_start", "window_end")
+        }
+        | {"workload_limitation": machine_workload_limitation(machine["rule_id"])}
+        if machine
+        else None,
         "decision_evidence": candidate.get("decision_evidence", []),
         "previous_verification": candidate.get("previous_verification"),
     }

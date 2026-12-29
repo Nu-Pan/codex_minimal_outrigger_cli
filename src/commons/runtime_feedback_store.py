@@ -711,6 +711,15 @@ def machine_observation_id(rule_id: str, event_id: str) -> str:
     return f"fbo_{digest[:32]}"
 
 
+def machine_workload_limitation(rule_id: str) -> str:
+    """機械検出規則ごとに、観測元で解決できなかった理由を返す。"""
+    # raw の削除後に未終了案件を再確認するときも同じ理由を使う。
+    return {
+        "feedback.reporter_unavailable.v1": "reporter の利用不能は本命 workload では修復できないため、後続の確認が必要である。",
+        "codex.structured_output_validation_exhausted.v1": "現在の論理 call では正式な出力を受理できず、builder と schema の確認が必要である。",
+    }[rule_id]
+
+
 def store_machine_observation(
     repo: Path,
     context: dict[str, Any],
@@ -747,10 +756,7 @@ def store_machine_observation(
         "normalized_subject_id": normalized_subject_id,
         "summary": summary,
         "impact": impact,
-        "workload_limitation": {
-            "feedback.reporter_unavailable.v1": "reporter の利用不能は本命 workload では修復できないため、後続の確認が必要である。",
-            "codex.structured_output_validation_exhausted.v1": "現在の論理 call では正式な出力を受理できず、builder と schema の確認が必要である。",
-        }[rule_id],
+        "workload_limitation": machine_workload_limitation(rule_id),
         "human_action": human_action,
         "event_fields": source_event_fields,
     }

@@ -656,6 +656,35 @@ def _session_fork_body(
     ]
 
 
+def _submission_lines(logger: SubcommandLogger) -> list[str]:
+    # 実行記録の最終回答とは別に、各 call の受付・確定と二種類の失敗を表示する。
+    lines = []
+    for event in logger.event_records():
+        match event.get("event"):
+            case "feedback_issue_submission":
+                receipt = event.get("submission")
+                status = (
+                    f"{receipt['kind']} ({receipt['validation_id']})"
+                    if receipt
+                    else "未提出"
+                )
+                operation = "再確認" if event["recheck"] else "修正"
+                confirmed = "確定" if event["confirmed"] else "未確定"
+                lines.append(
+                    f"- {operation} `{event['issue_id']}`　提出状況 {status}、判定 {confirmed}"
+                )
+            case "feedback_issue_failed":
+                failure = event["result"]
+                detail = mask_feedback_text(json.dumps(failure, ensure_ascii=False))
+                lines.append(f"- 報告された作業失敗 {inline_code(detail)}")
+            case "feedback_issue_processing_failed":
+                reason = mask_feedback_text(str(event["error"]))
+                lines.append(
+                    f"- 処理の失敗 `{event['issue_id']}` ({event['stage']}) {inline_code(reason)}"
+                )
+    return ["## 修正用 MCP の提出と判定", *lines] if lines else []
+
+
 def feedback_invocation_lines(
     classification: TerminalClassification,
     result: TerminalResult,
@@ -689,6 +718,7 @@ def feedback_invocation_lines(
             if fields.get("recheck_pending_issues")
             else []
         ),
+        *_submission_lines(logger),
         "## 維持した state と未実行処理",
         f"- 最後に確定した generation/report: `{_field_status(fields.get('last_confirmed_generation'))}`",
         f"- 今回の publication 成立: `{_field_status(fields.get('publication_established'))}`",

@@ -47,9 +47,12 @@ feedback reporter の提供が無効な call の補正・再開 prompt に報告
 ## [SPC-000041] `--output-last-message`
 
 - `--output-last-message {{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_output.json` を必ず指定すること
-- cmoc が Codex CLI の作業結果を取り出す必要がある場合、その Codex call に対応する `{{codex-call-id}}_output.json` から読み出すこと
+- cmoc が Codex CLI の最終回答を取り出す場合、その Codex call に対応する `{{codex-call-id}}_output.json` から読み出すこと
+- feedback の修正・再確認でも各回の最終回答を実行記録 [SPC-000101] に残す。判定や作業失敗には修正用 MCP の受付記録 [SPC-000646] を使い、最終回答で提出を代替・補完しない。
 
 ## [SPC-000042] Structured Output
+
+feedback では、作業ごとの定義 [DEC-000022] に従い、同一性判定 [SPC-000384] の最終回答に Structured Output を求める。修正・再確認には求めず、修正用 MCP での案の検査 [SPC-000388] に本節の schema 保存・CLI 指定・出力補正・補正不能時の処理を適用しない。
 
 primary report の重要事項確認にも、本節の schema の責務、機械的検証、出力補正、および不受理出力の保持を適用する。正式な全文確認不能の応答を受理した場合の扱いは、重要事項確認の回復待ちと出力補正 [SPC-000108] に従う。
 
@@ -72,7 +75,6 @@ primary report の重要事項確認にも、本節の schema の責務、機械
     - decision apply の spec 同期と realization 追従
     - run join と session join の競合解消
     - realization refactor
-    - feedback issue remediation
     - primary report の重要事項確認
 - 対象の Structured Output でも、識別子、path、command、log 原文、および引用は元の表記を維持してよい
 
@@ -144,7 +146,7 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 - 実行記録 [SPC-000039] を読み取れない場合や会話 ID に不正・矛盾がある場合 [SPC-000040] は、終了コードが 0 で最終回答があってもその call を失敗とする [DEC-000073]。一部の行から回復待ち・再開を決めたり、最終回答の出力補正に進んだりしない。
 - CLI の正常終了と、当該 Codex call の最終的な成功をともに確認できた場合は、途中に有効なエラーイベントがあっても通常の出力取得・検証へ進む。途中のエラー記録だけで回復待ちを開始してはならない
 - 成功を確認できない場合や終端情報が矛盾する場合は、回復済みと推定しない。最終的な失敗を識別できる診断に基づいて以下の分類を行い、原因を判別できなければ回復待ちの対象外とする
-- CLI の実行成功と、Structured Output を正式な結果として受理できることは区別する。出力受理には出力の機械的検証と結果の受理 [SPC-000043] を適用する
+- CLI の実行成功と、作業結果の受理は区別する。Structured Output には出力の機械的検証 [SPC-000043]、feedback の修正・再確認には提出済みの判定の確定条件 [SPC-000390] を適用する
 
 ### [SPC-000053] Structured Output の出力契約違反
 

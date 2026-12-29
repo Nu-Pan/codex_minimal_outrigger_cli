@@ -1962,6 +1962,7 @@ def _validate_report_cut_manifest(
         ),
     )
     for name, id_name, expected_root, identity_validator in checkpoint_contracts:
+        remediation_calls: set[str] = set()
         entries = processing.get(name)
         if not isinstance(entries, list):
             raise _corruption(f"report cut {name} が array ではありません。", path)
@@ -2003,6 +2004,13 @@ def _validate_report_cut_manifest(
                     expected_report_cut_id=str(report_cut_id_value),
                     expected_candidate_id=str(identifier),
                 )
+                if name == "remediation_checkpoints":
+                    call_id = checkpoint["audit"]["agent_call_id"]
+                    if call_id in remediation_calls:
+                        raise _corruption(
+                            "同じ修正 call に複数の checkpoint があります。", path
+                        )
+                    remediation_calls.add(call_id)
             identifiers.append(
                 str(item["path"])
                 if name == "remediation_checkpoints"
@@ -2357,6 +2365,8 @@ def _validate_report_cut_checkpoint(
     expected_candidate_id: str,
 ) -> None:
     """formal normalization／remediation checkpoint の content hash を検証する。"""
+    # 修正判定は最終回答の Structured Output とは異なる形式で保持する。
+    output_key = "proposal" if expected_kind == "remediation" else "structured_output"
     _require_exact_fields(
         checkpoint,
         {
@@ -2367,14 +2377,14 @@ def _validate_report_cut_checkpoint(
             "input_sha256",
             "builder_sha256",
             "schema_sha256",
-            "structured_output",
+            output_key,
             "output_sha256",
         }
         | ({"input", "audit"} if expected_kind == "remediation" else set()),
         path,
         "report cut checkpoint",
     )
-    output = checkpoint.get("structured_output")
+    output = checkpoint.get(output_key)
     if (
         not _is_version_one(checkpoint.get("schema_version"))
         or checkpoint.get("kind") != expected_kind

@@ -71,7 +71,7 @@ state を構成する artifact の役割を次に示す。
 | history record | 更新前の判定と問題・案件の経緯を、publication の確定と対応付ける immutable な記録 |
 | feedback run manifest | 1 feedback remediation run の入力、run identity、wave、join、publication、および cleanup の状態を結び付ける記録 |
 | intake wave | その wave が処理する observation、active issue、正規化済み issue identity、および根拠の immutable な固定入力 |
-| checkpoint | 受理済み normalization または remediation の入力、結果、検証、および commit を hash で結び付ける記録 |
+| checkpoint | 受理済みの同一性判定または確定した修正・再確認の判定について、入力、結果、検証、および対応する commit を hash で結び付ける記録 [SPC-000240] |
 | report cut | wave loop の自然完了後に封印する publication 入力。ordered wave、最終 high-watermark、base current pointer、採用する有効な結果、および封印時の run 成果を固定する |
 | publication completion record | report cut と最終取り込み結果を結び付け、commit・差分・artifact の機械検査の完了を示す immutable な記録 |
 | 未公開での終了記録 | 取り込みを完了し、入力と checkpoint を保持した run を publication recovery 対象から除外する記録。再確認待ちの場合は対象 issue も保持する |
@@ -123,7 +123,7 @@ machine issue の canonical key は、detector rule が定める machine issue k
 
 agent observation から新しい issue を作る場合は、最初の observation ID から安定した canonical key を作る。normalization agent が既存 issue との同一性を選んだ場合は、既存の issue ID と canonical key を維持する。
 
-issue ID は canonical key の hash から、同一性判定と修正の両方の出力 schema [DEC-000022] が受け付ける形式で決定論的に生成する。同じ issue ID に対して異なる canonical key が見つかった場合は、collision として停止する。暗黙に salt を追加してはならない。
+issue ID は canonical key の hash から、同一性判定の出力 schema と修正用 MCP の `validate_result` の入力 schema [DEC-000022] がともに受け付ける形式で決定論的に生成する。同じ issue ID に対して異なる canonical key が見つかった場合は、collision として停止する。暗黙に salt を追加してはならない。
 
 active state に残っていない過去の agent issue と、後日の observation の同一性は判定しない。machine issue は canonical key が同じであれば、再発時にも同じ issue identity を使用する。
 
@@ -209,20 +209,20 @@ feedback の処理モデル [SPC-000201] が定める条件で wave loop を自�
 
 ### [SPC-000240] checkpoint
 
-normalization と issue remediation の output は、schema と宣言済みの決定論的事後条件を満たした後だけ正式な checkpoint として保存する。受理した作業失敗の報告 [DEC-000119] は、理由と検証記録を診断に残し、判定の checkpoint は作らない。
+normalization では、同一性判定 [SPC-000384] の schema と宣言済みの決定論的事後条件を満たした Structured Output だけを正式な checkpoint に使う。修正・再確認では、修正用 MCP の受付記録 [SPC-000646] から、issue 単位の確定条件 [SPC-000390] を満たした判定だけを正式な checkpoint に使う。最終回答や検査・受付だけの記録は判定の代わりにしない。
 
 issue remediation checkpoint は、少なくとも次の情報を hash で結び付ける。
 
-- run、wave、issue identity、既存の案件 ID、論理 agent call、builder、および schema
-- 固定入力、正式な Structured Output、および終端結果
-- その結果の判定根拠
+- run、wave、issue identity、既存の案件 ID、論理 agent call とその成功を示す call log、builder、および検査した修正結果の schema [DEC-000022]
+- 固定入力、受付済みの `validation_id` と対応する判定案の全文、および終端結果
+- 検査時の差分・判定根拠と、提出時・確定直前にそれらが変わっていないことを確認した記録 [SPC-000646]
 - 再確認の場合は、先行 checkpoint、再確認を必要とした根拠の変化、および旧結果と新結果の関係
 - spec・realization の net 差分と `changed_paths` の照合 [SPC-000389]、および変更禁止対象の検査結果 [SPC-000390]
 - agent の検証結果と issue commit ID。差分がない場合は commit を作らなかったこと
 
-不適合 output、correction の途中結果、失敗した agent call、差分検査失敗、commit 失敗、および rollback 前の差分を正式な issue result checkpoint にしてはならない。これらは invocation error の診断情報として分離する。
+不適合な出力や補正途中の結果、未提出の案、拒否された提出、受け付けた作業失敗の報告 [DEC-000119]、失敗した agent call、差分検査失敗、commit 失敗、rollback 前の差分は正式な判定の checkpoint に含めず、診断情報として分ける。作業失敗の理由・検証記録と処理の失敗は、続行不能な失敗の規則 [SPC-000402] に従って残す。
 
-正式な remediation checkpoint は論理 agent call ごとに高々 1 件とする。同じ run と同じ issue identity の再確認結果は、新しい checkpoint として追加する。Structured Output correction、retry、および quota または一時障害の回復待ち後の再開は同じ論理 agent call の checkpoint に含める。
+正式な remediation checkpoint は論理 agent call ごとに高々 1 件とする。呼び出し回数の扱い [SPC-000386] に従い、再検査・提出の再送・retry・再開で増やさない。同じ run と同じ issue identity の再確認結果は、新しい checkpoint として追加する。
 
 ### [SPC-000241] report cut
 

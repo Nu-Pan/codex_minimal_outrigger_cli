@@ -14,6 +14,7 @@ from unittest.mock import Mock
 import pytest
 from _git_support import RUN_BRANCH, SESSION_BRANCH, SESSION_ID
 from _request_builder_support import reference_schema_path
+from reference.mcp.feedback.remediation import RemediationTool
 from test_feedback import (
     _assert_hash_verified_state_snapshot,
     _context,
@@ -154,9 +155,12 @@ def feedback_run(tmp_path, monkeypatch, feedback_remediation_request_stub):
         return harness.head
 
     def call(parameter, **_kwargs):
-        issue = json.loads(parameter.prompt)
+        # 再確認の内容を実際の照会結果から引き継ぐ。
+        endpoint = _kwargs["remediation"]
+        evidence = endpoint.call(RemediationTool.GET_EVIDENCE, {})
+        issue = {**evidence["observation"], "reconfirmation": evidence["recheck"]}
         harness.calls.append(issue)
-        return _fake_result(repo, harness.handler(issue))
+        return _fake_result(repo, harness.handler(issue), endpoint)
 
     monkeypatch.setattr(
         decision,
@@ -178,7 +182,7 @@ def feedback_run(tmp_path, monkeypatch, feedback_remediation_request_stub):
     monkeypatch.setattr(remediation, "unexpected_agent_paths", lambda *_args: [])
     monkeypatch.setattr(remediation, "unexpected_run_paths", lambda *_args: [])
     monkeypatch.setattr(remediation, "commit_work_unit", commit)
-    monkeypatch.setattr(remediation, "sync_refactor_state", lambda *_args: None)
+    monkeypatch.setattr(remediation, "sync_refactor_state", lambda *_args: {})
     monkeypatch.setattr(remediation, "stop_tracked_codex_children", lambda *_args: None)
     monkeypatch.setattr(remediation, "_update_progress", lambda *_args: None)
     monkeypatch.setattr(
@@ -784,10 +788,10 @@ def test_remediation_state_validation_rechecks_schema_and_value(
         for invalid_entries in ([{}], [{"summary": float("nan")}]):
             invalid = copy.deepcopy(value)
             if target == "checkpoint":
-                invalid["structured_output"]["result"]["verification"] = invalid_entries
+                invalid["proposal"]["result"]["verification"] = invalid_entries
                 if invalid_entries == [{}]:
                     invalid["output_sha256"] = sha256_bytes(
-                        canonical_json_bytes(invalid["structured_output"])
+                        canonical_json_bytes(invalid["proposal"])
                     )
             else:
                 invalid[target] = invalid_entries
@@ -997,24 +1001,24 @@ def test_unchanged_issue_still_checks_the_whole_work_unit(
     def changed(*_args, **_kwargs):
         nonlocal inspections
         inspections += 1
-        if inspections == 1:
-            return []
-        if fault == "head":
-            h.head = "b" * 40
+        # 検査・提出・受付後の照合まで通し、確定直前にだけ状態を変える。
+        if inspections <= 3:
+            if inspections == 3 and fault == "head":
+                h.head = "b" * 40
             return []
         return ["AGENTS.md"]
 
     monkeypatch.setattr(remediation, "worktree_change_paths", changed)
     monkeypatch.setattr(
         remediation,
-        "unexpected_run_paths",
-        lambda _context, changes: [path for change in changes for path in change.paths],
+        "unexpected_agent_paths",
+        lambda _context, paths: paths,
     )
 
     with pytest.raises(CmocError, match="想定外差分"):
         _run(h)
 
-    assert inspections == 2
+    assert inspections == (3 if fault == "head" else 4)
     assert h.commit_attempts == []
     assert h.manifest["processing"]["remediation_checkpoints"] == []
 
@@ -1069,6 +1073,7 @@ def test_intake_rechecks_evidence_but_not_duplicate_counts(
     if additional_evidence:
         assert h.calls[-1]["reconfirmation"]["changes"]["evidence_changed"]
         [reference] = h.calls[-1]["evidence_observations"]
+        assert reference["payload"]["cause"]["description"] == "new diagnostic evidence"
         assert reference != first_reference
         assert (
             read_json_object(h.context.repo / reference["path"])["payload"]["cause"][
@@ -1128,7 +1133,7 @@ def test_repeated_repair_cycle_stops_or_accepts_a_new_repair(
     history = decision.issue_history(h.context.repo, h.manifest, first)
     checkpoint = history[-1][1]
     diagnostic = resolution == "inconclusive"
-    assert checkpoint["structured_output"]["result"]["status"] == (
+    assert checkpoint["proposal"]["result"]["status"] == (
         "inconclusive" if diagnostic else "fixed"
     )
     assert [item["issue_id"] for item in h.calls] == [

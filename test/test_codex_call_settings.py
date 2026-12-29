@@ -6,6 +6,7 @@
 import json
 from copy import deepcopy
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 import reference.other.path_model as path_model
@@ -15,6 +16,7 @@ from _codex_support import (
     script_codex_calls,
     setup_codex_home,
 )
+from reference.mcp.feedback.remediation import REMEDIATION_MCP_SERVER, RemediationTool
 from reference.request_builder.common.primary_report_review import (
     build_primary_report_review_request,
 )
@@ -124,6 +126,14 @@ def assert_launch(call, config, parameter):
     validation = override["mcp_servers"]["cmoc_decision_validation"]
     assert validation["enabled"] == parameter.enable_decision_validation_mcp
     assert validation["command"] != "external"
+    repair = override["mcp_servers"][REMEDIATION_MCP_SERVER]
+    assert repair["enabled"] == parameter.enable_feedback_remediation_mcp
+    assert repair["command"] != "external"
+    if repair["enabled"]:
+        assert repair["enabled_tools"] == list(RemediationTool)
+        assert "--output-schema" not in call["argv"]
+    else:
+        assert repair["enabled_tools"] == []
     if not parameter.enable_decision_validation_mcp:
         assert not validation["enabled_tools"]
         assert validation["disabled_tools"] == ["validate"]
@@ -148,7 +158,7 @@ def test_shared_builders_use_one_entry_and_distinct_agent_call_ids(
         parameters = [
             build_decision_apply_realization_request("base", "head", run),
             build_realization_refactor_request(run / "src.py", run),
-            build_feedback_issue_remediation_request('{"issue_id":"issue"}', run),
+            build_feedback_issue_remediation_request(run),
         ]
     else:
         parameters = [
@@ -167,6 +177,9 @@ def test_shared_builders_use_one_entry_and_distinct_agent_call_ids(
                 replace(parameter, structured_output_schema_path=None),
                 root=root,
                 config=config,
+                remediation=Mock(worktree=run)
+                if parameter.enable_feedback_remediation_mcp
+                else None,
             )
             assert_launch(calls[-1], config, parameter)
             log = json.loads(result.call_log_path.read_text())
