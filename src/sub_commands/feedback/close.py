@@ -43,6 +43,7 @@ from commons.runtime_feedback_store import (
     write_immutable_json,
 )
 from commons.runtime_ids import is_common_id
+from commons.runtime_join import MANUAL_RECOVERY
 from commons.runtime_logging import current_execution_id, current_subcommand_logger
 from commons.runtime_paths import reuse_root_queries, sessions_dir
 from commons.runtime_primary_report import (
@@ -55,6 +56,7 @@ from commons.runtime_primary_report_render import (
     execution_record_markdown,
 )
 from commons.runtime_report_markdown import fenced_text, render_report_document
+from commons.runtime_run_join import pending_run_actions
 from commons.runtime_state import SessionState, _read_state_data
 
 
@@ -238,29 +240,31 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
 
 
 def _require_no_feedback_run(repo: Path) -> None:
-    if (
+    # 別の session で止まった run でも、その session の状態で操作を絞る。
+    pending = (
         load_report_cut(repo) is not None
         or (feedback_root(repo) / "finalization.json").exists()
-    ):
+    )
+    for path in sessions_dir(repo).glob("*.json"):
+        session = SessionState.from_dict(_read_state_data(path), path)
+        if session.run.kind == "feedback_report" and session.run.state != "ready":
+            branch = f"cmoc/session/{path.stem}"
+            actions = pending_run_actions(repo, branch)
+            update_primary_report_fields(next_operation=" ".join(actions))
+            raise CmocError(
+                "未完了の feedback run/publication/cleanup があるため close を開始できません。"
+                if pending
+                else "未終了の feedback run があります。",
+                actions,
+                branch,
+            )
+    if pending:
+        update_primary_report_fields(next_operation=MANUAL_RECOVERY)
         raise CmocError(
             "未完了の feedback run/publication/cleanup があるため close を開始できません。",
-            [
-                "自動 join 済みなら `cmoc feedback report` で recovery し、未 join なら対象 session で `cmoc run join` または `cmoc run abandon` を実行してください。"
-            ],
+            [MANUAL_RECOVERY],
             "feedback close",
         )
-    directory = sessions_dir(repo)
-    if directory.exists():
-        for path in directory.glob("*.json"):
-            session = SessionState.from_dict(_read_state_data(path), path)
-            if session.run.kind == "feedback_report" and session.run.state != "ready":
-                raise CmocError(
-                    "未終了の feedback run があります。",
-                    [
-                        f"session {path.stem} の run を join/abandon または feedback report recovery してください。"
-                    ],
-                    "feedback close",
-                )
 
 
 def _prepare_close(

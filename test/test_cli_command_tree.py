@@ -212,3 +212,20 @@ def test_feedback_report_exposes_no_subcommand_specific_options(
 
     assert arguments == set()
     assert options == set()
+
+
+def test_run_join_rejects_removed_option_before_runtime(
+    cli_command, tmp_path, monkeypatch
+):
+    """引数なしの join と help、補完の契約を一緒に検査する。"""
+    monkeypatch.chdir(tmp_path)
+    command = cli_command.commands["run"].commands["join"]
+    with click.Context(command, info_name="join") as context:
+        assert "--force-resolve" not in command.get_help(context)
+        assert "--force-resolve" not in {
+            item.value for item in command.shell_complete(context, "--")
+        }
+    for argument in ("--force-resolve", "extra"):
+        rejected = CliRunner().invoke(cli_command, ["run", "join", argument])
+        assert rejected.exit_code == 2, rejected.output
+    assert not (tmp_path / ".cmoc").exists()

@@ -303,7 +303,7 @@ publication point 前後の state と入力の扱いは、最新状態の一括�
 
 publication point 後に外部状態や session tree が変わっていても、最後に確定した状態を保持して後処理を完了する。変化後の判定は次の新規 report で行う。run の隔離資源を削除する条件は、使用済み branch と worktree の削除 [SPC-000357] に従う。
 
-新しい wave または Codex call は開始しない。ただし、今回の invocation report の重要事項確認だけは、起動ごとの invocation report [SPC-000409] に従う例外とする。安全に再開できない場合は、`run.state=error` と資源を維持する。
+新しい wave または Codex call は開始しない。ただし、今回の invocation report の重要事項確認だけは、起動ごとの invocation report [SPC-000409] に従う例外とする。安全に再開できない場合は、`run.state=error` と資源を維持し、join 停止時の報告と復旧案内 [SPC-000258] に従う。
 
 再開したサブコマンドには、実行 ID の開始表示 [SPC-000089] に従う新しい実行 ID を付与する。feedback run の識別情報と、引き継ぐ正常 report と `incomplete` 診断 report の target は、feedback run の記録 [SPC-000229]、判定入力と結果の固定（report cut） [SPC-000241] に従う。
 

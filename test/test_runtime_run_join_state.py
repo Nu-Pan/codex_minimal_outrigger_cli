@@ -74,7 +74,12 @@ def test_import_confirmation_batches_metadata_and_rechecks_reachability(
         assert merge_module.confirm_import(receipt)
         assert 0 < queries.call_count <= 2
     # 成功済みの判定を持ち越さず、session ref の変更を次回の照合で拒否する。
-    run_git(root, "update-ref", SESSION_BRANCH, record.context.run_fork_commit)
+    run_git(
+        root,
+        "update-ref",
+        f"refs/heads/{SESSION_BRANCH}",
+        record.context.run_fork_commit,
+    )
     for receipt in records:
         with pytest.raises(CmocError, match="取り込み成果を確認できません"):
             merge_module.confirm_import(receipt)
@@ -131,10 +136,11 @@ def test_missing_receipt_checks_candidate_tree_and_parents(
                 "-m",
                 "different import",
             ).stdout.strip()
-            run_git(root, "update-ref", SESSION_BRANCH, candidate)
+            run_git(root, "update-ref", f"refs/heads/{SESSION_BRANCH}", candidate)
         record = replace(
             imported_record,
             imported=False,
+            import_started=True,
             join_commit=None,
             target_commit=None,
             target_tree=None,
@@ -144,14 +150,17 @@ def test_missing_receipt_checks_candidate_tree_and_parents(
         monkeypatch.setattr(record, "save", save)
         queries.reset_mock()
 
-        assert merge_module.confirm_import(record) is (mismatch is None), mismatch
-        assert 0 < queries.call_count <= 2, mismatch
         if mismatch is None:
+            assert merge_module.confirm_import(record)
+            assert 0 < queries.call_count <= 2
             assert record.imported
             assert record.join_commit == record.target_commit == imported
             assert record.target_tree == imported_record.target_tree
             save.assert_called_once_with()
         else:
+            with pytest.raises(CmocError, match="取り込み"):
+                merge_module.confirm_import(record)
+            assert 0 < queries.call_count <= 2
             assert not record.imported
             assert (
                 record.join_commit is record.target_commit is record.target_tree is None

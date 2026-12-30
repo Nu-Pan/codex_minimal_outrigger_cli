@@ -24,9 +24,12 @@ from cmoc_runtime import (
 )
 from commons.runtime_doctor import run_doctor_preprocess
 from commons.runtime_join import (
+    MANUAL_RECOVERY,
+    JoinRecoveryError,
     MergeContext,
     confirm_import,
     prepare_and_import,
+    report_join_stop,
     rollback_join_preparation,
 )
 from commons.runtime_primary_report import (
@@ -37,8 +40,13 @@ from commons.runtime_primary_report import (
 )
 from commons.runtime_results import CodexExecCallable
 from commons.runtime_run import delete_run_process_id
+from commons.runtime_run_join import pending_run_actions
 from commons.runtime_run_join_state import restore_pending_join
-from commons.runtime_session_join import SessionJoinRecord, pending_session_join
+from commons.runtime_session_join import (
+    SessionJoinRecord,
+    pending_session_join,
+    session_recovery_actions,
+)
 
 
 def cmoc_session_join_impl() -> None:
@@ -84,11 +92,17 @@ def _cmoc_session_join_body(codex_exec: CodexExecCallable) -> TerminalResult:
             {"active", "joined", "error"} if pending else {"active"}
         ):
             raise CmocError(
-                "session join の事前条件を満たしていません。", [], str(path)
+                "session join の事前条件を満たしていません。",
+                pending_run_actions(root, source_branch)
+                if state.run.state != "ready"
+                else [MANUAL_RECOVERY],
+                str(path),
             )
         if branch not in ({source_branch, home} if pending else {source_branch}):
             raise CmocError(
-                "session join の作業 branch が変更されています。", [], branch
+                "session join の作業 branch が変更されています。",
+                [MANUAL_RECOVERY],
+                branch,
             )
         if pending is not None and pending.context.source_branch != source_branch:
             raise CmocError("session join の復旧対象が変更されています。", [], "")
@@ -187,8 +201,11 @@ def _cmoc_session_join_body(codex_exec: CodexExecCallable) -> TerminalResult:
                 warnings=tuple(warnings),
             )
         except BaseException as exc:
+            actions = [MANUAL_RECOVERY]
             if record is not None:
                 try:
+                    if isinstance(exc, JoinRecoveryError):
+                        raise exc
                     rollback_join_preparation(record)
                     # 復旧を完了した失敗では session の通常編集と、新しい試行を許可する。
                     if not record.imported:
@@ -200,21 +217,31 @@ def _cmoc_session_join_body(codex_exec: CodexExecCallable) -> TerminalResult:
                         delete_run_process_id(root, session_id)
                     else:
                         _mark_session_error(path, source_branch, root, record)
+                    actions = (
+                        exc.next_actions
+                        if not record.imported
+                        and isinstance(exc, CmocError)
+                        and exc.next_actions
+                        else session_recovery_actions(record)
+                    )
                 except BaseException as recovery_error:
+                    report_join_stop(recovery_error, work)
                     update_primary_report_fields(
-                        merge_rollback="failed", rollback_error=repr(recovery_error)
+                        merge_rollback="failed", rollback_error=str(recovery_error)
                     )
                     _mark_session_error(path, source_branch, root, record)
                 update_primary_report_fields(**record.report_fields())
+            elif isinstance(exc, CmocError) and exc.next_actions:
+                actions = [
+                    "先に作業ツリーと index の差分を commit または退避してください。"
+                ]
+            update_primary_report_fields(recovery_next_actions=actions)
             detail = exc.detail if isinstance(exc, CmocError) else repr(exc)
             raise CmocError(
                 exc.summary
                 if isinstance(exc, CmocError)
                 else "session join に失敗しました。",
-                [
-                    *(exc.next_actions if isinstance(exc, CmocError) else []),
-                    "未解消理由と残存差分を確認し、`cmoc session join` で再試行してください。",
-                ],
+                actions,
                 detail,
             ) from exc
 
@@ -228,4 +255,9 @@ def _mark_session_error(
     _, _, current = load_state_for_branch(root, source_branch)
     current.session.state = "error"
     write_state(path, current)
-    update_primary_report_fields(session_state_after="error")
+    update_primary_report_fields(
+        session_state_after="error",
+        recovery_next_actions=session_recovery_actions(record)
+        if record.imported
+        else [MANUAL_RECOVERY],
+    )

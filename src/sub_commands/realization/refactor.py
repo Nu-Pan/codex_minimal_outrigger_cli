@@ -436,7 +436,10 @@ def _raise_refactor_error(
         cleanup_errors=cleanup_errors,
         progress=progress,
     )
-    terminal_result = _completion_result("error", report, cleanup_errors)
+    terminal_result = replace(
+        _completion_result("error", report, cleanup_errors),
+        next_actions=_refactor_next_actions(context, cleanup_errors),
+    )
     cmoc_error = CmocError(
         "realization refactor は error state で停止しました。",
         list(terminal_result.next_actions),
@@ -835,7 +838,7 @@ def _write_refactor_report(
             *[
                 f"- {action}"
                 for action in (
-                    _refactor_next_actions(report_cleanup_errors)
+                    _refactor_next_actions(context, report_cleanup_errors)
                     if reason == "error"
                     else (
                         "終了処理の完了後、続ける場合は新しい `cmoc realization refactor` を開始してください。",
@@ -872,7 +875,7 @@ def _write_refactor_report(
                 "テスト時間・短縮率は、比較可能な完了済み計測がありません。",
             ),
             (
-                _refactor_next_actions(report_cleanup_errors)
+                _refactor_next_actions(context, report_cleanup_errors)
                 if reason == "error"
                 else (
                     "終了処理の完了後、続ける場合は新しい `cmoc realization refactor` を開始してください。",
@@ -948,24 +951,19 @@ def _completion_result(
         primary_report=report,
         primary_report_role="realization refactor report",
         completion_reason=reason,
-        next_actions=_refactor_next_actions(warnings),
         warnings=tuple(warnings),
     )
 
 
-def _refactor_next_actions(warnings: list[str]) -> tuple[str, ...]:
-    """停止・rollback の確認状況に合わせて取り込みまたは復旧を案内する。"""
-    recovery_required = any(
+def _refactor_next_actions(
+    context: EditingRunContext, warnings: list[str]
+) -> tuple[str, ...]:
+    """停止・rollback を確認できなければ、先に必要な対処を示す。"""
+    # 不明な状態で join の再実行や破棄を勧めない。
+    if any(
         "failed" in warning or "history recovery" in warning for warning in warnings
-    )
-    return (
-        (
-            "残存 process の停止と未確定差分の解消を確認してから `cmoc run join` を実行してください。",
-            "`cmoc run abandon` も process の停止を確認してから資源を破棄します。",
+    ):
+        return (
+            "残存 process の停止と未確定差分の解消を確認してから、取り込みの可否を判断してください。",
         )
-        if recovery_required
-        else (
-            "`cmoc run join` で確定済み成果物を取り込んでください。",
-            "`cmoc run abandon` で run 全体を破棄できます。",
-        )
-    )
+    return join_recovery_actions(context)

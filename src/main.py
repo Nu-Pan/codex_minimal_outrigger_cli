@@ -251,11 +251,11 @@ def realization_refactor() -> None:
 
 
 @run_app.command("join")
-def run_join(force_resolve: bool = typer.Option(False, "--force-resolve")) -> None:
+def run_join() -> None:
     """active editing run を session branch へ取り込む CLI 入口。"""
     from sub_commands.run.join import cmoc_run_join_impl
 
-    cmoc_run_join_impl(force_resolve)
+    cmoc_run_join_impl()
 
 
 @run_app.command("abandon")

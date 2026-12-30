@@ -51,14 +51,16 @@ session 固有の入力には `build_session_join_conflict_resolution_request` [
 
 取り込み前に安全な取消を完了できた場合は、session branch を準備前の成果へ戻し、`session.state=active` として保持する。未解消理由への対応や通常の編集を行った後、`cmoc session join` で新しい試行を開始できる。
 
-復旧を完了できない場合は `session.state=error` として残存状態と復旧情報を保持する。home への取り込み成立後の失敗も `error` とし、確定した home commit を取り消さない。同じ worktree から `cmoc session join` を再実行すると、session branch が削除済みでも未完了の後処理を再開する。`joined` の保存後に停止した場合も、完了記録がなければ復旧対象とする。
+復旧を完了できない場合は `session.state=error` として残存状態と復旧情報を保持する。取り込みの成否や変更の帰属が不明な場合は、共通の停止条件 [SPC-000258] を適用する。
 
-未完了の join を通常の doctor、編集 run の開始、session fork、または session abandon で上書きしない。復旧を先に行うよう案内する。エラー分類とスタックトレースは、エラー処理の共通規則 [SPC-000188] に従い、必要な手動操作を terminal result に示す。重要事項確認の未完了は、確認結果と終了結果の分離 [SPC-000110] に従う。
+home への取り込み成立後の失敗も `error` とし、確定した home commit を取り消さない。同じ worktree からの `cmoc session join` で復旧対象と未完了の後処理を特定できれば、session branch が削除済みでもその後処理だけを再開する [DEC-000135]。`joined` の保存後に停止した場合も、完了記録がなければ復旧対象とする。
+
+未完了の join を通常の doctor、編集 run の開始、session fork、または session abandon で上書きしない。これらの操作で未完了の join を検出したときも、復旧の範囲と操作 [SPC-000516] に従って先に必要な対処を案内する。エラー分類とスタックトレースは、エラー処理の共通規則 [SPC-000188] に従い、停止理由と次の操作を terminal result に示す。重要事項確認の未完了は、確認結果と終了結果の分離 [SPC-000110] に従う。
 
 ## [SPC-000492] `{{cmoc-session-branch}}` 削除の条件
 
 - 残存する session branch が準備完了 HEAD を指し、その成果が home から到達可能であると確認できた場合に限り、`{{cmoc-session-branch}}` を削除する [DEC-000085]
-- 確認に失敗した場合は、`{{cmoc-session-branch}}` を削除せず、warning としてユーザーに通知して続行する
+- 削除の安全を確認できない場合は、`{{cmoc-session-branch}}` を削除せず、warning としてユーザーに通知する。共通の停止条件 [SPC-000258] に該当しなければ、削除を保留して残る後処理を続行する。
 
 ## [SPC-000493] primary report
 
@@ -68,5 +70,6 @@ session 固有の入力には `build_session_join_conflict_resolution_request` [
 - report は `{{repo-root}}/.cmoc/gu/report/session/join/{{execution-id}}.md` に保存する。
 - 実行情報には、command、生成日時、repo root、terminal result の共通分類、終了コード、session branch、home branch、準備前の session HEAD、基準 home HEAD、作成した merge commit、および session state の実行前後の値を含める。確定できなかった値は `null` とする。
 - 詳細結果には、事前検証、準備完了 session HEAD、取り込み成立の commit と tree、branch 切替、merge 結果、準備の取消と復旧結果、conflict path、conflict 解消用 agent call の実行状態と機械検査後の merge の確定、state 遷移、session branch の cleanup、warning またはエラー、および Codex call log を含める。
+- 停止した場合は両 join に共通の停止時の報告 [SPC-000258] と、session の復旧条件 [SPC-000491] に応じた次の操作を含める。
 - 各回の回答原文、付随編集、検査結果、未解消事項と差分案の所在を含む解消の記録は、競合解消の受理と報告 [SPC-000261] に従う。
 - 実行しなかった merge、conflict 解消、state 更新、または cleanup は未実行として扱う。確定していない解消結果を作ってはならない。

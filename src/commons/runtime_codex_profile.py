@@ -503,9 +503,7 @@ def _stop_codex_process_tree(members: tuple[tuple[int, int], ...]) -> bool:
                     if time.monotonic() >= deadline:
                         raise CmocError(
                             "Codex tool の子 process を停止確認できません。",
-                            [
-                                "残存 process を停止してから join または abandon してください。"
-                            ],
+                            ["残存 process を確認して停止してください。"],
                             f"process identities: {sorted(known)}",
                         )
                     time.sleep(0.01)
@@ -521,7 +519,7 @@ def _stop_codex_process_tree(members: tuple[tuple[int, int], ...]) -> bool:
             ):
                 raise CmocError(
                     "Codex tool の子 process を回収できません。",
-                    ["残存 process を停止してから join または abandon してください。"],
+                    ["残存 process を確認して停止してください。"],
                     f"process identities: {sorted(process_fds)}",
                 )
         return bool(process_fds)

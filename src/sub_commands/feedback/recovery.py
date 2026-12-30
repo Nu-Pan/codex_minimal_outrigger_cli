@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from cmoc_runtime import (
+    CmocError,
     RunPart,
     SessionState,
     TerminalResult,
@@ -39,7 +40,7 @@ from commons.runtime_feedback_state import (
 )
 from commons.runtime_feedback_store import feedback_root, write_immutable_json
 from commons.runtime_ids import is_common_id
-from commons.runtime_join import confirm_import
+from commons.runtime_join import MANUAL_RECOVERY, confirm_import, report_join_stop
 from commons.runtime_logging import current_subcommand_logger
 from commons.runtime_primary_report import (
     current_primary_report_fields,
@@ -58,7 +59,7 @@ from commons.runtime_run_join import (
     remaining_run_resources,
     restore_run_error,
 )
-from commons.runtime_run_join_state import join_record, load_join_record
+from commons.runtime_run_join_state import load_join_record, matches_run
 from commons.runtime_run_lifecycle import EditingRunContext
 
 
@@ -302,6 +303,19 @@ def _finish_from_journal(
         set_primary_report_save_failure_handler(retain_failed_finalization)
         phase = "publication recovery validation"
         try:
+            # 公開済み・再確認待ちとも、work を回収する前に元の取り込みを照合する。
+            record = load_join_record(repo, context.session_id)
+            if (
+                record is None
+                or not matches_run(record, context)
+                or not confirm_import(record)
+                or record.target_commit != completion["session_commit"]
+                or record.prepared_head != completion["run_head"]
+                or record.join_commit != journal["merged"]["run_join_commit"]
+            ):
+                raise _failure(
+                    "feedback の取り込み結果を確認できません。", [MANUAL_RECOVERY]
+                )
             # 同じ検証済み snapshot で current pointer と publication point を照合する。
             state = validate_feedback_state(repo)
             if state.current != journal["current"]:
@@ -390,7 +404,6 @@ def _finish_from_journal(
                 publication_report=report_path,
             )
             _, _, session = load_state_for_branch(repo, context.session_branch)
-            record = join_record(context)
             record.workload_post_join = True
             record.save()
             phase = "state reset"
@@ -435,7 +448,7 @@ def _finish_from_journal(
 
             if not set_primary_report_completion_handler(finish_join):
                 finish_join()
-        except BaseException:
+        except BaseException as exc:
             _, _, session = load_state_for_branch(repo, context.session_branch)
             session.run = RunPart(
                 state="error",
@@ -452,6 +465,8 @@ def _finish_from_journal(
                     "`cmoc feedback report` で未完了の公開・再確認待ちの終了処理または cleanup を再開してください。",
                 ),
             )
+            if phase == "publication recovery validation":
+                report_join_stop(exc, context.run_worktree, context.session_worktree)
             raise
     update_primary_report_fields(
         state_after="ready",
@@ -491,14 +506,6 @@ def _retain_for_recheck(context: EditingRunContext, journal: dict[str, Any]) -> 
     from .remediation import _failure, _validate_context
 
     directory = feedback_root(context.repo) / "work" / journal["report_cut_id"]
-    record = load_join_record(context.repo, context.session_id)
-    if (
-        record is None
-        or not confirm_import(record)
-        or record.target_commit != journal["completion"]["session_commit"]
-        or record.prepared_head != journal["completion"]["run_head"]
-    ):
-        raise _failure("feedback 再確認待ちの取り込み結果を確認できません。")
     receipt = unpublished_join_record(context.repo, directory)
     if receipt is not None:
         if (
@@ -562,36 +569,57 @@ def _record_unpublished_join(
     )
 
 
-def require_manual_feedback_run(context: EditingRunContext) -> None:
-    """自動 join 済み feedback run を明示 join/abandon で破棄させない。"""
-    from .remediation import _failure, _validate_context
+def feedback_publication_pending(context: EditingRunContext) -> bool:
+    """自然完了経路の公開・終了処理の復旧に限るかを照合する。"""
+    # 中断時の join と、未取り込みのまま残った封印済み入力を区別する。
+    from .remediation import _validate_context
 
     if context.kind != "feedback_report":
-        return
+        return False
     finalization_path = feedback_root(context.repo) / "finalization.json"
     if finalization_path.exists() or finalization_path.is_symlink():
-        raise _failure(
-            "feedback run は自動 join 済みです。",
-            [
-                "`cmoc feedback report` で公開・再確認待ちの終了処理または cleanup を再開してください。"
-            ],
+        journal = _read_canonical_object(
+            finalization_path, "feedback finalization journal"
         )
+        saved, _ = _journal_context(context.repo, journal)
+        if saved.run_branch != context.run_branch:
+            raise CmocError(
+                "feedback finalization の対象が一致しません。",
+                [MANUAL_RECOVERY],
+                str(finalization_path),
+            )
+        return True
     work = load_report_cut(context.repo)
     if work is None:
-        return
+        return False
     manifest, _ = work
     _validate_context(context, manifest)
     run = manifest["run"]
-    joined = run["merged"] is not None
-    if not joined and run["join_intent"] is not None:
-        record = load_join_record(context.repo, context.session_id)
-        joined = record is not None and confirm_import(record)
-    if joined:
-        raise _failure(
+    if run["merged"] is not None:
+        return True
+    if run["join_intent"] is None:
+        return False
+    record = load_join_record(context.repo, context.session_id)
+    if record is None or not matches_run(record, context):
+        raise CmocError(
+            "feedback の取り込み記録を照合できません。",
+            [MANUAL_RECOVERY],
+            context.run_branch,
+        )
+    # 手動 join の後処理が中断された場合に、過去の自動 join の入力を公開しない。
+    return record.context.state_before == "ready" and confirm_import(record)
+
+
+def require_manual_feedback_run(context: EditingRunContext) -> None:
+    """自動 join 済み feedback run を明示 join/abandon で破棄させない。"""
+    # 公開対象があるときは後処理だけを feedback report で再開する。
+    if feedback_publication_pending(context):
+        raise CmocError(
             "feedback run は自動 join 済みです。",
             [
                 "`cmoc feedback report` で公開・再確認待ちの終了処理または cleanup を再開してください。"
             ],
+            context.run_branch,
         )
 
 

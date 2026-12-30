@@ -253,3 +253,60 @@ def test_changed_basis_after_publication_failure_discards_only_staged_artifacts(
     assert path.exists()
     assert all(not (root / item["path"]).exists() for item in staged)
     assert calls == ["repair"]
+
+
+def test_unexpected_feedback_diff_keeps_run_and_limits_recovery_guidance(
+    feedback_publication_session, monkeypatch
+):
+    root = feedback_publication_session
+    _, raw, identity = _store_agent_issue(root, SESSION_ID)
+    calls = []
+    monkeypatch.setattr(report, "run_codex_exec", _repair(root, identity, calls))
+    validate = remediation.validate_run_join
+    retained = []
+
+    def unexpected(context, **kwargs):
+        worktree = context.run_worktree
+        foreign = worktree / "reference" / "foreign.md"
+        foreign.parent.mkdir(exist_ok=True)
+        foreign.write_text("outside feedback workload")
+        run_git(worktree, "add", "reference/foreign.md")
+        run_git(worktree, "commit", "-m", "unexpected change")
+        retained.append((worktree, run_git(worktree, "rev-parse", "HEAD").stdout))
+        validate(context, **kwargs)
+
+    monkeypatch.setattr(remediation, "validate_run_join", unexpected)
+    before = run_git(root, "rev-parse", "HEAD").stdout
+    for args in (
+        ["feedback", "report"],
+        ["feedback", "report"],
+        ["feedback", "close", "fbc_000000_2026-10-08_00-00", "--reason", "test"],
+        ["run", "join"],
+    ):
+        failed = runner.invoke(app, args, catch_exceptions=False)
+        assert failed.exit_code == 1, failed.output
+        assert "Codex CLI" in failed.output and "cmoc run abandon" in failed.output, (
+            failed.output
+        )
+        assert "`cmoc run join`" not in failed.output
+        assert load_state_for_branch(root, current_branch(root))[2].run.state == "error"
+        [(worktree, head)] = retained
+        assert run_git(worktree, "rev-parse", "HEAD").stdout == head
+        assert run_git(root, "rev-parse", "HEAD").stdout == before
+        assert raw.exists()
+    assert calls == ["repair"]
+
+
+def test_publication_cleanup_requires_original_join_evidence(
+    feedback_publication_session, monkeypatch
+):
+    root = feedback_publication_session
+    _, raw, identity = _store_agent_issue(root, SESSION_ID)
+    monkeypatch.setattr(report, "run_codex_exec", _repair(root, identity, []))
+    monkeypatch.setattr(recovery, "load_join_record", lambda *_args: None)
+    failed = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
+    assert failed.exit_code == 1, failed.output
+    assert "Codex CLI" in failed.output, failed.output
+    assert raw.exists()
+    assert (feedback_root(root) / "finalization.json").exists()
+    assert load_state_for_branch(root, current_branch(root))[2].run.state == "error"

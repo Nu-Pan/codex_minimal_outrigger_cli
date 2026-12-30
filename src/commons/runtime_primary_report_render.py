@@ -183,6 +183,7 @@ def join_result_lines(fields: dict[str, object]) -> list[str]:
         "join_status",
         "join_preconditions",
         "join_diff_validation",
+        "unexpected_reasons",
         "merge_status",
         "run_join_commit",
         "post_join_hook",
@@ -196,6 +197,8 @@ def join_result_lines(fields: dict[str, object]) -> list[str]:
         "merge_rollback",
         "failure_stage",
         "remaining_resources",
+        "remaining_changes",
+        "recovery_error",
     )
     return [
         "## Join と終了処理",
@@ -994,15 +997,15 @@ def _run_join_body(
         "## 差分検査と merge / no-op join",
         f"- run fork commit: `{_field_status(fields.get('run_fork_commit'))}`",
         f"- run join commit: `{_field_status(run_join_commit)}`",
-        "- 差分検査: `未実行`",
-        "- 想定外差分: `未確認`",
+        f"- 差分検査: `{_field_status(fields.get('join_diff_validation'))}`",
+        f"- 想定外差分: {inline_code(_inline_text(fields.get('unexpected_reasons')))}",
         "- merge または no-op join: "
         f"`{_operation_status(run_join_commit, classification)}`",
         "## post-join と cleanup",
         f"- post-join hook: `{_field_status(fields.get('post_join_hook'))}`",
         f"- refactor state 同期: `{_field_status(fields.get('refactor_state_sync_commit'))}`",
         f"- cleanup: `{_field_status(fields.get('cleanup'))}`",
-        "- 残存資源: `未確認`",
+        f"- 残存資源: {inline_code(_field_status(fields.get('remaining_resources')))}",
         *_standard_tail(classification, result, logger),
     ]
 

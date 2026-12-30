@@ -1,14 +1,15 @@
 """run 資源の削除後にも残す join の進行記録と Git の照合。"""
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
 from .runtime_errors import CmocError
 from .runtime_git import head_commit
 from .runtime_join import (
+    MANUAL_RECOVERY,
     MergeContext,
     MergeRecord,
+    read_merge_record,
     require_regular_record_path,
     save_merge_record,
     validate_merge_record,
@@ -43,7 +44,6 @@ class JoinRecord(MergeRecord):
             context.run_worktree,
             context.session_branch,
             context.session_worktree,
-            context.run_fork_commit,
         )
 
     def save(self) -> None:
@@ -123,7 +123,7 @@ def load_join_record(repo: Path, session_id: str) -> JoinRecord | None:
     if not path.exists():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = read_merge_record(path)
         if set(data) != set(JoinRecord.__dataclass_fields__):
             raise ValueError("unexpected fields")
         context = data.pop("context")
@@ -149,7 +149,20 @@ def load_join_record(repo: Path, session_id: str) -> JoinRecord | None:
             raise ValueError("invalid workload_post_join")
         return record
     except (OSError, ValueError, TypeError, KeyError) as exc:
-        raise CmocError("join 復旧記録を検証できません。", [], str(path)) from exc
+        raise CmocError(
+            "join 復旧記録を検証できません。", [MANUAL_RECOVERY], str(path)
+        ) from exc
+
+
+def matches_run(record: JoinRecord, context: EditingRunContext) -> bool:
+    """保存時点と現在で変わる実行状態を除いて、対象の run と分岐元を照合する。"""
+    saved = record.context
+    return (
+        saved.run_branch == context.run_branch
+        and saved.kind == context.kind
+        and saved.run_fork_commit == context.run_fork_commit
+        and saved.session_fork_commit == context.session_fork_commit
+    )
 
 
 def join_record(context: EditingRunContext) -> JoinRecord:
@@ -157,11 +170,10 @@ def join_record(context: EditingRunContext) -> JoinRecord:
     # 記録の run identity を確認し、未完了の別 run を上書きしない。
     record = load_join_record(context.repo, context.session_id)
     if record is not None and record.context.run_branch == context.run_branch:
-        if (
-            record.context.kind != context.kind
-            or record.context.run_fork_commit != context.run_fork_commit
-        ):
-            raise CmocError("join 復旧記録と run identity が一致しません。", [], "")
+        if not matches_run(record, context):
+            raise CmocError(
+                "join 復旧記録と run identity が一致しません。", [MANUAL_RECOVERY], ""
+            )
         return record
     if record is not None and not record.finished:
         raise CmocError("別 run の join 後処理が未完了です。", [], "")
@@ -190,6 +202,12 @@ def restore_pending_join(repo: Path, branch: str) -> JoinRecord | None:
         if record is None or record.finished:
             return None
         _, path, state = load_state_for_branch(repo, branch)
+        if state.session.session_fork_commit != record.context.session_fork_commit:
+            raise CmocError(
+                "未完了 join と session の分岐元が一致しません。",
+                [MANUAL_RECOVERY],
+                str(path),
+            )
         if state.run.state == "ready":
             state.run = RunPart(
                 "error",
@@ -198,6 +216,14 @@ def restore_pending_join(repo: Path, branch: str) -> JoinRecord | None:
                 record.context.run_fork_commit,
             )
             write_state(path, state)
-        elif state.run.branch != record.context.run_branch:
-            raise CmocError("未完了 join と active run が一致しません。", [], str(path))
+        elif (
+            state.run.branch != record.context.run_branch
+            or state.run.kind != record.context.kind
+            or state.run.fork_commit != record.context.run_fork_commit
+        ):
+            raise CmocError(
+                "未完了 join と active run が一致しません。",
+                [MANUAL_RECOVERY],
+                str(path),
+            )
         return record

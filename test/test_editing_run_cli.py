@@ -198,7 +198,7 @@ def automatic_join_after_preprocess(monkeypatch):
     yield
     if preprocess.called:
         preprocess.assert_called_once_with(
-            Path.cwd().resolve(), sync_refactor_entries=False
+            Path.cwd().resolve(), sync_refactor_entries=False, run_join_preparation=True
         )
 
 
@@ -691,7 +691,7 @@ def test_run_join_doctor_defers_sync_for_all_run_kinds(
     monkeypatch.setattr(
         run_join_module,
         "run_doctor_preprocess",
-        lambda root, *, sync_refactor_entries: calls.append(
+        lambda root, *, sync_refactor_entries, run_join_preparation: calls.append(
             (root, sync_refactor_entries)
         ),
     )
@@ -2320,6 +2320,57 @@ def test_run_join_from_run_worktree_allows_doctor_state_sync(
     assert (root / "README.md").read_text() == "realized\n"
 
 
+def test_run_join_uses_post_doctor_head_only_for_integration(
+    ready_join_session, tmp_path, monkeypatch, nonpersistent_codex_ids
+):
+    """管理 commit は workload の差分検査から除き、解消依頼の target に含める。"""
+    root, _, _ = ready_join_session
+    setup_codex_home(tmp_path, monkeypatch)
+    context = _prepare_run(ready_join_session)
+    source = context.run_worktree
+    (source / "README.md").write_text("run\n")
+    original = commit_work_unit(source, "run result")
+    (root / "README.md").write_text("session\n")
+    baseline = commit_work_unit(root, "session change")
+    monkeypatch.chdir(source)
+    updates = []
+
+    def doctor(worktree, **_kwargs):
+        assert worktree == source
+        managed = worktree / ".agents" / "managed.md"
+        managed.parent.mkdir(exist_ok=True)
+        managed.write_text("doctor update\n")
+        updates.append(commit_work_unit(worktree, "doctor repair"))
+
+    def resolve(_index, call):
+        assert Path(call["cwd"]) == source
+        (source / "README.md").write_text("run\nsession\n")
+
+    monkeypatch.setattr(run_join_module, "run_doctor_preprocess", doctor)
+    calls = script_codex_calls(
+        monkeypatch,
+        [
+            (
+                0,
+                '{"type":"turn.completed"}\n',
+                json.dumps({"status": "resolved", "report": "統合済み"}),
+            )
+        ],
+        on_call=resolve,
+    )
+    result = runner.invoke(app, ["run", "join"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    [target] = updates
+    [call] = calls
+    assert target and target != original
+    assert f"- {{{{target_commit}}}} = {target}" in call["prompt"]
+    assert f"- {{{{source_commit}}}} = {baseline}" in call["prompt"]
+    metadata = report_metadata(terminal_primary_report(result).read_text())
+    assert metadata["original_run_head"] == original
+    assert metadata["join_diff_end"] == {"same_as": "original_run_head"}
+    assert (root / ".agents/managed.md").read_text() == "doctor update\n"
+
+
 def test_run_join_from_run_worktree_tracks_main_doctor_repairs(
     ready_join_session: tuple[Path, str, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -2587,10 +2638,10 @@ def test_set_run_state_rejects_overwriting_terminal_state(
     assert tracking_path.read_bytes() == tracking_before
 
 
-def test_run_join_force_resolve_reverts_only_run_unexpected_paths(
-    join_after_preprocess: tuple[Path, str, Path],
+def test_run_join_preserves_unexpected_paths(
+    join_after_preprocess: tuple[Path, str, Path], monkeypatch
 ) -> None:
-    """想定外追加と rename を戻し、rename 元と許可された成果を保持する。"""
+    """想定外追加と rename を含む成果を保ち、回収と全体の破棄を区別する。"""
     # 通常名・glob 文字・rename を同じ run に揃え、Git 準備と join を共有する。
     # realization の変更・rename・削除の受理は accepts_realization_changes_* に残す。
     unexpected_additions = ("reference/unexpected.md", "reference/unexpected[1].md")
@@ -2604,30 +2655,83 @@ def test_run_join_force_resolve_reverts_only_run_unexpected_paths(
     (context.run_worktree / "README.md").rename(
         context.run_worktree / rename_destination
     )
-    commit_work_unit(context.run_worktree, "mixed run changes")
-
-    rejected = runner.invoke(app, ["run", "join"], catch_exceptions=False)
-
-    assert rejected.exit_code == 1
-    assert "run branch に想定外差分があります" in rejected.output
-    assert _state(state_path)["run"]["state"] == "error"
-    rejected_report = terminal_primary_report(rejected).read_text()
-    assert all(path in rejected_report for path in unexpected_paths)
-
-    joined = runner.invoke(
-        app,
-        ["run", "join", "--force-resolve"],
-        catch_exceptions=False,
+    original = commit_work_unit(context.run_worktree, "mixed run changes")
+    (root / "README.md").write_text("session change\n")
+    baseline = commit_work_unit(root, "session change")
+    monkeypatch.setattr(
+        run_join_module,
+        "merge_run",
+        lambda *_args: pytest.fail("merge before validation"),
     )
 
-    assert joined.exit_code == 0, joined.output
-    assert (root / "result.txt").read_text() == "allowed\n"
-    assert (root / "README.md").read_text() == "# repo\n"
-    assert all(not (root / path).exists() for path in unexpected_paths)
-    assert (
-        "--force-resolve reverted unexpected run paths"
-        in terminal_primary_report(joined).read_text()
+    for _ in range(2):
+        rejected = runner.invoke(app, ["run", "join"], catch_exceptions=False)
+        assert rejected.exit_code == 1
+        assert "run branch に想定外差分があります" in rejected.output
+        assert _state(state_path)["run"]["state"] == "error"
+        report = terminal_primary_report(rejected).read_text()
+        metadata = report_metadata(report)
+        assert set(metadata["unexpected_paths"]) == set(unexpected_paths)
+        for path in unexpected_paths:
+            reason = metadata["unexpected_reasons"][path]
+            assert path in reason and "decision_apply" in reason and "対象外" in reason
+        assert "README.md" in metadata["unexpected_reasons"][rename_destination]
+        for text in (rejected.output, report_section(report, "次の操作")):
+            assert "Codex CLI" in text and "cmoc run abandon" in text
+            assert "cmoc run join`" not in text and "--force-resolve" not in text
+        assert (
+            run_git(context.run_worktree, "rev-parse", "HEAD").stdout.strip()
+            == original
+        )
+        assert run_git(root, "rev-parse", "HEAD").stdout.strip() == baseline
+        assert (context.run_worktree / rename_destination).read_text() == "# repo\n"
+        assert not run_git(context.run_worktree, "status", "--porcelain").stdout
+
+    abandoned = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
+    assert abandoned.exit_code == 0, abandoned.output
+    assert not context.run_worktree.exists()
+    assert run_git(root, "rev-parse", "HEAD").stdout.strip() == baseline
+    assert (root / "README.md").read_text() == "session change\n"
+
+
+@pytest.mark.usefixtures("apply_after_preprocess")
+def test_unexpected_commit_blocks_automatic_and_manual_join(
+    ready_content_session, monkeypatch
+):
+    """自動 join の直前に確定した範囲外差分を手動でも同じ範囲で検出する。"""
+    root, _, path = ready_content_session
+    original = []
+    join = run_join_module.join_editing_run
+
+    def inject(context, **kwargs):
+        (context.run_worktree / "reference/foreign.md").write_text("unexpected\n")
+        original.append(commit_work_unit(context.run_worktree, "mixed output"))
+        return join(context, **kwargs)
+
+    monkeypatch.setattr(apply_module, "join_editing_run", inject)
+    monkeypatch.setattr(
+        apply_module, "run_codex_exec", lambda parameter, **_: _apply_output(parameter)
     )
+    monkeypatch.setattr(run_join_module, "doctor_preprocess_for_join", Mock())
+    before = run_git(root, "rev-parse", "HEAD").stdout.strip()
+    for command in (["decision", "apply"], ["run", "join"]):
+        failed = runner.invoke(app, command, catch_exceptions=False)
+        assert failed.exit_code == 1, failed.output
+        report = terminal_primary_report(failed).read_text()
+        metadata = report_metadata(report)
+        assert metadata["original_run_head"] == original[0]
+        assert metadata["run_fork_commit"] == before
+        assert metadata["join_diff_validation"] == "failed"
+        assert metadata["merge_status"] == "not_run"
+        assert "reference/foreign.md" in report and "対象外" in report
+        assert "cmoc run join" not in report_section(report, "次の操作")
+        assert "Codex CLI" in failed.output
+        assert _state(path)["run"]["state"] == "error"
+        assert run_git(root, "rev-parse", "HEAD").stdout.strip() == before
+        assert (
+            run_git(root, "rev-parse", metadata["run_branch"]).stdout.strip()
+            == original[0]
+        )
 
 
 @pytest.fixture
@@ -2643,7 +2747,14 @@ def cleanup_ready_report(tmp_path, monkeypatch):
         run_join_module,
         "load_join_record",
         lambda *_args: SimpleNamespace(
-            workload_post_join=True, prepared_head="prepared"
+            context=SimpleNamespace(
+                run_branch=RUN_BRANCH,
+                kind="decision_apply",
+                run_fork_commit="run-fork",
+                session_fork_commit="session-fork",
+            ),
+            workload_post_join=True,
+            prepared_head="prepared",
         ),
     )
     monkeypatch.setattr(run_join_module, "confirm_import", lambda _record: True)
@@ -3217,11 +3328,12 @@ def test_run_join_preserves_active_state_when_cleanup_fails(
     ready_content_session: tuple[Path, str, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """cleanup 失敗時も残存 resource を abandon で回収できる状態を保つ。"""
+    """取り込み後の cleanup 失敗では abandon を拒否し、後処理だけ再開する。"""
     root, _session_branch, state_path = ready_content_session
     context = _prepare_run(ready_content_session)
     (context.run_worktree / "README.md").write_text("realized\n")
     commit_work_unit(context.run_worktree, "run change")
+    cleanup = run_join_module.cleanup_joined_run
     monkeypatch.setattr(
         run_join_module,
         "cleanup_joined_run",
@@ -3250,8 +3362,14 @@ def test_run_join_preserves_active_state_when_cleanup_fails(
 
     abandoned = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
 
-    assert abandoned.exit_code == 0, abandoned.output
+    assert abandoned.exit_code == 1, abandoned.output
+    assert "取り込み済み" in abandoned.output and "cmoc run join" in abandoned.output
     preprocess.assert_called_once_with(root)
+    assert _state(state_path)["run"]["state"] == "error"
+    assert context.run_worktree.exists()
+    monkeypatch.setattr(run_join_module, "cleanup_joined_run", cleanup)
+    retried = runner.invoke(app, ["run", "join"], catch_exceptions=False)
+    assert retried.exit_code == 0, retried.output
     assert _state(state_path)["run"]["state"] == "ready"
     assert not context.run_worktree.exists()
     assert not run_git(root, "branch", "--list", context.run_branch).stdout.strip()
@@ -4021,6 +4139,9 @@ def test_apply_auto_join_rechecks_session_changes(
     metadata = report_metadata(terminal_primary_report(result).read_text())
     assert metadata["merge_status"] == "not_run"
     assert metadata["failure_stage"] == "join preconditions"
+    assert "cmoc run join" not in result.output
+    assert "cmoc run abandon" not in result.output
+    assert "未確定差分" in result.output
     worktree = Path(metadata["run_worktree"])
     assert (worktree / "result.txt").read_text() == "committed result\n"
     assert not run_git(worktree, "status", "--porcelain").stdout
@@ -4099,6 +4220,114 @@ def test_refactor_interruption_allows_only_join_conflict_call(
     assert not (root / ".cmoc/gu/report/run/join").exists()
 
 
+def test_join_rejects_abandon_after_noop_during_stop(ready_abandon_run, monkeypatch):
+    """停止確認の途中に成立した no-op を、破棄に入る前の再照合で検出する。"""
+    from commons.runtime_run_join_state import join_record
+
+    context = ready_abandon_run
+    head = context.run_fork_commit
+
+    def import_while_stopping(active, _warnings):
+        record = join_record(active)
+        record.target_head = record.prepared_head = record.target_commit = head
+        record.target_tree = merge_module.tree_id(active.repo, head)
+        record.import_started = record.imported = True
+        record.save()
+        return "stopped"
+
+    monkeypatch.setattr(run_abandon_module, "_stop_joinable_run", import_while_stopping)
+    result = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
+    assert result.exit_code == 1 and "取り込み済み" in result.output
+    assert "cmoc run join" in report_section(
+        terminal_primary_report(result).read_text(), "次の操作"
+    )
+    assert context.run_worktree.is_dir()
+    assert _state(context.state_path)["run"]["branch"] == context.run_branch
+
+
+def test_run_join_reads_only_empty_obsolete_recovery_fields(ready_join_session):
+    """停止中の旧操作を続行せず、通常記録からは空の旧項目だけを除く。"""
+    root, _, state_path = ready_join_session
+    context = _prepare_run(ready_join_session)
+    record = join_state_module.join_record(context)
+    path = state_path.parent / "join" / state_path.name
+    data = json.loads(path.read_text())
+    data["force_paths"] = ["reference/keep.md"]
+    path.write_text(json.dumps(data))
+    with pytest.raises(CmocError, match="復旧記録"):
+        join_state_module.load_join_record(root, SESSION_ID)
+    data["force_paths"] = []
+    path.write_text(json.dumps(data))
+    restored = join_state_module.load_join_record(root, SESSION_ID)
+    assert restored == record
+    restored.save()
+    assert "force_paths" not in json.loads(path.read_text())
+
+
+def test_join_preserves_resources_when_import_receipt_is_invalid(
+    ready_join_session, monkeypatch
+):
+    """取り込み成否が不明なときは、再取り込み、準備の取消、破棄をしない。"""
+    from commons.runtime_run_join_state import join_record
+
+    root, _, path = ready_join_session
+    context = _prepare_run(ready_join_session)
+    (context.run_worktree / "result.txt").write_text("preserve\n")
+    head = commit_work_unit(context.run_worktree, "result")
+    record = join_record(context)
+    record.target_head = context.run_fork_commit
+    record.prepared_head = head
+    record.preparation_started = record.import_started = record.imported = True
+    record.save()
+    monkeypatch.setattr(
+        run_join_module, "doctor_preprocess_for_join", lambda: pytest.fail("doctor")
+    )
+    for operation in ("join", "abandon"):
+        result = runner.invoke(app, ["run", operation], catch_exceptions=False)
+        assert result.exit_code == 1 and "Codex CLI" in result.output
+        report = terminal_primary_report(result).read_text()
+        assert "取り込み記録が不完全" in report
+        assert "cmoc run" not in report_section(report, "次の操作")
+        assert _state(path)["run"]["state"] == "error"
+        assert (
+            run_git(root, "rev-parse", "HEAD").stdout.strip() == context.run_fork_commit
+        )
+        assert run_git(context.run_worktree, "rev-parse", "HEAD").stdout.strip() == head
+
+
+def test_join_keeps_merge_when_writer_stop_unconfirmed(
+    join_after_preprocess, monkeypatch
+):
+    """解消 agent の停止未確認では、merge 中止・再試行の案内・破棄をしない。"""
+    root, _, path = join_after_preprocess
+    context = _prepare_run(join_after_preprocess)
+    (context.run_worktree / "README.md").write_text("run\n")
+    commit_work_unit(context.run_worktree, "result")
+    (root / "README.md").write_text("session\n")
+    baseline = commit_work_unit(root, "session")
+
+    def resolve(*_args, **_kwargs):
+        (context.run_worktree / "README.md").write_text("pending\n")
+        return Mock(output_json={"status": "resolved", "report": "both"})
+
+    monkeypatch.setattr(merge_conflict_module, "run_codex_exec", resolve)
+    stop = Mock(side_effect=OSError("writer alive"))
+    monkeypatch.setattr(merge_module, "stop_tracked_codex_children", stop)
+    failed = runner.invoke(app, ["run", "join"], catch_exceptions=False)
+    assert failed.exit_code == 1 and "Codex CLI" in failed.output
+    stop.assert_called_once()
+    report = terminal_primary_report(failed).read_text()
+    assert "writer alive" in report and "README.md" in report
+    assert "cmoc run" not in report_section(report, "次の操作")
+    assert _state(path)["run"]["state"] == "error"
+    assert (context.run_worktree / "README.md").read_text() == "pending\n"
+    assert (
+        run_git(context.run_worktree, "rev-parse", "MERGE_HEAD").stdout.strip()
+        == baseline
+    )
+    assert run_git(root, "rev-parse", "HEAD").stdout.strip() == baseline
+
+
 def test_join_partial_cleanup_failure_keeps_identity_and_recovery_actions(
     join_after_preprocess, monkeypatch
 ):
@@ -4123,10 +4352,11 @@ def test_join_partial_cleanup_failure_keeps_identity_and_recovery_actions(
     assert metadata["remaining_resources"] == {"branch": True, "worktree": False}
     actions = report_section(terminal_primary_report(result).read_text(), "次の操作")
     assert "cmoc run join" in actions
-    assert "cmoc run abandon" in actions
+    assert "cmoc run abandon" not in actions
     abandoned = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
-    assert abandoned.exit_code == 0, abandoned.output
-    assert _state(state_path)["run"]["state"] == "ready"
+    assert abandoned.exit_code == 1, abandoned.output
+    assert _state(state_path)["run"]["state"] == "error"
+    assert run_git(root, "branch", "--list", context.run_branch).stdout.strip()
     assert (root / "README.md").read_text() == "joined\n"
 
 
@@ -4186,7 +4416,7 @@ def test_interruption_while_publishing_run_tracking_automatically_joins(
         start_options["sync_refactor_entries"] = True
     assert preprocess.call_args_list == [
         mock_call(root, **start_options),
-        mock_call(root, sync_refactor_entries=False),
+        mock_call(root, sync_refactor_entries=False, run_join_preparation=True),
     ]
     assert _state(state_path)["run"]["state"] == "ready"
     metadata = report_metadata(terminal_primary_report(result).read_text())
@@ -4242,10 +4472,17 @@ def test_join_cleanup_defers_when_a_required_guard_is_unconfirmed(
     monkeypatch.setattr(run_join_module, "remove_worktree", remove_worktree)
     monkeypatch.setattr(run_join_module, "delete_branch", delete_branch)
     warnings = []
-    cleanup = run_join_module.cleanup_joined_run(
-        context, warnings, None if guard == "report" else cleanup_ready_report
-    )
-    assert cleanup == "deferred"
+    # 取り込み自体を照合できない場合だけ、後処理全体の停止を要求する。
+    if guard == "record":
+        with pytest.raises(
+            merge_module.JoinRecoveryError, match="取り込みを確認できません"
+        ):
+            run_join_module.cleanup_joined_run(context, warnings, cleanup_ready_report)
+    else:
+        cleanup = run_join_module.cleanup_joined_run(
+            context, warnings, None if guard == "report" else cleanup_ready_report
+        )
+        assert cleanup == "deferred"
     assert warnings
     remove_worktree.assert_not_called()
     delete_branch.assert_not_called()
@@ -4326,7 +4563,8 @@ def test_outer_report_save_failure_restores_joined_run_error(
     assert not context.run_worktree.exists()
     assert "primary report (" not in result.output
     assert "state_after: `error`" in result.output
-    assert "cmoc run abandon" in result.output
+    assert "cmoc run abandon" not in result.output
+    assert "cmoc run join" in result.output
 
 
 def test_refactor_with_no_targets_keeps_synchronizing(
@@ -5032,13 +5270,12 @@ def test_join_merges_committed_timestamps_before_sync(
     assert not worktree_change_paths(root)
 
 
-def test_join_force_and_sync_commits_roll_back_to_original_result(
+def test_join_sync_commit_rolls_back_to_original_result(
     join_after_preprocess, monkeypatch
 ):
-    """同期 commit 後の失敗でも、force 取消を含む準備全体だけを戻す。"""
+    """同期 commit 後の失敗でも、準備変更だけを戻す。"""
     root, _, state_path = join_after_preprocess
     context = _prepare_run(join_after_preprocess)
-    (context.run_worktree / "reference/invalid.md").write_text("unexpected\n")
     (context.run_worktree / "result.txt").write_text("result\n")
     original = commit_work_unit(context.run_worktree, "workload result")
     baseline = run_git(root, "rev-parse", "HEAD").stdout.strip()
@@ -5053,21 +5290,38 @@ def test_join_force_and_sync_commits_roll_back_to_original_result(
 
     with monkeypatch.context() as failure:
         failure.setattr(merge_module, "commit_work_unit", fail_after_sync)
-        failed = runner.invoke(
-            app, ["run", "join", "--force-resolve"], catch_exceptions=False
-        )
+        failed = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert failed.exit_code == 1
     assert run_git(context.run_worktree, "rev-parse", "HEAD").stdout.strip() == original
     assert run_git(context.run_worktree, "status", "--porcelain").stdout == ""
-    assert (context.run_worktree / "reference/invalid.md").exists()
     assert run_git(root, "rev-parse", "HEAD").stdout.strip() == baseline
     assert _state(state_path)["session"]["last_joined_apply_fork_commit"] is None
-    joined = runner.invoke(
-        app, ["run", "join", "--force-resolve"], catch_exceptions=False
-    )
+    joined = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert joined.exit_code == 0, joined.output
-    assert not (root / "reference/invalid.md").exists()
     assert (root / "result.txt").read_text() == "result\n"
+
+
+def test_join_rejects_session_commit_during_diff_validation(
+    join_after_preprocess, monkeypatch
+):
+    """差分検査前の基準を保ち、検査中の session 更新を次回の試行に回す。"""
+    root, _, _ = join_after_preprocess
+    context = _prepare_run(join_after_preprocess)
+    (context.run_worktree / "result.txt").write_text("result")
+    original = commit_work_unit(context.run_worktree, "run result")
+    validate = run_join_module.validate_run_join
+
+    def concurrent_commit(*args, **kwargs):
+        validate(*args, **kwargs)
+        (root / "later.txt").write_text("session")
+        commit_work_unit(root, "concurrent update")
+
+    monkeypatch.setattr(run_join_module, "validate_run_join", concurrent_commit)
+    result = runner.invoke(app, ["run", "join"], catch_exceptions=False)
+    assert result.exit_code == 1, result.output
+    assert (root / "later.txt").read_text() == "session"
+    assert not (root / "result.txt").exists()
+    assert run_git(context.run_worktree, "rev-parse", "HEAD").stdout.strip() == original
 
 
 def test_join_preserves_session_updates_during_preparation(
@@ -5212,7 +5466,13 @@ def test_join_preserves_unattributed_run_commit(
         == unexpected[0]
     )
     assert (context.run_worktree / "foreign.txt").read_text() == "unknown owner\n"
-    assert "帰属" in terminal_primary_report(failed).read_text()
+    report = terminal_primary_report(failed).read_text()
+    assert "帰属" in report and "Codex CLI" in report_section(report, "次の操作")
+    assert "cmoc run join" not in report_section(report, "次の操作")
+    assert "cmoc run abandon" not in failed.output
+    rejected = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
+    assert rejected.exit_code == 1 and "Codex CLI" in rejected.output
+    assert (context.run_worktree / "foreign.txt").read_text() == "unknown owner\n"
 
 
 def test_join_identifies_import_before_later_session_commit(

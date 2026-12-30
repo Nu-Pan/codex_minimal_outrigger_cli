@@ -14,7 +14,6 @@ from .runtime_errors import CmocError, error_detail
 from .runtime_git import (
     current_branch,
     head_commit,
-    literal_pathspec,
     require_clean_worktree,
     run_git,
 )
@@ -29,6 +28,37 @@ from .runtime_run import (
 )
 from .runtime_run_lifecycle import commit_work_unit, tree_changes, worktree_change_paths
 
+MANUAL_RECOVERY = (
+    "成果と記録を保持し、人間が Codex CLI を直接起動して対処してください。"
+    "対処後に元の作業を再開できる保証はありません。"
+)
+
+
+class JoinRecoveryError(CmocError):
+    """同じ試行で取り消しや資源の破棄を続けられない停止を表す。"""
+
+
+def report_join_stop(error: BaseException, *worktrees: Path) -> None:
+    """復旧できない理由と、変更せずに観測できた残存状態を最外側に残す。"""
+    # 診断で一方の状態を取得できなくても、もう一方の記録を残す。
+    remaining: dict[str, object] = {}
+    for worktree in dict.fromkeys(worktrees):
+        try:
+            if not worktree.is_dir() or worktree.is_symlink():
+                remaining[str(worktree)] = "作業先を確認できません"
+                continue
+            remaining[str(worktree)] = {
+                "head": head_commit(worktree),
+                "changes": worktree_change_paths(worktree, include_rename_sources=True),
+            }
+        except Exception as exc:
+            remaining[str(worktree)] = error_detail(exc)
+    update_primary_report_fields(
+        recovery_error=error_detail(error),
+        remaining_changes=remaining,
+        recovery_next_actions=(MANUAL_RECOVERY,),
+    )
+
 
 @dataclass(frozen=True)
 class MergeContext:
@@ -40,7 +70,6 @@ class MergeContext:
     source_worktree: Path
     target_branch: str
     target_worktree: Path
-    revert_base: str | None = None
 
 
 @dataclass(kw_only=True)
@@ -55,7 +84,6 @@ class MergeRecord(ABC):
     preparation_started: bool = False
     owned_source_head: str | None = None
     pending_action: str | None = None
-    force_paths: list[str] = field(default_factory=list)
     attempts: list[dict[str, Any]] = field(default_factory=list)
     import_started: bool = False
     imported: bool = False
@@ -83,7 +111,22 @@ def require_regular_record_path(path: Path) -> None:
     if any(parent.is_symlink() for parent in (path, *path.parents)) or (
         path.exists() and not path.is_file()
     ):
-        raise CmocError("join 復旧記録の path が不正です。", [], str(path))
+        raise CmocError(
+            "join 復旧記録の path が不正です。", [MANUAL_RECOVERY], str(path)
+        )
+
+
+def read_merge_record(path: Path) -> dict[str, Any]:
+    """通常の join にも保存されていた空の旧項目だけを読み飛ばす。"""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("context"), dict):
+        raise ValueError("invalid join record")
+    # 対象 path や保留中の旧操作が残る記録は、呼び出し元の検証で拒否する。
+    if data.get("force_paths") == []:
+        del data["force_paths"]
+        if data["context"].get("revert_base") is None:
+            data["context"].pop("revert_base", None)
+    return data
 
 
 def save_merge_record(path: Path, record: MergeRecord) -> None:
@@ -140,11 +183,7 @@ def validate_merge_record(record: MergeRecord) -> None:
     for name in ("preparation_started", "import_started", "imported", "finished"):
         if type(getattr(record, name)) is not bool:
             raise ValueError(f"invalid {name}")
-    if (
-        record.pending_action not in {None, "doctor", "force", "merge", "sync"}
-        or not isinstance(record.force_paths, list)
-        or not all(isinstance(path, str) for path in record.force_paths)
-    ):
+    if record.pending_action not in {None, "doctor", "merge", "sync"}:
         raise ValueError("invalid preparation action")
     if not isinstance(record.attempts, list) or any(
         not isinstance(attempt, dict)
@@ -163,10 +202,31 @@ def branch_head(root: Path, branch: str) -> str:
 
 def rollback_join_preparation(record: MergeRecord) -> None:
     """取り込み前の準備だけを戻し、確定済み成果と人間の変更を保持する。"""
-    if confirm_import(record) or not record.preparation_started:
-        return
+    # 照合・停止・取り消しの失敗を外側の例外処理で再試行しない。
     context = record.endpoints
-    stop_tracked_codex_children(context.repo, context.session_id)
+    try:
+        if confirm_import(record) or not record.preparation_started:
+            return
+        update_primary_report_fields(process_stop="unconfirmed")
+        stop_tracked_codex_children(context.repo, context.session_id)
+        update_primary_report_fields(process_stop="confirmed")
+        # 停止中に取り込み先が進んでいれば、取り消す前にもう一度照合する。
+        if not record.import_started or not confirm_import(record):
+            _rollback_preparation(record, context)
+    except BaseException as exc:
+        report_join_stop(exc, context.source_worktree, context.target_worktree)
+        update_primary_report_fields(
+            merge_rollback="failed", rollback_error=error_detail(exc)
+        )
+        raise JoinRecoveryError(
+            f"join の準備を復旧できませんでした。{exc}",
+            [MANUAL_RECOVERY],
+            error_detail(exc),
+        ) from exc
+
+
+def _rollback_preparation(record: MergeRecord, context: MergeContext) -> None:
+    # 差分案と両側の帰属を確認し終えるまで merge を中止しない。
     if record.resolution.get("ownership_error"):
         raise CmocError(
             "解消中に Git の状態が変わり、準備変更の帰属を確認できません。",
@@ -186,35 +246,20 @@ def rollback_join_preparation(record: MergeRecord) -> None:
             "残存差分を退避し、準備前の成果と照合して復旧してください。",
         )
     source, target = context.source_worktree, context.target_worktree
-    # 同じ worktree を使う session join では、取り込み中の home から戻る。
-    if current_branch(target) == context.target_branch:
-        merge_head = run_git(
-            ["rev-parse", "-q", "--verify", "MERGE_HEAD"], target, check=False
-        )
-        if merge_head.returncode == 0:
-            if (
-                not record.import_started
-                or merge_head.stdout.strip() != record.prepared_head
-                or head_commit(target) != record.target_head
-                or run_git(["write-tree"], target).stdout.strip()
-                != tree_id(context.repo, record.prepared_head or "")
-                or run_git(["diff", "--quiet"], target, check=False).returncode
-                or run_git(
-                    ["ls-files", "--others", "--exclude-standard"], target
-                ).stdout
-            ):
-                raise CmocError(
-                    "取り込み先の未確定差分の帰属を確認できません。", [], ""
-                )
-            run_git(["merge", "--abort"], target)
-        if source == target:
-            if not record.import_started:
-                raise CmocError("join の作業 branch が変更されています。", [], "")
-            require_clean_worktree(target)
-            run_git(["switch", "--no-guess", context.source_branch], source)
-    if current_branch(source) != context.source_branch:
-        raise CmocError("join の取り込み元 branch が変更されています。", [], "")
-    require_preparation_ownership(record)
+    on_target = current_branch(target) == context.target_branch
+    if source == target and on_target:
+        # home へ切り替えた後も、session 側が準備した HEAD であることを先に確かめる。
+        if (
+            not record.import_started
+            or branch_head(context.repo, context.source_branch) != record.prepared_head
+        ):
+            raise CmocError(
+                "join の取り込み元の帰属を確認できません。", [], context.source_branch
+            )
+    else:
+        if current_branch(source) != context.source_branch:
+            raise CmocError("join の取り込み元 branch が変更されています。", [], "")
+        require_preparation_ownership(record)
     if run_git(
         ["ls-tree", "-r", "--name-only", record.original_source_head, "--", ".cmoc/gu"],
         source,
@@ -225,7 +270,39 @@ def rollback_join_preparation(record: MergeRecord) -> None:
             ["管理領域の保存内容を保持して、追跡状態と準備変更を確認してください。"],
             record.original_source_head,
         )
-    run_git(["merge", "--abort"], source, check=False)
+    if record.import_started:
+        if not on_target and source != target:
+            raise CmocError(
+                "取り込み先 branch が変更されています。", [], context.target_branch
+            )
+        if on_target:
+            merge_head = _merge_head(target)
+            if merge_head is not None:
+                if (
+                    merge_head != record.prepared_head
+                    or head_commit(target) != record.target_head
+                    or run_git(["write-tree"], target).stdout.strip()
+                    != tree_id(context.repo, record.prepared_head or "")
+                    or run_git(["diff", "--quiet"], target, check=False).returncode
+                    or run_git(
+                        ["ls-files", "--others", "--exclude-standard"], target
+                    ).stdout
+                ):
+                    raise CmocError(
+                        "取り込み先の未確定差分の帰属を確認できません。", [], ""
+                    )
+                run_git(["merge", "--abort"], target)
+            require_clean_worktree(target)
+            if source == target:
+                run_git(["switch", "--no-guess", context.source_branch], source)
+                require_preparation_ownership(record)
+
+    # 別の merge や、復旧情報のない変更を無条件に取り消さない。
+    merging = _merge_head(source)
+    if merging is not None:
+        if record.pending_action != "merge" or merging != record.target_head:
+            raise CmocError("進行中の merge の帰属を確認できません。", [], merging)
+        run_git(["merge", "--abort"], source)
     run_git(["reset", "--hard", record.original_source_head], source)
     run_git(["clean", "-fd"], source)
     record.attempts.append(
@@ -241,9 +318,18 @@ def rollback_join_preparation(record: MergeRecord) -> None:
     record.preparation_started = record.import_started = False
     record.owned_source_head = record.original_source_head
     record.pending_action = None
-    record.force_paths = []
     record.save()
     update_primary_report_fields(merge_rollback="completed", process_stop="confirmed")
+
+
+def _merge_head(worktree: Path) -> str | None:
+    # 未開始と照会失敗を区別する。
+    result = run_git(
+        ["rev-parse", "-q", "--verify", "MERGE_HEAD"], worktree, check=False
+    )
+    if result.returncode not in {0, 1}:
+        raise CmocError("merge の状態を確認できません。", [], result.stderr)
+    return result.stdout.strip() if result.returncode == 0 else None
 
 
 class _JoinRequestBuilder(Protocol):
@@ -318,9 +404,21 @@ def prepare_and_import(
 
             def stop_writers() -> None:
                 # 機械検査前に、その回の書き込み得る process を停止する。
-                warnings.extend(
-                    stop_tracked_codex_children(context.repo, context.session_id) or []
-                )
+                try:
+                    warnings.extend(
+                        stop_tracked_codex_children(context.repo, context.session_id)
+                        or []
+                    )
+                except BaseException as error:
+                    update_primary_report_fields(process_stop="unconfirmed")
+                    report_join_stop(error, source, target)
+                    record.resolution["process_stop_error"] = error_detail(error)
+                    record.save()
+                    raise JoinRecoveryError(
+                        "競合解消 process の停止を確認できません。",
+                        [MANUAL_RECOVERY],
+                        error_detail(error),
+                    ) from error
 
             def save_resolution(result: dict[str, Any]) -> None:
                 # 検査・再依頼の途中経過も停止後の復旧記録へ反映する。
@@ -371,6 +469,8 @@ def prepare_and_import(
             or branch_head(context.repo, context.source_branch) != record.prepared_head
         ):
             raise CmocError("準備後に join 対象 HEAD が変更されました。", [], "")
+        if source != target:
+            require_clean_worktree(source)
         if record.prepared_head == baseline:
             record.target_commit = baseline
             record.target_tree = tree_id(context.repo, baseline)
@@ -383,22 +483,23 @@ def prepare_and_import(
                 or run_git(["write-tree"], target).stdout.strip()
                 != tree_id(context.repo, record.prepared_head)
                 or run_git(["diff", "--quiet"], target, check=False).returncode
+                or run_git(
+                    ["ls-files", "--others", "--exclude-standard"], target
+                ).stdout
+                or branch_head(context.repo, context.source_branch)
+                != record.prepared_head
             ):
                 raise CmocError("join の取り込み条件が変更されました。", [], "")
+            if source != target:
+                require_clean_worktree(source)
             run_git(["commit", "--no-edit"], target)
             if not confirm_import(record):
                 raise CmocError("join の取り込み成立を確認できません。", [], "")
         update_primary_report_fields(merge_status="completed")
-    except BaseException as exc:
-        try:
-            rollback_join_preparation(record)
-        except BaseException as recovery_error:
-            update_primary_report_fields(
-                merge_rollback="failed", rollback_error=error_detail(recovery_error)
-            )
-            raise CmocError(
-                "join の準備を復旧できませんでした。", [], error_detail(recovery_error)
-            ) from exc
+    except JoinRecoveryError:
+        raise
+    except BaseException:
+        rollback_join_preparation(record)
         raise
 
 
@@ -409,6 +510,14 @@ def tree_id(root: Path, commit: str) -> str:
 
 def confirm_import(record: MergeRecord) -> bool:
     """保存直前の停止も、両 parent と tree の一致から取り込みを確認する。"""
+    # 照合不能を未取り込みとして扱わず、どの呼び出し元でも破棄と再取り込みを止める。
+    try:
+        return _confirm_import(record)
+    except Exception as exc:
+        raise JoinRecoveryError(str(exc), [MANUAL_RECOVERY], error_detail(exc)) from exc
+
+
+def _confirm_import(record: MergeRecord) -> bool:
     # 到達可能性だけでは、準備や別の取り込みを成功と読み替えない。
     context = record.endpoints
     if record.imported:
@@ -455,7 +564,7 @@ def confirm_import(record: MergeRecord) -> bool:
                     "merge-base",
                     "--is-ancestor",
                     record.target_commit,
-                    context.target_branch,
+                    f"refs/heads/{context.target_branch}",
                 ],
                 context.repo,
                 check=False,
@@ -464,14 +573,22 @@ def confirm_import(record: MergeRecord) -> bool:
         ):
             raise CmocError("記録した取り込み成果を確認できません。", [], "")
         return True
+    # 操作の開始前や no-op の記録前に、到達可能性から成立を推定しない。
+    if record.target_commit or record.target_tree or record.join_commit:
+        raise CmocError("join の取り込み記録が不完全です。", [MANUAL_RECOVERY], "")
+    if not record.import_started:
+        return False
     if record.prepared_head is None or record.target_head is None:
+        raise CmocError("join の取り込み基準が不完全です。", [MANUAL_RECOVERY], "")
+    if record.prepared_head == record.target_head:
+        # no-op は成立記録が境界となる。
         return False
     commits = run_git(
         [
             "log",
             "--first-parent",
             "--format=%H %T %P",
-            f"{record.target_head}..{context.target_branch}",
+            f"{record.target_head}..refs/heads/{context.target_branch}",
         ],
         context.repo,
     ).stdout.splitlines()
@@ -482,13 +599,23 @@ def confirm_import(record: MergeRecord) -> bool:
         if (fields := line.split())[2:] == [record.target_head, record.prepared_head]
     ]
     if not candidates:
-        return False
+        if branch_head(context.repo, context.target_branch) == record.target_head:
+            return False
+        raise CmocError(
+            "join の取り込み履歴と基準が一致しません。",
+            [MANUAL_RECOVERY],
+            context.target_branch,
+        )
     prepared_tree = tree_id(context.repo, record.prepared_head)
     matches = [commit for commit, tree in candidates if tree == prepared_tree]
     if len(matches) > 1:
         raise CmocError("join の取り込み成立を一意に確認できません。", [], "")
     if not matches:
-        return False
+        raise CmocError(
+            "join の取り込み先 tree と準備完了 tree が一致しません。",
+            [MANUAL_RECOVERY],
+            str(candidates),
+        )
     record.imported = True
     record.join_commit = record.target_commit = matches[0]
     record.target_tree = prepared_tree
@@ -528,33 +655,14 @@ def require_preparation_ownership(record: MergeRecord) -> str:
             ).returncode
             == 0
         )
-    elif parents == expected and record.pending_action in {"doctor", "force", "sync"}:
+    elif parents == expected and record.pending_action in {"doctor", "sync"}:
         changes = tree_changes(context.repo, record.owned_source_head or "", head)
         paths = {path for change in changes for path in change.paths}
-        if record.pending_action in {"sync", "doctor"}:
-            allowed = _preparation_paths_match(record, paths) and all(
-                change.status == "D"
-                for change in changes
-                if any(path.startswith(".cmoc/gu/") for path in change.paths)
-            )
-        else:
-            allowed = (
-                context.revert_base is not None
-                and paths <= set(record.force_paths)
-                and run_git(
-                    [
-                        "diff",
-                        "--quiet",
-                        head,
-                        context.revert_base,
-                        "--",
-                        *[literal_pathspec(path) for path in record.force_paths],
-                    ],
-                    context.repo,
-                    check=False,
-                ).returncode
-                == 0
-            )
+        allowed = _preparation_paths_match(record, paths) and all(
+            change.status == "D"
+            for change in changes
+            if any(path.startswith(".cmoc/gu/") for path in change.paths)
+        )
     if not allowed:
         raise CmocError(
             "取り込み元の準備変更の帰属を確認できません。",
@@ -566,8 +674,6 @@ def require_preparation_ownership(record: MergeRecord) -> str:
 
 def _preparation_paths_match(record: MergeRecord, paths: set[str]) -> bool:
     # 管理更新の保留中に、無関係な差分を巻き込んで戻さない。
-    if record.pending_action == "force":
-        return paths <= set(record.force_paths)
     if record.pending_action == "sync":
         return paths <= {".cmoc/gt/realization/refactor/state.json"}
     if record.pending_action == "doctor":
@@ -582,4 +688,13 @@ def _preparation_paths_match(record: MergeRecord, paths: set[str]) -> bool:
             or path.startswith(".cmoc/gu/")
             for path in paths
         )
-    return record.pending_action == "merge" or not paths
+    if record.pending_action == "merge" and paths:
+        # 担当外の未確定差分を巻き込まないよう、進行中の統合と観測した編集に限定する。
+        root = record.endpoints.source_worktree
+        if _merge_head(root) != record.target_head:
+            return False
+        known = set(record.resolution.get("merge_paths", ()))
+        for call in record.resolution.get("calls", ()):
+            known.update(call.get("changed_paths", ()))
+        return paths <= known
+    return not paths

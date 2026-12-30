@@ -250,10 +250,7 @@ def _cmoc_decision_apply_body() -> TerminalResult:
         )
         error = CmocError(
             "decision apply は error state で停止しました。",
-            [
-                "確定済み成果物を取り込む場合は `cmoc run join` を実行してください。",
-                "run 全体を破棄する場合は `cmoc run abandon` を実行してください。",
-            ],
+            list(join_recovery_actions(context)),
             f"report: {report}\nerror: {error_detail(exc)}",
             terminal_result=TerminalResult(
                 primary_report=report,
@@ -355,6 +352,7 @@ def _record_error(
             stop_tracked_codex_children(context.repo, context.session_id)
         )
     except BaseException as cleanup_error:
+        update_primary_report_fields(process_stop="unconfirmed")
         cleanup_errors.append(f"Codex child stop failed: {cleanup_error!r}")
     else:
         # 停止と帰属を確認できた単位に限り、確定済みの直前の HEAD を保って戻す。
@@ -412,9 +410,7 @@ def _record_error(
                 f"確定済みの変更 path: {len(changed_paths) if changed_paths is not None else '未確認'}",
             ),
             (repr(exc), *cleanup_errors),
-            (
-                "run report と残存資源を確認し、`cmoc run join` または `cmoc run abandon` を実行してください。",
-            ),
+            join_recovery_actions(context),
         ),
         state_after="error",
         completion_reason="error",

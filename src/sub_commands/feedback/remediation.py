@@ -63,7 +63,12 @@ from commons.runtime_feedback_store import (
     sha256_bytes,
 )
 from commons.runtime_ids import new_id
-from commons.runtime_join import confirm_import, rollback_join_preparation
+from commons.runtime_join import (
+    JoinRecoveryError,
+    confirm_import,
+    report_join_stop,
+    rollback_join_preparation,
+)
 from commons.runtime_logging import current_execution_id, current_subcommand_logger
 from commons.runtime_paths import refactor_state_path, reuse_root_queries
 from commons.runtime_primary_report import (
@@ -84,11 +89,13 @@ from commons.runtime_run_join import (
     join_editing_run,
     join_recovery_actions,
     merge_run,
+    pending_run_actions,
     validate_run_join,
 )
 from commons.runtime_run_join_state import (
     join_record,
     load_join_record,
+    matches_run,
 )
 from commons.runtime_run_lifecycle import (
     EditingRunContext,
@@ -173,9 +180,7 @@ def run_feedback_report() -> TerminalResult:
                 if manifest["run"]["join_intent"] is None:
                     raise _failure(
                         "未 join の feedback run が残っています。",
-                        [
-                            "`cmoc run join` または `cmoc run abandon` で run を終了してください。"
-                        ],
+                        join_recovery_actions(candidate_context),
                     )
                 # 同じ run の wave loop は再開しない。join 成功を証明できる場合だけ再開する。
                 context = candidate_context
@@ -196,7 +201,7 @@ def run_feedback_report() -> TerminalResult:
             if session.run.state != "ready":
                 raise _failure(
                     "active editing run があるため feedback run を開始できません。",
-                    ["既存 run を join または abandon してください。"],
+                    pending_run_actions(repository, branch),
                 )
             starting = True
             context = start_editing_run("feedback_report")
@@ -210,7 +215,7 @@ def run_feedback_report() -> TerminalResult:
                 stop_tracked_codex_children(repository, context.session_id)
             # 自動 join に必要な doctor の機械更新を seal 前に確定する。
             warnings: list[str] = []
-            validate_run_join(context, warnings)
+            validate_run_join(context)
             check_recovery_interruption()
             with (
                 primary_report_finalization_lock(repository, context.session_id),
@@ -229,6 +234,7 @@ def run_feedback_report() -> TerminalResult:
                 update_primary_report_fields(
                     feedback_stage="join preconditions", join_status="started"
                 )
+                before = head_commit(context.session_worktree)
                 save_run_artifact(
                     repository,
                     manifest,
@@ -236,7 +242,7 @@ def run_feedback_report() -> TerminalResult:
                     {
                         "report_cut_id": manifest["report_cut_id"],
                         "sealed": manifest["run"]["sealed"],
-                        "session_head_before": head_commit(context.session_worktree),
+                        "session_head_before": before,
                         "run_head": head_commit(context.run_worktree),
                     },
                 )
@@ -245,14 +251,13 @@ def run_feedback_report() -> TerminalResult:
                         repository, context.session_branch
                     )
                     validate_run_join(
-                        context, warnings, original_run_head=record.original_source_head
+                        context, original_run_head=record.original_source_head
                     )
                     update_primary_report_fields(
                         join_preconditions="completed",
                         join_diff_validation="completed",
                         feedback_stage="merge and post-join",
                     )
-                    before = head_commit(context.session_worktree)
 
                     def merged(
                         commit: str | None, resolution: dict[str, object]
@@ -430,7 +435,7 @@ def _wave_loop(
         if manifest["run"]["waves"] and not pending:
             if not prepared:
                 doctor_preprocess_for_join(rollback_on_interruption=True)
-                validate_run_join(context, [])
+                validate_run_join(context)
                 prepared = True
                 # 機械更新と、その間の intake を最終境界の検査へ含める。
                 continue
@@ -868,7 +873,12 @@ def _complete_join(context: EditingRunContext, manifest: dict[str, Any]) -> None
     """最終 session tree に対する commit 到達可能性と path/hash を確認する。"""
     seal = read_run_artifact(context.repo, manifest["run"]["sealed"])
     record = load_join_record(context.repo, context.session_id)
-    if record is None or not confirm_import(record) or record.prepared_head is None:
+    if (
+        record is None
+        or not matches_run(record, context)
+        or not confirm_import(record)
+        or record.prepared_head is None
+    ):
         raise _failure("feedback run の準備・取り込み記録を確認できません。")
     if record.original_source_head != seal["run_head"]:
         raise _failure("封印時の成果と join の元の成果が一致しません。")
@@ -1015,12 +1025,15 @@ def _validate_selected_basis(
 def _recover_join(context: EditingRunContext, manifest: dict[str, Any]) -> None:
     """取り込み済み記録を照合し、同期・merge・call を繰り返さず検証する。"""
     record = load_join_record(context.repo, context.session_id)
-    if record is None or not confirm_import(record):
+    if (
+        record is None
+        or not matches_run(record, context)
+        or record.context.state_before != "ready"
+        or not confirm_import(record)
+    ):
         raise _failure(
             "feedback run の自動 join 成功を一意に確認できません。",
-            [
-                "未 join の run は `cmoc run join` または `cmoc run abandon` で終了してください。"
-            ],
+            join_recovery_actions(context),
         )
     update_primary_report_fields(**record.report_fields(), join_recovery="post_join")
     if manifest["run"]["merged"] is None:
@@ -1225,9 +1238,17 @@ def _record_feedback_error(
     error: BaseException,
 ) -> None:
     """通常の failure でも run error と invocation report の進捗を保持する。"""
-    record = load_join_record(context.repo, context.session_id)
-    if record is not None and record.context.run_branch == context.run_branch:
-        rollback_join_preparation(record)
+    # 復旧の失敗でも error 遷移と外側の report 保存を続ける。
+    if isinstance(error, JoinRecoveryError):
+        report_join_stop(error, context.run_worktree, context.session_worktree)
+    try:
+        record = load_join_record(context.repo, context.session_id)
+        if record is not None and matches_run(record, context):
+            if not isinstance(error, JoinRecoveryError):
+                rollback_join_preparation(record)
+            update_primary_report_fields(**record.report_fields())
+    except Exception as exc:
+        report_join_stop(exc, context.run_worktree, context.session_worktree)
     _set_feedback_error_state(context, manifest, error, update_processing=True)
 
 
@@ -1320,19 +1341,8 @@ def _set_feedback_error_state(
             publication_established=established,
             failure_stage=current_primary_report_fields().get("feedback_stage"),
         )
-        run = manifest["run"] if manifest is not None else {}
-        joined = run.get("merged") is not None
-        if not joined and run.get("join_intent") is not None:
-            record = load_join_record(context.repo, context.session_id)
-            joined = record is not None and confirm_import(record)
         update_primary_report_fields(
-            recovery_next_actions=(
-                (
-                    "`cmoc feedback report` で未完了の公開・再確認待ちの終了処理または cleanup を再開してください。",
-                )
-                if joined
-                else join_recovery_actions(context)
-            )
+            recovery_next_actions=join_recovery_actions(context)
         )
         logger = current_subcommand_logger()
         if logger is not None:
@@ -1360,7 +1370,8 @@ def _set_error(context: EditingRunContext) -> None:
         if state.run.branch == context.run_branch:
             state.run.state = "error"
             write_state(context.state_path, state)
-            delete_run_process_id(context.repo, context.session_id)
+            if not current_primary_report_fields().get("recovery_error"):
+                delete_run_process_id(context.repo, context.session_id)
 
 
 def _update_progress(

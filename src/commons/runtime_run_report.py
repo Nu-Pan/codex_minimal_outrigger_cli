@@ -256,13 +256,7 @@ def write_lifecycle_report(
             ),
         ),
         tuple(attention),
-        (
-            (
-                "エラーと残存資源を確認し、run の join または abandon を判断してください。",
-            )
-            if terminal_classification == "error" or state_after != "ready"
-            else ()
-        ),
+        (),
     )
     content = prepare_primary_report(
         target_path,
