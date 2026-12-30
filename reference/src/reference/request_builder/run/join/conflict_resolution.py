@@ -18,7 +18,7 @@ def build_run_join_conflict_resolution_request(
     """run 上で session の変更を統合し、内容を検証する。
 
     Args:
-        run_head_commit: 差分検査と必要な取消の後、session 統合直前の run HEAD。
+        run_head_commit: 差分検査を終え、session を統合する直前の run HEAD。
         session_head_commit: 今回の準備で基準とする session HEAD。
         run_worktree: session の変更を統合する run worktree。
         integration_issues: 統合結果の検査で見つかった問題の箇所と理由。
