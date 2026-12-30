@@ -1,6 +1,5 @@
-"""join 中の内容統合と cmoc 管理物の解消を分担する。"""
+"""両 join の内容統合、検査と再依頼、未解消時の部分成果を扱う。"""
 
-import hashlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -8,11 +7,22 @@ from typing import Any
 from reference.request_builder.basic import AgentCallParameter
 
 from .runtime_codex import run_codex_exec
-from .runtime_errors import CmocError
+from .runtime_errors import CmocError, error_detail
 from .runtime_git import (
+    WorktreeArtifact,
+    capture_worktree_snapshot,
     file_role,
+    literal_pathspec,
     run_git,
     status_path_statuses,
+)
+from .runtime_logging import current_subcommand_logger
+from .runtime_merge_proposal import MergeEdits, proposal_edits, save_proposal
+from .runtime_merge_validation import (
+    IntegrationIssue,
+    check_merged_documents,
+    check_staged_merge,
+    mixed_moves,
 )
 from .runtime_paths import refactor_state_path, repo_root
 from .runtime_primary_report import update_primary_report_fields
@@ -22,6 +32,7 @@ from .runtime_results import CodexExecCallable
 
 def unmerged_paths(root: Path) -> list[str]:
     """marker の有無に依存せず Git index の未統合 path を列挙する。"""
+    # 改行を含む path を分割しない。
     return [
         path
         for path in run_git(
@@ -31,151 +42,295 @@ def unmerged_paths(root: Path) -> list[str]:
     ]
 
 
+def _index(root: Path) -> dict[str, str]:
+    # 未統合の場合も全 stage を記録し、変更・削除のどちらが残ったかを照合する。
+    entries: dict[str, str] = {}
+    for row in run_git(["ls-files", "--stage", "-z"], root).stdout.split("\0"):
+        if row:
+            metadata, name = row.split("\t", 1)
+            entries[name] = (entries.get(name, "") + " " + metadata).strip()
+    return entries
+
+
+def _snapshot(root: Path, index: dict[str, str]) -> dict[str, WorktreeArtifact]:
+    # 既に自動統合されたファイルや、初期競合一覧外の追加・削除も比較する。
+    paths = set(index)
+    paths.update(
+        name
+        for name in run_git(
+            ["ls-files", "--others", "--exclude-standard", "-z"], root
+        ).stdout.split("\0")
+        if name
+    )
+    # memo は本文を取得せず、パスと変更の有無だけを扱う。
+    private = {p for p in paths if p == "memo" or p.startswith("memo/")}
+    entries = dict(capture_worktree_snapshot(root, paths=paths - private).entries)
+    for name in private:
+        try:
+            info = (root / name).lstat()
+        except FileNotFoundError:
+            continue
+        entries[name] = WorktreeArtifact("private", str(info.st_ctime_ns), info.st_mode)
+    return entries
+
+
+def _observe_edits(
+    root: Path,
+    before: dict[str, WorktreeArtifact],
+    after: dict[str, WorktreeArtifact],
+    conflicts: set[str],
+    edits: MergeEdits,
+    call: dict[str, Any],
+) -> set[str]:
+    # 行った編集と、内容を変えずに staging する競合を区別する。
+    changed = {
+        path
+        for path in before.keys() | after.keys()
+        if before.get(path) != after.get(path)
+    }
+    call["changed_paths"] = sorted(changed)
+    forbidden = []
+    for name in changed | conflicts:
+        pair = before.get(name), after.get(name)
+        if file_role(root, root / name) is None or any(
+            artifact is not None and artifact.kind != "file" for artifact in pair
+        ):
+            forbidden.append(name)
+            continue
+        if name in changed:
+            # 再依頼後も当初の基準を保持し、管理物や一度戻した編集を混ぜない。
+            original = edits.get(name, pair)[0]
+            if original == pair[1]:
+                edits.pop(name, None)
+            else:
+                edits[name] = original, pair[1]
+    if forbidden:
+        raise CmocError(
+            "競合解消で編集禁止対象が変更されました。", [], "\n".join(sorted(forbidden))
+        )
+    return changed
+
+
+def _stage(root: Path, paths: set[str]) -> None:
+    # 確認した path だけを追加し、編集されなかった変更・削除競合も確定対象にする。
+    if paths:
+        run_git(
+            ["add", "-A", "--", *(literal_pathspec(path) for path in sorted(paths))],
+            root,
+        )
+
+
 def resolve_merge_conflicts(
     root: Path,
-    build_parameter: Callable[[], AgentCallParameter],
+    build_parameter: Callable[[str], AgentCallParameter],
     *,
+    target_commit: str,
+    source_commit: str,
+    initial_conflicts: list[str],
     codex_exec: CodexExecCallable | None = None,
     purpose: str,
-    initial_conflicts: list[str] | None = None,
     before_commit: Callable[[], None] | None = None,
     record_result: Callable[[dict[str, Any]], None] | None = None,
     sync_managed_entries: bool = True,
-    verify_documents: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """内容を agent に委ね、refactor state と全変更を merge commit に収める。"""
-    # report 用の初期一覧を受け取った場合は、同じ index を再照会しない。
-    conflicts = unmerged_paths(root) if initial_conflicts is None else initial_conflicts
-    if not conflicts:
-        raise CmocError("merge 失敗時の競合 path を特定できません。", [], "")
-    conflict_paths = set(conflicts)
-    refactor_relative = refactor_state_path(root).relative_to(root).as_posix()
-    managed = conflict_paths & {refactor_relative}
-    content_conflicts = sorted(conflict_paths - managed)
+    """Git の統合結果を両 HEAD に対して検査し、合格した tree だけを確定する。"""
+    # 初期状態は後続の staging では復元できないため、呼び出し前に残す。
+    conflicts = set(initial_conflicts)
+    managed = refactor_state_path(root).relative_to(root).as_posix()
+    content = conflicts - {managed}
+    kinds = (
+        {
+            path.relative_to(root).as_posix(): status
+            for status, path in status_path_statuses(root)
+            if path.relative_to(root).as_posix() in conflicts
+        }
+        if conflicts
+        else {}
+    )
     result: dict[str, Any] = {
-        "initial_conflicts": conflicts,
-        "content_conflicts": content_conflicts,
-        "agent_status": "not_confirmed" if content_conflicts else "not_needed",
+        "source_commit": source_commit,
+        "target_commit": target_commit,
+        "initial_conflicts": initial_conflicts,
+        "conflict_kinds": kinds,
+        "content_conflicts": sorted(content),
+        "agent_status": "not_needed",
         "agent_report": None,
         "call_log": None,
         "incidental_paths": [],
+        "calls": [],
+        "checks": [],
     }
-    update_primary_report_fields(conflict_resolution=result)
-    if record_result is not None:
-        record_result(result)
-    if content_conflicts:
-        # 管理物だけの競合では、使わない prompt と path context を構築しない。
-        parameter = build_parameter()
-        before = _status_snapshot(root, conflict_paths)
-        output = (codex_exec or run_codex_exec)(
-            parameter, root=repo_root(root), purpose=purpose
-        )
-        # 成否を自由文から推測せず、検証済み schema の status を受け取る。
-        status = output.output_json["status"]
-        report = output.output_json["report"]
-        result["resolution_status"] = status
-        result["agent_report"] = report
-        log = getattr(output, "call_log_path", None)
-        result["call_log"] = str(log) if log is not None else None
-        # call の終了と Git の機械検査を区別する。
-        result["agent_status"] = "completed"
+
+    def save() -> None:
+        # 途中の失敗でも最外側の report と復旧記録から直前の状態を追跡できるようにする。
+        update_primary_report_fields(conflict_resolution=result)
         if record_result is not None:
             record_result(result)
-        update_primary_report_fields(
-            conflict_resolution_status=result["agent_status"],
-            conflict_agent_report=report,
-            conflict_call_log=result["call_log"],
+
+    def request_edits(
+        diagnostics: str, index: dict[str, str], pending_content: set[str]
+    ) -> set[str] | None:
+        # 各回の正式な回答と編集範囲を記録し、解消したときだけ staging 対象を返す。
+        call: dict[str, Any] = {
+            "integration_issues": diagnostics,
+            "agent_status": "started",
+            "resolution_status": None,
+            "agent_report": None,
+            "call_log": None,
+        }
+        result["calls"].append(call)
+        result.update(call)
+        save()
+        logger = current_subcommand_logger()
+        event_start = logger.event_count() if logger else 0
+        try:
+            parameter = build_parameter(diagnostics)
+            before = _snapshot(root, index)
+            output = (codex_exec or run_codex_exec)(
+                parameter, root=repo_root(root), purpose=purpose
+            )
+        except BaseException as exc:
+            # 正式な回答がない場合も、この依頼に属する最後の試行と出力先を記録する。
+            if logger:
+                for event in logger.event_records(start=event_start):
+                    if (
+                        event.get("event") == "codex_call"
+                        and event.get("purpose") == purpose
+                    ):
+                        call.update(
+                            call_log=event.get("call_log_path"),
+                            output_path=event.get("output_path"),
+                        )
+            call.update(agent_status="failed", error=error_detail(exc))
+            result.update(call)
+            save()
+            raise
+        log = getattr(output, "call_log_path", None)
+        call.update(
+            agent_status="completed",
+            resolution_status=output.output_json["status"],
+            agent_report=output.output_json["report"],
+            call_log=str(log) if log else None,
         )
+        result.update(call)
+        save()
         if before_commit is not None:
             before_commit()
-        after = _status_snapshot(root, conflict_paths)
-        changed = {
-            path
-            for path in before.keys() | after.keys()
-            if before.get(path) != after.get(path)
-        }
-        result["incidental_paths"] = sorted(changed)
-        if record_result is not None:
-            record_result(result)
-        if status != "resolved":
-            raise CmocError("未解決の競合があります。", [], report)
-        # 統合で既に存在した session 由来の差分とは分け、agent の編集だけを判定する。
-        forbidden = sorted(
-            path
-            for path in changed | set(content_conflicts)
-            if file_role(root, root / path) not in {"spec", "realization"}
-            or (root / path).is_symlink()
-        )
-        if forbidden:
-            raise CmocError(
-                "競合解消で編集禁止対象が変更されました。", [], "\n".join(forbidden)
+
+        # Git 管理の変更があれば帰属を確認できないため staging しない。
+        heads = run_git(["rev-parse", "HEAD", "MERGE_HEAD"], root, check=False)
+        if (
+            heads.returncode
+            or heads.stdout.split() != [target_commit, source_commit]
+            or index != _index(root)
+        ):
+            result["ownership_error"] = (
+                "解消中に HEAD、MERGE_HEAD または index が変更されました。"
             )
-    if refactor_relative in managed:
-        merge_refactor_states(
-            root, ("HEAD", "MERGE_HEAD"), sync_entries=sync_managed_entries
+            save()
+            raise CmocError(result["ownership_error"], [], "")
+        after = _snapshot(root, index)
+        resolved = call["resolution_status"] == "resolved"
+        changed = _observe_edits(
+            root,
+            before,
+            after,
+            pending_content if resolved else set(),
+            edits,
+            call,
         )
-    run_git(["add", "-A"], root)
-    check_staged_merge(root)
-    if verify_documents is not None:
-        verify_documents()
-    run_git(["commit", "--no-edit"], root)
-    return result
+        result["incidental_paths"] = sorted(
+            set(result["incidental_paths"]) | (changed - content)
+        )
+        save()
+        return changed if resolved else None
 
+    # 比較元と最初の競合状態を以後の検査でも共有する。
+    save()
+    index = _index(root)
+    moves = mixed_moves(root, target_commit, source_commit, index)
+    result["initial_stages"] = {name: index.get(name) for name in sorted(content)}
+    edits: MergeEdits = {}
+    seen: set[frozenset[tuple[str, ...]]] = set()
+    previous: frozenset[tuple[str, ...]] = frozenset()
+    diagnostics = ""
+    pending = conflicts.copy()
+    while True:
+        # Git の競合だけなら検査結果を付けず、再検査からは毎回新しい call にする。
+        stage = pending.copy()
+        if pending - {managed} or diagnostics:
+            changed = request_edits(diagnostics, index, pending - {managed})
+            if changed is None:
+                break
+            stage.update(changed)
 
-def _status_snapshot(
-    root: Path, initial_conflicts: set[str]
-) -> dict[str, tuple[str, str | None]]:
-    """初期競合以外の付随編集を、差分 path の再編集も含めて捕捉する。"""
-    snapshot: dict[str, tuple[str, str | None]] = {}
-    for status, path in status_path_statuses(
-        root, untracked_all=True, include_rename_sources=True
-    ):
-        name = path.relative_to(root).as_posix()
-        # 管理物だけは初期競合でも agent が編集していないことを確かめる。
-        if name in initial_conflicts and file_role(root, path) in {
-            "spec",
-            "realization",
-        }:
-            continue
-        if path.is_symlink():
-            content = str(path.readlink()).encode()
-        elif path.is_file():
-            content = path.read_bytes()
+        # 管理物は cmoc が統合し、内容の staging 後に検査する。
+        if managed in pending:
+            merge_refactor_states(
+                root, (target_commit, source_commit), sync_entries=sync_managed_entries
+            )
+        _stage(root, stage)
+        issues = check_staged_merge(root)
+        if stage:
+            index = _index(root)
+        if content or moves:
+            result["conflict_outcomes"] = {
+                name: index.get(name, "deleted") for name in sorted(content)
+            }
+            for destination, (origin, expected) in moves.items():
+                if index.get(destination) == expected:
+                    issues.append(
+                        IntegrationIssue(
+                            ("move", origin, destination),
+                            f"{origin} -> {destination}: 人間が管理する移動先に別の変更が混入しています。",
+                            (destination,),
+                        )
+                    )
+        pending = {issue.paths[0] for issue in issues if issue.key[0] == "unmerged"}
+        if not pending:
+            tree = run_git(["write-tree"], root).stdout.strip()
+            issues.extend(
+                check_merged_documents(root, target_commit, source_commit, tree)
+            )
+        diagnostics = "\n".join(issue.detail for issue in issues)
+        result["checks"].append({"passed": not issues, "issues": diagnostics})
+        save()
+        if not issues:
+            run_git(["commit", "--no-edit"], root)
+            return result
+
+        # 現在の行番号や無関係な本文変更では再依頼を続けない。
+        keys = frozenset(issue.key for issue in issues)
+        if keys in seen or (previous and previous <= keys):
+            result["stop_reason"] = (
+                "統合結果の検査で進展がないか、既出の問題に戻りました。"
+            )
+            break
+        seen.add(keys)
+        previous = keys
+
+    # 未解消の停止では、差分案の検証が終わるまで外側の復旧による取消も防ぐ。
+    if edits:
+        result.update(proposal_status="pending", remaining_paths=sorted(edits))
+        save()
+    try:
+        selected = proposal_edits(edits)
+        if selected:
+            patch = save_proposal(repo_root(root), selected, result)
+            result.update(proposal_status="saved", proposal_path=str(patch))
         else:
-            content = None
-        snapshot[name] = (
-            f"{status}:{path.lstat().st_mode}" if content is not None else status,
-            hashlib.sha256(content).hexdigest() if content is not None else None,
-        )
-    return snapshot
-
-
-def check_staged_merge(root: Path) -> None:
-    """同じ index 一覧から未統合 entry と regular text の残存 marker を拒否する。"""
-    # rename を削除・追加に分け、status と path の二項を NUL 区切りで取得する。
-    fields = run_git(
-        ["diff", "--cached", "--name-status", "--no-renames", "-z"], root
-    ).stdout.split("\0")
-    staged = list(zip(fields[::2], fields[1::2]))
-    remaining = [relative for status, relative in staged if status == "U"]
-    if remaining:
-        raise CmocError("unmerged path が残っています。", [], "\n".join(remaining))
-    for _status, relative in staged:
-        path = root / relative
-        if path.is_symlink() or not path.is_file():
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except UnicodeError:
-            continue
-        if _has_conflict_marker_block(text):
-            raise CmocError("conflict marker が残っています。", [], relative)
-
-
-def _has_conflict_marker_block(text: str) -> bool:
-    """行頭の Git marker を検出し、Markdown の bare separator を許す。"""
-    # marker のない本文では、全行の分割と行頭の走査を省く。
-    markers = ("<<<<<<<", "|||||||", ">>>>>>>")
-    if not any(marker in text for marker in markers):
-        return False
-    return any(line.startswith(markers) for line in text.splitlines())
+            result["proposal_status"] = "none"
+    except Exception as exc:
+        result.update(proposal_status="failed", proposal_error=error_detail(exc))
+        save()
+        raise
+    save()
+    raise CmocError(
+        "未解決の競合があります。",
+        [],
+        "\n".join(
+            filter(
+                None, [result.get("stop_reason"), diagnostics, result["agent_report"]]
+            )
+        ),
+    )

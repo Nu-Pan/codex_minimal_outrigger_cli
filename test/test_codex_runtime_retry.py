@@ -81,7 +81,7 @@ def test_run_codex_exec_corrects_schema_output_in_same_session(
     )
     calls = script_codex_calls(
         monkeypatch,
-        [(0, stdout, '{"bad": true}'), (0, stdout, '{"ok": true}')],
+        [(0, stdout, '{"bad": "自分の引用です。"}'), (0, stdout, '{"ok": true}')],
         stderr="private stderr\n",
     )
     schema = tmp_path / "schema.json"
@@ -143,7 +143,7 @@ def test_run_codex_exec_corrects_schema_output_in_same_session(
             tuning.search_request_timeout_seconds + tuning.shutdown_grace_seconds
         )
     assert [Path(log["output_path"]).read_text() for log in call_logs] == [
-        '{"bad": true}',
+        '{"bad": "自分の引用です。"}',
         '{"ok": true}',
     ]
     for option in ("--cd", "--output-schema"):
@@ -158,7 +158,11 @@ def test_run_codex_exec_corrects_schema_output_in_same_session(
     assert prompts[0] == "prompt"
     assert prompts[1].startswith("# Structured Output の出力補正\n")
     assert "作業成果物を変更せず" in prompts[1]
-    assert "完全な置換出力" in prompts[1]
+    assert "完全な置換出力を返すこと。" in prompts[1]
+    instruction, errors = prompts[1].split("## 検証エラー")
+    assert "合格しなかった。" in instruction
+    assert "返してはいけない。" in instruction
+    assert "自分の引用です。" in errors
     assert "違反した条件" in prompts[1]
     assert "対象 field または位置" in prompts[1]
     assert "期待値" in prompts[1]

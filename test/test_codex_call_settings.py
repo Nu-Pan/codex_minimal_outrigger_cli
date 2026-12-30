@@ -113,6 +113,19 @@ def configured_calls():
 
 
 def assert_launch(call, config, parameter):
+    # ここで使う入力はすべて中立の識別子で、引用や人間向けの案内を含まない。
+    prompt = call["prompt"]
+    assert not any(
+        word in prompt for word in ("自分", "ください", "下さい", "ます。", "です。")
+    )
+    if "resume" not in call["argv"]:
+        assert prompt == parameter.prompt
+        if parameter.agent_call_kind == "build_feedback_issue_normalization_request":
+            assert "問題を報告したエージェントの申告内容" in prompt
+            assert "同じ問題を扱う候補があるか判定すること。" in prompt
+        if parameter.enable_feedback_remediation_mcp:
+            assert "今回あなたが担当するのは" in prompt
+            assert "観測元のエージェントによる申告" in prompt
     selected = config.codex.agent_calls[parameter.agent_call_kind]
     assert codex_arg_value(call["argv"], "--model") == selected.model
     override = codex_override_config(call["argv"])

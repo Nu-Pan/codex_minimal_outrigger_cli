@@ -1,7 +1,8 @@
 """両 join で統合前の帰属と、取り込み候補の文書参照を照合する。"""
 
 import subprocess
-from collections import defaultdict
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 from .runtime_document_ids import DocumentIds
@@ -26,76 +27,71 @@ def _tree(root: Path, commit: str, *paths: str) -> Tree:
     return entries
 
 
-def check_merge_roles(root: Path, left: str, right: str, managed_path: str) -> None:
-    """初期競合の元ファイルと、人間の管理下に移動した自動統合結果を検査する。"""
-    # 三つの tree と index の stage を結び、rename の両端で判断する。
+@dataclass(frozen=True)
+class IntegrationIssue:
+    """再検査用の識別情報と、今回の原文に即した診断を分ける。"""
+
+    key: tuple[str, ...]
+    detail: str
+    paths: tuple[str, ...]
+
+
+def mixed_moves(
+    root: Path, left: str, right: str, index: dict[str, str]
+) -> dict[str, tuple[str, str]]:
+    """片側で人間の管理下へ移り、他方の編集が自動統合された候補を返す。"""
+    # 元の区分を網羅的に復元せず、Git が認識した移動のうち混入の根拠があるものを探す。
     bases = run_git(["merge-base", "--all", left, right], root).stdout.splitlines()
-    if left in bases or right in bases:
-        return
-    # 複数の共通祖先があっても、各候補で帰属を確認できれば統合できる。
+    moves: dict[str, tuple[str, str]] = {}
     for base in bases:
-        _check_merge_base(root, base, left, right, managed_path)
-
-
-def _check_merge_base(
-    root: Path, base: str, left: str, right: str, managed_path: str
-) -> None:
-    # 移動と競合の対応を確認するため、本文を含まない tree を取得する。
-    trees = [_tree(root, rev) for rev in (base, left, right)]
-    moves: dict[str, set[str]] = defaultdict(set)
-    protected: dict[str, tuple[str, Entry]] = {}
-    for side, rev in enumerate((left, right), 1):
-        for change in tree_changes(root, base, rev):
-            if not change.status.startswith("R"):
+        for side, other in ((left, right), (right, left)):
+            candidates = [
+                change.paths
+                for change in tree_changes(root, base, side)
+                if change.status.startswith("R")
+                and file_role(root, root / change.paths[0]) in {"spec", "realization"}
+                and file_role(root, root / change.paths[1]) in {"decision", "reference"}
+            ]
+            if not candidates:
                 continue
-            old, new = change.paths
-            moves[old].add(new)
-            moves[new].add(old)
-            if file_role(root, root / old) in {"spec", "realization"} and file_role(
-                root, root / new
-            ) in {"decision", "reference"}:
-                protected[new] = old, trees[side][new]
-
-    # Git の一時パスは元のパスと stage の blob まで照合する。
-    staged: Tree = {}
-    conflicts: dict[str, set[str]] = defaultdict(set)
-    for entry in run_git(["ls-files", "--stage", "-z"], root).stdout.split("\0"):
-        if not entry:
-            continue
-        meta, path = entry.split("\t", 1)
-        mode, oid, stage = meta.split()
-        if stage == "0":
-            staged[path] = mode, oid
-            continue
-        if path == managed_path and path not in moves:
-            continue
-        tree = trees[int(stage) - 1]
-        related = {path}
-        if path not in tree and "~" in path:
-            related.update(name for name in tree if path.startswith(name + "~"))
-        pending = list(related)
-        while pending:
-            for name in moves.get(pending.pop(), ()):
-                if name not in related:
-                    related.add(name)
-                    pending.append(name)
-        if not any(tree.get(name) == (mode, oid) for name in related):
-            raise CmocError("競合ファイルの移動元を確認できません。", [], path)
-        conflicts[path].update(related)
-
-    for path, names in conflicts.items():
-        for name in names:
-            if file_role(root, root / name) not in {"spec", "realization"} or any(
-                name in tree and not tree[name][0].startswith("100") for tree in trees
-            ):
-                raise CmocError("編集禁止対象を含む競合です。", [], f"{path}: {name}")
-    for destination, (origin, expected) in protected.items():
-        if staged.get(destination) != expected:
-            raise CmocError(
-                "人間が管理する移動先に別の変更が混入しています。",
-                [],
-                f"{origin} -> {destination}",
+            # もう一方でも同じ移動先を編集している場合は、片側だけの移動ではない。
+            original, moved, opposite = (
+                _tree(root, rev) for rev in (base, side, other)
             )
+            for old, new in candidates:
+                if (
+                    new not in opposite
+                    and old in opposite
+                    and original[old] != opposite[old]
+                ):
+                    # 自動統合された版だけを識別する。競合中の内容や手動で再構成した結果に
+                    # 移動側の原文との一致を求めない。
+                    entry = index.get(new, "")
+                    if entry.endswith(" 0") and entry != " ".join((*moved[new], "0")):
+                        moves[new] = old, entry
+    return moves
+
+
+def marker_ranges(text: str) -> Iterator[tuple[int, int]]:
+    """残存する競合ブロックと単独のマーカーを、行番号の半開区間で返す。"""
+    # Markdown の区切り線やバイナリの内容を競合と誤認しない。
+    if "\0" in text or not any(
+        mark in text for mark in ("<<<<<<<", "|||||||", ">>>>>>>")
+    ):
+        return
+    start = None
+    for line, value in enumerate(text.splitlines()):
+        if value.startswith("<<<<<<<"):
+            if start is not None:
+                yield start, start + 1
+            start = line
+        elif value.startswith(">>>>>>>"):
+            yield line if start is None else start, line + 1
+            start = None
+        elif start is None and value.startswith("|||||||"):
+            yield line, line + 1
+    if start is not None:
+        yield start, start + 1
 
 
 def _document_entries(root: Path, rev: str) -> Tree:
@@ -108,11 +104,11 @@ def _document_entries(root: Path, rev: str) -> Tree:
     }
 
 
-def _read_documents(root: Path, trees: list[Tree]) -> dict[str, str]:
-    # 三つの tree で共通の blob は一度だけ読み、文書数による process 増加を避ける。
-    ids = sorted({oid for tree in trees for _, oid in tree.values()})
+def _read_blobs(root: Path, objects: set[str]) -> Iterator[tuple[str, bytes]]:
+    # 同じ blob は一度だけ読み、ファイル数による process 増加を避ける。
+    ids = sorted(objects)
     if not ids:
-        return {}
+        return
     result = subprocess.run(
         ["git", "cat-file", "--batch"],
         cwd=root,
@@ -122,26 +118,26 @@ def _read_documents(root: Path, trees: list[Tree]) -> dict[str, str]:
     )
     content = result.stdout
     offset = 0
-    documents = {}
     for oid in ids:
         end = content.index(b"\n", offset)
         actual, kind, length = content[offset:end].decode().split()
         offset = end + 1
         if actual != oid or kind != "blob":
-            raise CmocError("文書の Git object を確認できません。", [], oid)
-        documents[oid] = content[offset : offset + int(length)].decode("utf-8")
+            raise CmocError("検査用の Git object を確認できません。", [], oid)
+        yield oid, content[offset : offset + int(length)]
         offset += int(length) + 1
-    return documents
 
 
-def check_merged_documents(root: Path, left: str, right: str) -> None:
+def check_merged_documents(
+    root: Path, left: str, right: str, staged: str
+) -> list[IntegrationIssue]:
     """統合で新たに発生した ID 重複・参照切れを原文の位置とともに報告する。"""
     # index を正本とし、片側の文書をそのまま採用した場合は新規違反がない。
-    staged = run_git(["write-tree"], root).stdout.strip()
     trees = [_document_entries(root, rev) for rev in (left, right, staged)]
     if trees[-1] in trees[:2]:
-        return
-    documents = _read_documents(root, trees)
+        return []
+    objects = {oid for tree in trees for _, oid in tree.values()}
+    documents = {oid: data.decode("utf-8") for oid, data in _read_blobs(root, objects)}
     inventories = []
     for tree in trees:
         ids = DocumentIds()
@@ -154,23 +150,80 @@ def check_merged_documents(root: Path, left: str, right: str) -> None:
         inventories.append(ids)
     before = inventories[:2]
     merged = inventories[-1]
-    errors: list[str] = []
+    issues: list[IntegrationIssue] = []
     for item, locations in merged.definitions.items():
-        if len(locations) > 1 and all(
-            len(old.definitions.get(item, ())) <= 1 for old in before
+        if len(locations) > max(
+            1, *(len(old.definitions.get(item, ())) for old in before)
         ):
-            errors.extend(
-                f"{path}:{line}: duplicate {item}" for path, line in locations
+            issues.append(
+                IntegrationIssue(
+                    ("duplicate", item),
+                    "\n".join(
+                        f"{path}:{line}: duplicate {item}" for path, line in locations
+                    ),
+                    tuple(path for path, _ in locations),
+                )
             )
+    # 同じ項目の改題や移動によって既存の参照切れを新規扱いしない。
     for key, refs in merged.references.items():
         source, target = key
         if target not in merged.definitions and not any(
             key in old.references and target not in old.definitions for old in before
         ):
-            errors.extend(
-                f"{path}:{line}: {source} -> missing {target}" for path, line in refs
+            issues.append(
+                IntegrationIssue(
+                    ("missing", source, target),
+                    "\n".join(
+                        f"{path}:{line}: {source} -> missing {target}"
+                        for path, line in refs
+                    ),
+                    tuple(path for path, _ in refs),
+                )
             )
-    if errors:
-        raise CmocError(
-            "統合により ID の重複または参照切れが生じます。", [], "\n".join(errors)
-        )
+    return issues
+
+
+def check_staged_merge(root: Path) -> list[IntegrationIssue]:
+    """未統合項目と、変更した通常テキストに残った競合マーカーを列挙する。"""
+    # worktree の表現ではなく、確定候補の mode と blob を NUL 区切りで取得する。
+    fields = run_git(
+        ["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z"], root
+    ).stdout.split("\0")
+    issues = []
+    paths: dict[str, list[str]] = {}
+    for metadata, relative in zip(fields[::2], fields[1::2]):
+        _, mode, _, oid, status = metadata.split()
+        if status == "U":
+            issues.append(
+                IntegrationIssue(
+                    ("unmerged", relative),
+                    f"{relative}: unmerged path が残っています。",
+                    (relative,),
+                )
+            )
+        elif mode.startswith("100"):
+            paths.setdefault(oid, []).append(relative)
+
+    # Git の通常ファイルのうち、テキストに残るマーカーだけを診断する。
+    markers: dict[str, int] = {}
+    for oid, data in _read_blobs(root, set(paths)):
+        try:
+            text = data.decode("utf-8")
+        except UnicodeError:
+            continue
+        lines = None
+        for start, end in marker_ranges(text):
+            # 移動・行ずれでは同じ競合とみなし、別のブロックに変わった場合は再検査する。
+            if lines is None:
+                lines = text.splitlines()
+            block = "\n".join(lines[start:end])
+            for relative in paths[oid]:
+                markers[block] = markers.get(block, 0) + 1
+                issues.append(
+                    IntegrationIssue(
+                        ("marker", block, str(markers[block])),
+                        f"{relative}:{start + 1}: conflict marker が残っています。",
+                        (relative,),
+                    )
+                )
+    return issues
