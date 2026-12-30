@@ -567,6 +567,7 @@ def file_access_to_sandbox_mode(mode: FileAccessMode) -> str:
             | FileAccessMode.SPEC_WRITE
             | FileAccessMode.REALIZATION_WRITE
             | FileAccessMode.SPEC_AND_REALIZATION_WRITE
+            | FileAccessMode.JOIN_CONFLICT_RESOLUTION
         ):
             return "workspace-write"
         case _:

@@ -650,6 +650,7 @@ def test_managed_state_conflict_merges_without_agent(cli_repository):
         root, {"README.md": {"last_investigated_at": "2026-10-18_00-00-00_001"}}
     )
     run_git(root, "commit", "-am", "other investigation")
+    second = run_git(root, "rev-parse", "HEAD").stdout.strip()
     merge = git_module.run_git(["merge", "--no-edit", first], root, check=False)
     assert merge.returncode != 0
 
@@ -657,7 +658,13 @@ def test_managed_state_conflict_merges_without_agent(cli_repository):
     build_parameter = Mock(side_effect=AssertionError("unused agent parameter"))
     codex_exec = Mock(side_effect=AssertionError("unused agent call"))
     result = merge_conflict_module.resolve_merge_conflicts(
-        root, build_parameter, codex_exec=codex_exec, purpose="test managed merge"
+        root,
+        build_parameter,
+        codex_exec=codex_exec,
+        purpose="test managed merge",
+        target_commit=second,
+        source_commit=first,
+        initial_conflicts=merge_conflict_module.unmerged_paths(root),
     )
 
     build_parameter.assert_not_called()

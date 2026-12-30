@@ -2837,6 +2837,7 @@ def test_run_join_rolls_back_preparation_when_sync_fails(
     ("incidental", "already_modified", "agent_report"),
     [
         ("decision/spec.md", False, "統合しました。\n"),
+        (".agents/extra", True, "変更しました。"),
         (".cmoc/gt/realization/refactor/state.json", False, ""),
         ("reference/input", True, "統合しました。"),
         ("spec/related.md", True, "未解消が残っています。テストに失敗しました。\n"),
@@ -2848,7 +2849,7 @@ def test_merge_resolution_checks_permissions_and_uses_structured_status(
     """編集禁止対象を拒否し、正式な status と自由文を区別する。"""
     # {{work-root}}/spec/app_spec/codex_common_rule.md の「agent call の差分検証」
     # Fake の違反編集で cmoc の検証境界を確認する。agent の編集権限は拡張しない。
-    # Git 境界は double にし、snapshot の実際の本文比較と marker 検査を通す。
+    # Git 境界は double にし、snapshot の実際の本文比較を通す。
     # 実 Git との結合と失敗時の rollback は下の CLI test に残す。
     root = tmp_path
     conflict_relative = "src/conflict.py"
@@ -2863,7 +2864,7 @@ def test_merge_resolution_checks_permissions_and_uses_structured_status(
     unchanged.write_text("unchanged\n")
     parameter = AgentCallParameter(
         agent_call_kind="test_merge_resolution",
-        file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
+        file_access_mode=FileAccessMode.JOIN_CONFLICT_RESOLUTION,
         prompt="merge result",
         structured_output_schema_path=None,
         agent_call_cwd=root,
@@ -2882,42 +2883,40 @@ def test_merge_resolution_checks_permissions_and_uses_structured_status(
     def git(args, git_cwd, check=True):
         assert git_cwd == root
         commands.append(args)
-        paths = (
-            f"M\0{conflict_relative}\0A\0{incidental}\0M\0src/unchanged.py\0"
-            if args[:2] == ["diff", "--cached"]
-            else ""
-        )
+        paths = ""
+        if args == ["rev-parse", "HEAD", "MERGE_HEAD"]:
+            paths = "run\nsession\n"
+        elif args[0] == "ls-files":
+            if "--stage" in args:
+                entries = [conflict_relative, "src/unchanged.py"]
+                if already_modified:
+                    entries.append(incidental)
+                paths = "".join(f"100644 oid 0\t{name}\0" for name in entries)
+            elif not already_modified and changed.exists():
+                paths = incidental + "\0"
         return SimpleNamespace(returncode=0, stdout=paths, stderr="")
 
-    def status(_root, **_kwargs):
-        # status が同じまま再編集された本文も報告し、未変更の付随 path は除く。
-        paths = [("UU", conflict), (" M", unchanged)]
-        if changed.exists():
-            paths.append((" M" if already_modified else "??", changed))
-        return paths
-
-    reads = Counter()
-    original_read = Path.read_bytes
-
-    def read_bytes(path):
-        reads[path] += 1
-        return original_read(path)
-
-    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    monkeypatch.setattr(merge_conflict_module, "check_staged_merge", lambda _: [])
+    monkeypatch.setattr(merge_conflict_module, "mixed_moves", lambda *_: {})
+    monkeypatch.setattr(merge_conflict_module, "check_merged_documents", lambda *_: [])
     monkeypatch.setattr(merge_conflict_module, "repo_root", lambda _root: root)
-    monkeypatch.setattr(merge_conflict_module, "status_path_statuses", status)
+    monkeypatch.setattr(
+        merge_conflict_module, "status_path_statuses", lambda _: [("UU", conflict)]
+    )
     monkeypatch.setattr(merge_conflict_module, "run_git", git)
 
     def resolve():
         return merge_conflict_module.resolve_merge_conflicts(
             root,
-            lambda: parameter,
+            lambda _: parameter,
+            target_commit="run",
+            source_commit="session",
             codex_exec=resolved_codex,
             purpose="test merge resolution",
             initial_conflicts=[conflict_relative],
         )
 
-    if not incidental.startswith("spec/"):
+    if incidental.startswith("."):
         with pytest.raises(CmocError, match="編集禁止"):
             resolve()
         assert not any(args[0] in {"add", "commit"} for args in commands)
@@ -2928,15 +2927,25 @@ def test_merge_resolution_checks_permissions_and_uses_structured_status(
     assert result["agent_report"] == agent_report
     assert result["call_log"] == str(root / "call.json")
     assert result["incidental_paths"] == [incidental]
-    # 初期競合は報告対象外なので snapshot 用には読まず、marker 検査は実行する。
-    assert reads[conflict] == 0
+    assert result["calls"][0]["changed_paths"] == sorted(
+        [incidental, conflict_relative]
+    )
     assert any(args[0] == "add" for args in commands)
     assert any(args[0] == "commit" for args in commands)
 
 
-@pytest.mark.parametrize("automatic", [False, True], ids=["explicit", "automatic"])
+@pytest.mark.parametrize(
+    ("automatic", "git_conflict"),
+    [(False, True), (True, True), (True, False)],
+    ids=["explicit", "automatic", "automatic-inspection"],
+)
 def test_run_join_conflict_launch_uses_shared_settings(
-    join_after_preprocess, tmp_path, monkeypatch, nonpersistent_codex_ids, automatic
+    join_after_preprocess,
+    tmp_path,
+    monkeypatch,
+    nonpersistent_codex_ids,
+    automatic,
+    git_conflict,
 ):
     """自動・明示 join で、保存した共有設定を競合解消の argv まで渡す。"""
     root, _, state_path = join_after_preprocess
@@ -2961,12 +2970,20 @@ def test_run_join_conflict_launch_uses_shared_settings(
     commit_work_unit(root, "configure shared editing")
 
     def conflict(worktree):
-        (worktree / "README.md").write_text("run change\n")
-        (root / "README.md").write_text("session change\n")
+        if git_conflict:
+            (worktree / "README.md").write_text("run change\n")
+            (root / "README.md").write_text("session change\n")
+        (root / "spec").mkdir(exist_ok=True)
+        (root / "spec/session.md").write_text("# [SPC-000077] Session\n")
         commit_work_unit(root, "concurrent session change")
+
+    def new_item(worktree):
+        (worktree / "spec").mkdir(exist_ok=True)
+        (worktree / "spec/run.md").write_text("# [SPC-000077] Run\n")
 
     if not automatic:
         context = _prepare_run(join_after_preprocess)
+        new_item(context.run_worktree)
         conflict(context.run_worktree)
         commit_work_unit(context.run_worktree, "run change")
 
@@ -2977,17 +2994,36 @@ def test_run_join_conflict_launch_uses_shared_settings(
                 "problems": [],
             }
         elif automatic and index == 2:
-            return
+            new_item(Path(call["cwd"]))
         elif automatic and index == 3:
             conflict(Path(call["cwd"]))
         else:
             run_worktree = Path(call["cwd"])
             assert run_worktree != root
-            (run_worktree / "README.md").write_text("session change\nrun change\n")
+            if git_conflict and index == (4 if automatic else 1):
+                assert "統合結果の検査で見つかった問題" not in call["prompt"]
+                assert merge_conflict_module.unmerged_paths(run_worktree) == [
+                    "README.md"
+                ]
+                (run_worktree / "README.md").write_text("session change\nrun change\n")
+            else:
+                assert "duplicate [SPC-000077]" in call["prompt"]
+                assert not merge_conflict_module.unmerged_paths(run_worktree)
+                (run_worktree / "spec/run.md").write_text("# [SPC-000078] Run\n")
 
     completed = '{"type":"turn.completed"}\n'
     edited = (0, completed, json.dumps({"status": "completed", "report": "変更完了"}))
     replies = [(0, completed, "validated"), edited, edited] if automatic else []
+    if git_conflict:
+        replies.append(
+            (
+                0,
+                completed,
+                json.dumps(
+                    {"status": "resolved", "report": "本文を統合。検証は未実施。"}
+                ),
+            )
+        )
     replies.append(
         (
             0,
@@ -3005,8 +3041,20 @@ def test_run_join_conflict_launch_uses_shared_settings(
         preprocess.assert_called_once_with(root)
     else:
         preprocess.assert_not_called()
-    assert len(calls) == (4 if automatic else 1)
-    assert (root / "README.md").read_text() == "session change\nrun change\n"
+    assert len(calls) == (4 if automatic else 1) + git_conflict
+    report = terminal_primary_report(result).read_text()
+    assert "duplicate [SPC-000077]" in report and "両側の変更を統合しました。" in report
+    assert (root / "spec/run.md").read_text() == "# [SPC-000078] Run\n"
+    if git_conflict:
+        assert "本文を統合。検証は未実施。" in report
+        assert (root / "README.md").read_text() == "session change\nrun change\n"
+        first, second = calls[-2:]
+        assert first["cwd"] == second["cwd"]
+        assert (
+            first["prompt"].split("# place holder definition")[1]
+            == second["prompt"].split("# place holder definition")[1]
+        )
+        assert "resume" not in second["argv"]
     assert _state(state_path)["run"]["state"] == "ready"
     call = calls[-1]
     assert codex_arg_value(call["argv"], "--model") == "shared-model"
@@ -3081,10 +3129,20 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
     assert run_git(context.run_worktree, "status", "--porcelain").stdout == ""
     assert not (context.run_worktree / "src" / "incidental.py").exists()
 
+    [patch] = (root / ".cmoc/gu/join").glob("*/changes.patch")
+    assert str(patch) in failed_report
+    metadata = json.loads(patch.with_name("proposal.json").read_text())
+    assert metadata["target_commit"] == run_head
+    assert metadata["source_commit"] == session_head
+    assert metadata["paths"] == ["src/incidental.py"]
+    assert metadata["calls"][0]["resolution_status"] == "unresolved"
+    assert "README.md" not in patch.read_text()
+    run_git(context.run_worktree, "apply", "--check", str(patch))
+
     # 保持された run の競合を再び解消し、成功時の cwd・commit 参照も確かめる。
     def resolved_codex(parameter: AgentCallParameter, **_kwargs: object) -> object:
         calls.append(parameter)
-        assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
+        assert parameter.file_access_mode == FileAccessMode.JOIN_CONFLICT_RESOLUTION
         assert parameter.agent_call_cwd == context.run_worktree
         assert run_head in parameter.prompt
         assert session_head in parameter.prompt
@@ -3107,6 +3165,7 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
     assert (root / "src" / "related.py").read_text() == "value = 1\n"
     assert _state(state_path)["run"]["state"] == "ready"
     assert "src/related.py" in terminal_primary_report(result).read_text()
+    assert patch.is_file()
 
 
 def test_run_join_keeps_completed_merge_when_final_report_update_fails(
@@ -5373,7 +5432,7 @@ def test_apply_rejects_cross_role_edits_before_each_commit(
     "case", ["duplicate", "dangling", "existing", "conflict", "move", "unchanged_move"]
 )
 def test_join_validates_automatic_merges_and_human_owned_conflicts(
-    join_after_preprocess, monkeypatch, case
+    join_after_preprocess, monkeypatch, case, tmp_path, nonpersistent_codex_ids
 ):
     """Git が自動統合した文書・移動と人間所有の競合を取り込み前に検査する。"""
     root, _, state_path = join_after_preprocess
@@ -5417,17 +5476,59 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
             (worktree / "result.txt").write_text("independent edit\n")
     left = commit_work_unit(worktree, "run edits")
     right = commit_work_unit(root, "session edits")
-    codex = Mock(side_effect=AssertionError("unexpected merge agent"))
-    monkeypatch.setattr(merge_conflict_module, "run_codex_exec", codex)
+    setup_codex_home(tmp_path, monkeypatch)
+
+    def repair(index, call):
+        assert index == 1 and Path(call["cwd"]) == worktree
+        prompt = call["prompt"]
+        assert f"- {{{{source_commit}}}} = {right}" in prompt
+        assert f"- {{{{target_commit}}}} = {left}" in prompt
+        assert "# file access policy (join_conflict_resolution)" in prompt
+        if case == "conflict":
+            assert "統合結果の検査で見つかった問題" not in prompt
+            assert "decision/a.md" not in prompt
+            (worktree / "decision/a.md").write_text(
+                "# [DEC-000001] human format edit\n"
+            )
+        else:
+            assert expected in prompt.split("# 統合結果の検査で見つかった問題")[1]
+            assert not merge_conflict_module.unmerged_paths(worktree)
+            if case == "duplicate":
+                assert "spec/right.md:1" in prompt and "spec/left.md:1" in prompt
+                (worktree / "spec/left.md").write_text("# [SPC-000004] Left\n")
+            elif case == "move":
+                (worktree / "reference/moved.md").write_text(original)
+                (worktree / "spec").mkdir(exist_ok=True)
+                (worktree / "spec/related.md").write_text("other side\n")
+
+    response = {
+        "status": "unresolved" if case == "dangling" else "resolved",
+        "report": "参照意図が不明" if case == "dangling" else "確定分を統合",
+    }
+    calls = script_codex_calls(
+        monkeypatch,
+        [(0, '{"type":"turn.completed"}\n', json.dumps(response))] if expected else [],
+        on_call=repair,
+    )
     result = runner.invoke(app, ["run", "join"], catch_exceptions=False)
-    codex.assert_not_called()
-    if not expected:
+    assert len(calls) == bool(expected), result.output
+    report = terminal_primary_report(result).read_text()
+    if expected:
+        assert expected in report and response["report"] in report
+    if case != "dangling":
         assert result.exit_code == 0, result.output
         assert _state(state_path)["run"]["state"] == "ready"
+        if case == "duplicate":
+            assert "[SPC-000004]" in (root / "spec/left.md").read_text()
+            assert "[SPC-000002]" in (root / "spec/right.md").read_text()
+        elif case == "move":
+            assert (root / "reference/moved.md").read_text() == original
+            assert (root / "spec/related.md").read_text() == "other side\n"
+        elif case == "conflict":
+            assert "human format edit" in (root / "decision/a.md").read_text()
         return
     assert result.exit_code == 1, result.output
-    report = terminal_primary_report(result).read_text()
-    assert expected in report
+    assert "changes.patch" not in report
     assert _state(state_path)["run"]["state"] == "error"
     for path, original_head in ((root, right), (worktree, left)):
         assert run_git(path, "rev-parse", "HEAD").stdout.strip() == original_head

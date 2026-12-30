@@ -235,9 +235,9 @@ def _build_output_correction_prompt(
         [
             "# Structured Output の出力補正",
             "",
-            "直前の Structured Output は、初回 prompt で宣言済みの機械的検証に合格しませんでした。",
-            "作業成果物を変更せず、初回と同じ schema に従う完全な置換出力を返してください。",
-            "差分、patch、または不合格出力の一部分だけを返してはいけません。",
+            "直前の Structured Output は、初回 prompt で宣言済みの機械的検証に合格しなかった。",
+            "作業成果物を変更せず、初回と同じ schema に従う完全な置換出力を返すこと。",
+            "差分、patch、または不合格出力の一部分だけを返してはいけない。",
             "",
             "## 検証エラー",
             "",

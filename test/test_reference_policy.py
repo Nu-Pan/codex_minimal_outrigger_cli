@@ -294,10 +294,12 @@ def test_request_builders_select_reference_policy_and_decision_validation(
     edits_spec = request.file_access_mode in {
         FileAccessMode.SPEC_WRITE,
         FileAccessMode.SPEC_AND_REALIZATION_WRITE,
+        FileAccessMode.JOIN_CONFLICT_RESOLUTION,
     }
     edits_realization = request.file_access_mode in {
         FileAccessMode.REALIZATION_WRITE,
         FileAccessMode.SPEC_AND_REALIZATION_WRITE,
+        FileAccessMode.JOIN_CONFLICT_RESOLUTION,
     }
     policies = {
         "# reference integrity policy": "reference integrity" in reference_policies,

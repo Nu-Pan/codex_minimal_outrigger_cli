@@ -60,7 +60,7 @@ class SessionJoinRecord(MergeRecord):
             "conflict_resolution_result": (
                 "confirmed" if resolution.get("verified_commit") else "not_confirmed"
             )
-            if resolution.get("initial_conflicts")
+            if resolution.get("initial_conflicts") or resolution.get("calls")
             else None,
             "conflict_agent_report": resolution.get("agent_report"),
             "conflict_incidental_paths": resolution.get("incidental_paths", []),

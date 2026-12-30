@@ -5,7 +5,6 @@
 """
 
 import json
-import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -24,6 +23,7 @@ from .runtime_primary_report_render import (
     execution_step_lines,
     observation_count_notice,
     related_log_lines,
+    resolution_lines,
 )
 from .runtime_primary_report_specs import TerminalClassification
 from .runtime_report_markdown import (
@@ -199,7 +199,11 @@ def write_lifecycle_report(
         ("generated_at", generated_at),
     ]
     # detail の YAML 表現は実行情報と本文で共有する。
-    detail_fields = [f"{name}: {yaml_scalar(value)}" for name, value in details.items()]
+    detail_fields = [
+        f"{name}: {yaml_scalar(value)}"
+        for name, value in details.items()
+        if name != "conflict_resolution"
+    ]
     fields.extend(details.items())
     pending = (
         operation == "join"
@@ -222,17 +226,11 @@ def write_lifecycle_report(
     related_logs = (
         related_log_lines(logger) if logger is not None else ["- unavailable"]
     )
-    resolution = details.get("conflict_resolution")
-    if operation == "join":
-        serialized = json.dumps(
-            resolution or {"agent_status": "not_needed"}, ensure_ascii=False, indent=2
-        )
-        fence = "`" * max(
-            3, 1 + max((len(run) for run in re.findall(r"`+", serialized)), default=0)
-        )
-        resolution_lines = ["## Conflict resolution", fence + "json", serialized, fence]
-    else:
-        resolution_lines = []
+    resolution_details = (
+        resolution_lines(details.get("conflict_resolution"))
+        if operation == "join"
+        else []
+    )
     attention = [*warnings, *([str(details["error"])] if details.get("error") else [])]
     if details.get("cleanup") != "completed":
         attention.append(f"cleanup: {details.get('cleanup', '未確認')}")
@@ -279,7 +277,7 @@ def write_lifecycle_report(
                 *([f"- {field}" for field in detail_fields] or ["- none"]),
                 "## Warnings",
                 *([f"- {warning}" for warning in warnings] or ["- none"]),
-                *resolution_lines,
+                *resolution_details,
                 "## Execution stages",
                 *execution,
                 "## Related logs",

@@ -37,6 +37,7 @@ from reference.request_builder.tui.build_request import build_tui_request
 import commons.runtime_cli as runtime_cli
 import commons.runtime_codex_exec as exec_module
 import commons.runtime_codex_tui as tui_module
+import commons.runtime_editor_input_handoff_mcp as handoff_mcp
 import commons.runtime_logging as logging_module
 import commons.runtime_tui_input as tui_input
 import commons.runtime_windows_toast as toast_module
@@ -46,7 +47,10 @@ from commons.runtime_codex_recovery import install_recovery_interruption
 from commons.runtime_codex_session import CodexSessionLease
 from commons.runtime_config import write_config
 from commons.runtime_editor_input_handoff import start_editor_input_handoff
-from commons.runtime_editor_input_handoff_protocol import EDITOR_INPUT_SOURCE_ENV
+from commons.runtime_editor_input_handoff_protocol import (
+    EDITOR_INPUT_REPOSITORY_ENV,
+    EDITOR_INPUT_SOURCE_ENV,
+)
 from commons.runtime_errors import CmocError, TuiStartupCancelled
 from commons.runtime_logging import (
     SubcommandLogger,
@@ -1272,7 +1276,7 @@ def test_tui_process_waits_with_inherited_output_and_records_exit(
 @pytest.mark.parametrize(
     ("instruction", "validation"),
     [
-        ("変更案を相談したい。編集はしないでください。", "unused"),
+        ("自分の変更案です。引用「自分です。」は編集しないでください。", "unused"),
         ("決定が分かりにくい。", "violations"),
         ("編集の要否も方法も任せるので、必要なら決定を直してください。", "error"),
     ],
@@ -1282,6 +1286,7 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
     tmp_path,
     monkeypatch,
     feedback_without_transport,
+    handoff_source,
     instruction,
     validation,
 ):
@@ -1298,11 +1303,37 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
         '[mcp_servers.cmoc_decision_validation]\ncommand = "external"\n'
     )
     monkeypatch.setattr(runtime_cli, "run_doctor_preprocess", lambda _: None)
-    monkeypatch.setattr(
-        tui_input,
-        "edit_prompt_editor_input",
-        lambda _, path, guide: path.write_text(f"  {instruction}\n"),
-    )
+
+    def edit(repository, path, skeleton):
+        nonlocal instruction
+        if validation != "violations":
+            path.write_text(f"  {instruction}\n")
+            return
+        # 実際のガイドを読み、直接入力と同じ確定手順を通す。
+        monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(repository))
+        with closing(start_editor_input_handoff(repository, path, skeleton)) as target:
+            guide = handoff_mcp._get_handoff_guide({"target_id": target.target_id})
+            assert guide["status"] == "ok"
+            assert "依頼を作成すること" in guide["guide_text"]
+            assert "依頼本文の入力欄である" in guide["guide_text"]
+            values = handoff_input(target.target_id, instruction)
+            for name in (
+                "goal",
+                "instructions",
+                "background",
+                "decisions",
+                "open_questions",
+            ):
+                values[name] += f" 自分の{name}です。引用「自分で確認してください。」"
+            assert handoff_mcp._submit(values)["status"] == "accepted"
+            instruction = path.read_text().strip()
+            assert "送り元からの申し送りである。" in instruction
+            assert "本文として扱うこと。" in instruction
+            for name, value in values.items():
+                if name not in {"target_id", "references"}:
+                    assert f"```markdown\n{value}\n```" in instruction
+
+    monkeypatch.setattr(tui_input, "edit_prompt_editor_input", edit)
     records = []
 
     def observe(call):
@@ -1348,8 +1379,21 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
         in prompt
     )
     assert "最初からでも、相談の途中からでも" in prompt
-    assert "要否や方法も任された場合は自分で判断" in prompt
-    assert "案の事前承認を一律に求めない" in prompt
+    assert (
+        "要否や方法も任された場合は、案の事前承認を一律に求めず、あなたの判断で進めること"
+        in prompt
+    )
+    assert "決定についての相談に答えること。" in prompt
+    assert "あなたへの依頼として実行してはいけない" in prompt
+    assert "送り元であるあなた自身に適用" in prompt
+    assert "エージェントが要求を具体化した仕様" in prompt
+    assert "ツールや他のエージェントに作業を依頼" in prompt
+    assert "依頼本文の一部として扱うこと。" in prompt
+    assert f"markdown\n{instruction}\n" in prompt
+    fixed = prompt.replace(instruction, "")
+    assert not any(
+        word in fixed for word in ("自分", "ください", "下さい", "です。", "ます。")
+    )
     assert "realization は読み書き禁止" in prompt
     assert "実装の現状や不具合の有無を断定しない" in prompt
     assert (

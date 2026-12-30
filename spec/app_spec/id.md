@@ -49,7 +49,7 @@
 
 decision・spec の項目 ID には文書の識別と参照の規則 [DEC-000001] を使い、共通 ID の通番・日時や発行手順を適用しない。GitHub Flavored Markdown の見出し先頭の ID を区分全体で照合し、改題やファイル間の移動でも同じ項目の正しい一意な ID を保つ。コード例を定義や参照に数えない。
 
-形式検証 MCP [SPC-000411] は decision 内の定義と参照を調べる。join の統合結果の検査 [SPC-000260] では decision と spec の両方を照合する。
+形式検証 MCP [SPC-000411] は decision 内の定義と参照を調べる。join の統合結果の検査 [SPC-000647] では decision と spec の両方を照合する。両側で別々に新設した項目の ID が重複したときの採番と参照の修正は、統合の判断基準 [SPC-000259] に従う。
 
 Codex が返す session ID、Git commit ID、hash から決定する issue ID、および event から決定する machine observation ID は、それぞれの生成契約に従う。共通 ID に置き換えない。
 

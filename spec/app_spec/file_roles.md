@@ -6,7 +6,9 @@
 
 人間は decision・reference を管理し [DEC-000030]、採用する要求を決める [DEC-000000]。要求は decision に自然言語で書き [DEC-000115]、必要な詳細を reference に委ねる [DEC-000031]。cmoc 自身の decision のファイル構成 [DEC-000057] は他のリポジトリには求めない。
 
-人間は直接編集するほか、`decision assist` で decision・reference の編集 [SPC-000329] を任せられる。`decision apply` での decision の編集は決定内容を保つ形式修正 [DEC-000003] に限る。エージェントは人間が固定した要求に従って spec を作成・更新する。spec に条件を明記しても、エージェントが補った判断が人間の決定に変わることはない。
+人間は直接編集するほか、`decision assist` で decision・reference の編集 [SPC-000329] を任せられる。`decision apply` の本命処理での decision の編集は決定内容を保つ形式修正 [DEC-000003] に限る。run・session の join [DEC-000009] では、エージェントは各 branch で確定済みの変更を統合するためにだけ decision・reference を編集できる。要求の採否に関わる場合は統合の判断基準 [SPC-000259] に従う。
+
+エージェントは人間が固定した要求に従って spec を作成・更新する。spec に条件を明記しても、エージェントが補った判断が人間の決定に変わることはない。
 
 spec には、実装差を許す範囲と、実装・テストが満たすべき条件を示す。現行の spec は、エージェントが後で見直せる条件も含めて realization に適用する [SPC-000269]。
 

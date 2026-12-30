@@ -114,7 +114,7 @@ workload または join の停止失敗後は、書き込み得る process の�
 
 - 検査範囲は `run.fork_commit`（`{{cmoc-run-fork-commit}}`）から、run の取り込みと後処理 [SPC-000350] が定める統合前 run HEAD までとする。active workload の想定内差分だけを許可する。
 - 通常モードでは、この範囲の想定外差分を report して join を中止する。
-- `--force-resolve` は、この範囲の想定外差分だけを run 上で revert して続行する。元の commit は書き換えず、取消を後続の commit として確定し、session の変更を run に統合する前に処理を終える。通常の競合解消にこの option を要求しない。指定しても統合結果の検査 [SPC-000260] や編集制限を緩めない。
+- `--force-resolve` は、この範囲の想定外差分だけを run 上で revert して続行する。元の commit は書き換えず、取消を後続の commit として確定し、session の変更を run に統合する前に処理を終える。競合や不整合の解消にこの option を要求しない。指定しても統合結果の検査 [SPC-000647] や編集制限を緩めない。
 - run 開始後の session branch の commit 済み変更は、decision・reference・spec・realization の区分で制限せず統合対象とする。session 由来の変更を workload の想定外差分として拒否・revert してはいけない。
 
 この検査は元の workload の成果物に対する検査である。再試行でも保存した統合前 run HEAD を用い、session の統合、競合解消、または refactor state 同期を含む準備後の HEAD を終点にしない。取り込み済みの復旧では、この検査を再適用しない。
@@ -142,7 +142,7 @@ workload または join の停止失敗後は、書き込み得る process の�
 1. 既存の復旧情報を照合し、取り込み済みなら準備を繰り返さず後処理へ進む。未取り込みなら残る準備を安全に復旧する。
 2. 元の確定済み成果を統合前 run HEAD として記録する。join 前の doctor が run に管理更新を加える場合も、その更新より先に記録し、再試行では前回の統合前 run HEAD を保持する。
 3. doctor の共通前処理 [SPC-000124] と事前条件を検査し、対象 run と今回の開始時の state を確定する。基準 session HEAD を記録し、run の差分検査 [SPC-000349] と必要な `--force-resolve` の取消を終える。doctor の同期境界は、編集 run の join 時の同期 [SPC-000145] に従う。
-4. 共通処理で session を run へ統合し、競合の有無を問わず統合結果の検査 [SPC-000260] と refactor state の同期を完了する。準備完了 run HEAD とその検査結果を保存する。
+4. 共通処理で session を run へ統合し、競合の有無を問わず統合結果の検査・再検査 [SPC-000647] と refactor state の同期を完了する。準備完了 run HEAD とその検査結果を保存する。
 
 #### [SPC-000352] session への取り込み
 
@@ -163,9 +163,9 @@ refactor state の同期保証は、取り込み成立時の tree に対する�
 
 判断基準、agent と cmoc の責務、受理、および報告は、join の競合解消 [SPC-000253] に従う。
 
-競合解消 agent は、session を source、run を target とする準備中の run worktree で作業する。decision・reference を読み取り専用で参照し、spec file と realization file を統合に必要な範囲で編集する。元の workload の commit や feedback の issue commit を書き換えず、進行中の merge 結果へ調整を加える。refactor state の競合解消と同期は cmoc が担当する。
+自動・明示 join ともに、session を source、run を target とする準備中の run worktree で、Git の競合や統合結果の検査で見つかった不整合を解消する。decision・reference の確定済み変更を含む編集範囲は、統合の判断基準 [SPC-000259] に従う。元の workload の commit や feedback の issue commit を書き換えず、統合結果へ調整を加える。refactor state の競合解消と同期は cmoc が担当する。
 
-run 固有の入力対応は、`build_run_join_conflict_resolution_request` [DEC-000022] に従う。この builder は join の競合解消 [SPC-000253] で定める共通 request builder を呼び出す。すべての自動 join と明示 join で同じ call を使用する。feedback の封印後の入力・調整範囲は、feedback の自動 join と確定 [SPC-000392] に従う。
+run 固有の入力には `build_run_join_conflict_resolution_request` [DEC-000022] を使う。検査結果を含む共通 request builder への入力と呼び出し [SPC-000262] は全 workload で共通とする。feedback の封印後の入力・調整範囲は、封印後のマージ調整 [SPC-000393] に従う。
 
 ### [SPC-000355] join の失敗と復旧
 
@@ -254,7 +254,7 @@ workload、明示 join、および abandon の report から、run kind、branch
 
 元の workload の成果と準備による変更を区別する。確定できない値は `null` とし、未実行・失敗・完了・以前の完了結果の再利用を区別する。複数の役割を持つ同じ commit は一度掲載して役割を対応付ける。記録の具体的な field 名や保存形式は固定しない。
 
-競合解消 call の回答原文と cmoc が観測した付随編集・処理結果は、競合解消の受理と報告 [SPC-000261] に従って記録する。競合解消を行わなかった場合は、その旨を示す。
+各回の回答原文、付随編集、検査結果、未解消事項と差分案の所在を含む解消の記録は、競合解消の受理と報告 [SPC-000261] に従う。競合解消を行わなかった場合は、その旨を示す。
 
 ### [SPC-000365] workload の report
 

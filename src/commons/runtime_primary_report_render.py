@@ -17,6 +17,7 @@ from .runtime_logging import SubcommandLogger, current_subcommand_logger
 from .runtime_primary_report_specs import PrimaryReportSpec, TerminalClassification
 from .runtime_report_markdown import (
     ReportSummary,
+    fenced_text,
     inline_code,
     markdown_sections,
     render_report_document,
@@ -195,11 +196,36 @@ def join_result_lines(fields: dict[str, object]) -> list[str]:
         "merge_rollback",
         "failure_stage",
         "remaining_resources",
-        "conflict_resolution",
     )
     return [
         "## Join と終了処理",
         *(f"- {name}: {inline_code(_inline_text(fields.get(name)))}" for name in names),
+        # 明示 join の個別 report には既に同じ詳細がある。
+        *(
+            []
+            if fields.get("operation") == "join"
+            else resolution_lines(fields.get("conflict_resolution"))
+        ),
+    ]
+
+
+def resolution_lines(resolution: object) -> list[str]:
+    """各回の検査と回答を原文のまま追えるように、両 join の記録を共通表示する。"""
+    # 改行やコードフェンスを含む診断も Markdown の別セクションとして解釈させない。
+    if not resolution:
+        return []
+    proposal = (
+        resolution.get("proposal_status") if isinstance(resolution, dict) else None
+    )
+    notices = {
+        "saved": "独立した変更の差分案を保存しました。未取り込みです。利用前に各回の回答と検査結果を確認してください。",
+        "none": "再利用できる独立した差分はありません。",
+        "failed": "差分案の保存を確認できず、作業ツリーの復旧が未完了です。",
+    }
+    return [
+        "## Conflict resolution",
+        *([notices[proposal]] if proposal in notices else []),
+        *fenced_text(_render_structured_value(resolution)).split("\n"),
     ]
 
 
@@ -369,11 +395,15 @@ def _render_structured_value(value: Any) -> str:
         kind, current, depth = pending.pop()
         if kind == "text":
             fragments.append(current)
-        elif isinstance(current, (_JsonObjectPairs, list)):
+        elif isinstance(current, (_JsonObjectPairs, dict, list)):
             entries: list[Any]
-            if isinstance(current, _JsonObjectPairs):
+            if isinstance(current, (_JsonObjectPairs, dict)):
                 is_object = True
-                entries = current.entries
+                entries = (
+                    list(current.items())
+                    if isinstance(current, dict)
+                    else current.entries
+                )
                 opening, closing = "{", "}"
             else:
                 is_object = False
@@ -860,6 +890,7 @@ def _session_join_body(
         *agent_lines,
         "### 付随編集",
         *incidental_lines,
+        *resolution_lines(fields.get("conflict_resolution")),
         "## state 遷移",
         f"- session state: `{state_before}` -> `{state_after}`",
         "- state 更新: "

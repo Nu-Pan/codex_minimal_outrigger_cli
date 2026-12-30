@@ -18,4 +18,5 @@ def test_file_access_mode_values_are_json_ready() -> None:
     )
     assert FileAccessMode.DECISION_WRITE.value == "decision_write"
     assert FileAccessMode.REALIZATION_WRITE.value == "realization_write"
+    assert FileAccessMode.JOIN_CONFLICT_RESOLUTION.value == "join_conflict_resolution"
     assert FileAccessMode.SPEC_WRITE.value == "spec_write"

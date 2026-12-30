@@ -4,14 +4,13 @@ import json
 import os
 import tempfile
 from abc import ABC, abstractmethod
-from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from reference.request_builder.basic import AgentCallParameter
 
-from .runtime_errors import CmocError
+from .runtime_errors import CmocError, error_detail
 from .runtime_git import (
     current_branch,
     head_commit,
@@ -19,9 +18,7 @@ from .runtime_git import (
     require_clean_worktree,
     run_git,
 )
-from .runtime_merge_conflict import check_staged_merge, resolve_merge_conflicts
-from .runtime_merge_validation import check_merge_roles, check_merged_documents
-from .runtime_paths import refactor_state_path
+from .runtime_merge_conflict import resolve_merge_conflicts, unmerged_paths
 from .runtime_primary_report import update_primary_report_fields
 from .runtime_refactor import merge_refactor_states
 from .runtime_results import CodexExecCallable
@@ -170,6 +167,24 @@ def rollback_join_preparation(record: MergeRecord) -> None:
         return
     context = record.endpoints
     stop_tracked_codex_children(context.repo, context.session_id)
+    if record.resolution.get("ownership_error"):
+        raise CmocError(
+            "解消中に Git の状態が変わり、準備変更の帰属を確認できません。",
+            [
+                "作業ツリーと index の差分を退避し、両 HEAD と merge の状態を確認してください。"
+            ],
+            f"{context.source_worktree}: {record.resolution['ownership_error']}",
+        )
+    if record.resolution.get("proposal_status") in {"pending", "failed"}:
+        raise CmocError(
+            "未解消の差分案を保存できず、準備の復旧が未完了です。",
+            [
+                "作業ツリーの部分成果を退避し、保存先と未完了の merge を確認してください。"
+            ],
+            f"{context.source_worktree}: {record.resolution.get('remaining_paths')}\n"
+            f"{record.resolution.get('proposal_error', '保存未確認')}\n"
+            "残存差分を退避し、準備前の成果と照合して復旧してください。",
+        )
     source, target = context.source_worktree, context.target_worktree
     # 同じ worktree を使う session join では、取り込み中の home から戻る。
     if current_branch(target) == context.target_branch:
@@ -231,9 +246,16 @@ def rollback_join_preparation(record: MergeRecord) -> None:
     update_primary_report_fields(merge_rollback="completed", process_stop="confirmed")
 
 
+class _JoinRequestBuilder(Protocol):
+    # 両 join の引数名が異なる三つの入力と、検査結果の共通キーワードを区別する。
+    def __call__(
+        self, target: str, source: str, root: Path, /, *, integration_issues: str
+    ) -> AgentCallParameter: ...
+
+
 def prepare_and_import(
     record: MergeRecord,
-    build_request: Callable[[str, str, Path], AgentCallParameter],
+    build_request: _JoinRequestBuilder,
     *,
     warnings: list[str],
     codex_exec: CodexExecCallable | None = None,
@@ -267,48 +289,57 @@ def prepare_and_import(
         merge = run_git(
             ["merge", "--ff", "--no-commit", "--no-edit", baseline], source, check=False
         )
-        check_merge_roles(
-            source,
-            source_head,
-            baseline,
-            refactor_state_path(source).relative_to(source).as_posix(),
-        )
-        record.resolution = {"agent_status": "not_needed", "initial_conflicts": []}
-        if merge.returncode != 0:
-            write_run_process_id(context.repo, context.session_id, os.getpid())
+        record.resolution = {
+            "agent_status": "not_needed",
+            "initial_conflicts": [],
+            "target_commit": source_head,
+            "source_commit": baseline,
+        }
+        conflicts = unmerged_paths(source) if merge.returncode else []
+        if merge.returncode and not conflicts:
+            raise CmocError(
+                "merge 失敗時の競合 path を特定できません。", [], merge.stderr
+            )
+        # fast-forward と no-op は片側の tree そのもので、準備 commit を必要としない。
+        if (
+            conflicts
+            or run_git(
+                ["rev-parse", "--verify", "-q", "MERGE_HEAD"], source, check=False
+            ).returncode
+            == 0
+        ):
+
+            def request(diagnostics: str) -> AgentCallParameter:
+                # Git の自動統合だけで検査に合格したときは agent を起動しない。
+                write_run_process_id(context.repo, context.session_id, os.getpid())
+                return build_request(
+                    source_head, baseline, source, integration_issues=diagnostics
+                )
 
             def stop_writers() -> None:
+                # 機械検査前に、その回の書き込み得る process を停止する。
                 warnings.extend(
                     stop_tracked_codex_children(context.repo, context.session_id) or []
                 )
 
             def save_resolution(result: dict[str, Any]) -> None:
+                # 検査・再依頼の途中経過も停止後の復旧記録へ反映する。
                 record.resolution = dict(result)
                 record.save()
 
             with run_process_tracking(context.repo, context.session_id):
                 resolve_merge_conflicts(
                     source,
-                    lambda: build_request(source_head, baseline, source),
+                    request,
+                    target_commit=source_head,
+                    source_commit=baseline,
+                    initial_conflicts=conflicts,
                     codex_exec=codex_exec,
                     purpose="join conflict resolution",
                     before_commit=stop_writers,
                     record_result=save_resolution,
                     sync_managed_entries=False,
-                    verify_documents=lambda: check_merged_documents(
-                        source, source_head, baseline
-                    ),
                 )
-        elif (
-            run_git(
-                ["rev-parse", "--verify", "-q", "MERGE_HEAD"], source, check=False
-            ).returncode
-            == 0
-        ):
-            # fast-forward と no-op では片側の検証済み tree 自体が結果となる。
-            check_staged_merge(source)
-            check_merged_documents(source, source_head, baseline)
-            run_git(["commit", "--no-edit"], source)
         merged_head = require_preparation_ownership(record)
         record.resolution["verified_commit"] = merged_head
         record.owned_source_head = merged_head
@@ -363,10 +394,10 @@ def prepare_and_import(
             rollback_join_preparation(record)
         except BaseException as recovery_error:
             update_primary_report_fields(
-                merge_rollback="failed", rollback_error=repr(recovery_error)
+                merge_rollback="failed", rollback_error=error_detail(recovery_error)
             )
             raise CmocError(
-                "join の準備を復旧できませんでした。", [], repr(recovery_error)
+                "join の準備を復旧できませんでした。", [], error_detail(recovery_error)
             ) from exc
         raise
 

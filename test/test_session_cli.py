@@ -32,6 +32,7 @@ from _cli_support import (
     seed_search_config,
     terminal_primary_report,
 )
+from _codex_support import script_codex_calls, setup_codex_home
 from _git_support import (
     RUN_ID,
     SESSION_BRANCH,
@@ -46,6 +47,7 @@ import commons.runtime_cli as runtime_cli
 import commons.runtime_doctor as doctor_module
 import commons.runtime_join as merge_module
 import commons.runtime_merge_conflict as merge_conflict_module
+import commons.runtime_merge_validation as merge_validation
 import commons.runtime_primary_report as primary_report_module
 import sub_commands.session.abandon as session_module
 import sub_commands.session.fork as session_fork_module
@@ -1020,7 +1022,7 @@ def session_conflict_parameter(
     # linked worktree の結合は merges_conflict_and_incidental_changes に残す。
     parameter = AgentCallParameter(
         agent_call_kind="build_merge_conflict_resolution_request",
-        file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
+        file_access_mode=FileAccessMode.JOIN_CONFLICT_RESOLUTION,
         prompt="conflict resolution",
         structured_output_schema_path=None,
         agent_call_cwd=session_conflict_repository[0],
@@ -1031,7 +1033,10 @@ def session_conflict_parameter(
         session_join_module, "build_session_join_conflict_resolution_request", builder
     )
     yield parameter
-    builder.assert_called_once()
+    assert builder.call_args_list[0].kwargs == {"integration_issues": ""}
+    if builder.call_count > 1:
+        assert builder.call_count == 2
+        assert "src/added.py" in builder.call_args.kwargs["integration_issues"]
 
 
 @pytest.mark.parametrize(
@@ -1055,6 +1060,8 @@ def test_session_join_rolls_back_unresolved_preparation(
     deleted = related / "deleted.py"
     renamed = related / "renamed.py"
     moved = related / "moved.py"
+    replay = root.parent / "replay"
+    (replay / "spec").mkdir(parents=True)
     home_commit = run_git(root, "rev-parse", home_branch).stdout.strip()
     session_commit = run_git(root, "rev-parse", "HEAD").stdout.strip()
 
@@ -1067,11 +1074,18 @@ def test_session_join_rolls_back_unresolved_preparation(
     def fake_run_codex_exec(parameter: object, **kwargs: object) -> object:
         """両側の仕様を保持し、関連実装を整理する agent の結果を再現する。"""
         assert parameter is session_conflict_parameter
+        if added.exists():
+            assert not merge_conflict_module.unmerged_paths(root)
+            return FakeCodexResult()
+        (replay / "spec/spec.md").write_bytes(target.read_bytes())
+        shutil.copytree(related, replay / "src")
         target.write_text("home change\nsession change\n")
         modified.write_text("related implementation\n")
         deleted.unlink()
         renamed.rename(moved)
-        added.write_text("<<<<<<< HEAD\nhome\n=======\nsession\n>>>>>>> branch\n")
+        added.write_text(
+            "independent\n<<<<<<< HEAD\nhome\n=======\nsession\n>>>>>>> branch\n"
+        )
         return FakeCodexResult()
 
     monkeypatch.setattr(session_join_module, "run_codex_exec", fake_run_codex_exec)
@@ -1103,6 +1117,21 @@ def test_session_join_rolls_back_unresolved_preparation(
     assert agent_report in report
     assert "- conflict 解消用 agent call: `completed`" in report
     assert "- 機械検査後の merge 確定: `未確認`" in report
+
+    # 未解消部分を除き、解消依頼直前の状態から移動・削除も再現できる。
+    [patch] = (root / ".cmoc/gu/join").glob("*/changes.patch")
+    metadata = json.loads(patch.with_name("proposal.json").read_text())
+    assert metadata["source_commit"] == home_commit
+    assert metadata["target_commit"] == session_commit
+    assert [call["agent_report"] for call in metadata["calls"]] == [agent_report] * 2
+    assert str(patch) in report and ".cmoc" not in patch.read_text()
+    run_git(replay, "apply", str(patch))
+    assert (replay / "spec/spec.md").read_text() == "home change\nsession change\n"
+    assert (replay / "src/added.py").read_text() == "independent\n"
+    assert (replay / "src/modified.py").read_text() == "related implementation\n"
+    assert (replay / "src/moved.py").read_text() == "previous implementation\n"
+    assert not (replay / "src/deleted.py").exists()
+    assert not (replay / "src/renamed.py").exists()
 
 
 def test_session_join_merges_conflict_and_incidental_changes(
@@ -1169,7 +1198,7 @@ def test_session_join_merges_conflict_and_incidental_changes(
         assert set(kwargs) == {"root", "purpose"}
         assert kwargs["root"] == repository
         assert parameter.agent_call_cwd == root
-        assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
+        assert parameter.file_access_mode == FileAccessMode.JOIN_CONFLICT_RESOLUTION
         assert current_branch(root) == session_branch
         assert f"- {{{{repo-root}}}} = {repository}" in parameter.prompt
         assert f"- {{{{work-root}}}} = {root}" in parameter.prompt
@@ -1204,9 +1233,10 @@ def test_session_join_merges_conflict_and_incidental_changes(
         deleted.unlink()
         renamed.rename(moved)
         # 本文の解消・削除後も staging 前の実 index は未統合なので拒否する。
-        with pytest.raises(CmocError, match="unmerged path が残っています。") as error:
-            merge_conflict_module.check_staged_merge(root)
-        assert error.value.detail == "\n".join(sorted(initial_conflicts))
+        issues = merge_validation.check_staged_merge(root)
+        assert {
+            issue.paths[0] for issue in issues if issue.key[0] == "unmerged"
+        } == initial_conflicts
         return FakeCodexResult()
 
     monkeypatch.setattr(session_join_module, "run_codex_exec", fake_run_codex_exec)
@@ -1286,46 +1316,39 @@ def test_session_join_merges_conflict_and_incidental_changes(
 )
 def test_session_join_conflict_marker_detection(text: str, expected: bool) -> None:
     """未解決 marker block の検出は bare Markdown separator を許す。"""
-    assert merge_conflict_module._has_conflict_marker_block(text) is expected
+    assert bool(list(merge_validation.marker_ranges(text))) is expected
 
 
-def test_session_join_checks_staged_merge(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """通常 text だけを検査し、改行を含む付随 path の残存 marker を報告する。"""
+def test_session_join_checks_staged_merge(tmp_path: Path) -> None:
+    """改行を含む path でも、作業ツリーとは異なる index のマーカーを報告する。"""
+    init_repo(tmp_path)
+    deleted = tmp_path / "deleted.md"
+    deleted.write_text("<<<<<<< HEAD\n")
+    run_git(tmp_path, "add", "deleted.md")
+    run_git(tmp_path, "commit", "-m", "before")
+    deleted.unlink()
     (tmp_path / "directory.md").mkdir()
     (tmp_path / "binary.dat").write_bytes(b"<<<<<<< HEAD\n\xff")
     target = tmp_path / "target.md"
     target.write_text("<<<<<<< HEAD\n")
     (tmp_path / "link.md").symlink_to(target)
     (tmp_path / "plain.md").write_text("Title\n=======\ninline <<<<<<< HEAD\n")
-    staged = ["deleted.md", "directory.md", "binary.dat", "link.md", "plain.md"]
-
-    commands = []
-
-    def fake_git(args: list[str], _root: Path) -> cmoc_runtime.CommandResult:
-        commands.append(args)
-        assert args == ["diff", "--cached", "--name-status", "--no-renames", "-z"]
-        return cmoc_runtime.CommandResult(
-            0, "".join(f"M\0{path}\0" for path in staged), ""
-        )
-
-    monkeypatch.setattr(merge_conflict_module, "run_git", fake_git)
-    merge_conflict_module.check_staged_merge(tmp_path)
-    assert len(commands) == 1
+    run_git(
+        tmp_path, "add", "-A", "--", "deleted.md", "binary.dat", "plain.md", "link.md"
+    )
+    assert not merge_validation.check_staged_merge(tmp_path)
 
     relative = "src/line\nbreak.txt"
     marker = tmp_path / relative
     marker.parent.mkdir()
     marker.write_text("prefix\u2028<<<<<<< HEAD\nhome\n")
-    staged.append(relative)
-
-    with pytest.raises(CmocError, match="conflict marker が残っています。") as error:
-        merge_conflict_module.check_staged_merge(tmp_path)
-    assert error.value.detail == relative
-
-    staged.clear()
-    merge_conflict_module.check_staged_merge(tmp_path)
+    run_git(tmp_path, "add", relative)
+    marker.write_text("resolved\n")
+    [issue] = merge_validation.check_staged_merge(tmp_path)
+    assert "conflict marker が残っています。" in issue.detail
+    assert issue.paths == (relative,)
+    run_git(tmp_path, "add", relative)
+    assert not merge_validation.check_staged_merge(tmp_path)
 
 
 @pytest.mark.usefixtures("doctor_without_index_sync")
@@ -1741,3 +1764,228 @@ def test_session_join_rolls_back_prepared_and_uncommitted_import(
     assert current_branch(root) == home
     assert session_preprocess == [root, root]
     assert (root / "result.txt").read_text() == "session result\n"
+
+
+@pytest.mark.parametrize("outcome", ["resolved", "stalled", "cycle"])
+def test_session_join_rechecks_new_problems_against_original_heads(
+    session_completion_repository,
+    tmp_path,
+    monkeypatch,
+    nonpersistent_codex_ids,
+    outcome,
+):
+    """自動統合で重複した ID の修正後も、両 HEAD にない参照切れを検出する。"""
+    root, home = session_completion_repository
+    monkeypatch.chdir(root)
+    setup_codex_home(tmp_path, monkeypatch)
+    seed_search_config(root)
+    write_refactor_state(root, {})
+    doc = root / "spec/local.md"
+    item = "# [SPC-000001] session\n"
+    doc.write_text(item)
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-m", "session item")
+    session_commit = run_git(root, "rev-parse", "HEAD").stdout.strip()
+    run_git(root, "switch", home)
+    (root / "spec/other.md").write_text("# [SPC-000001] home\n")
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-m", "home item")
+    home_commit = run_git(root, "rev-parse", "HEAD").stdout.strip()
+    run_git(root, "switch", SESSION_BRANCH)
+
+    def repair(index, call):
+        assert Path(call["cwd"]) == root
+        assert not merge_conflict_module.unmerged_paths(root)
+        assert f"- {{{{source_commit}}}} = {home_commit}" in call["prompt"]
+        assert f"- {{{{target_commit}}}} = {session_commit}" in call["prompt"]
+        diagnostics = call["prompt"].split("# 統合結果の検査で見つかった問題")[1]
+        if index == 1:
+            assert "duplicate [SPC-000001]" in diagnostics
+            if outcome == "stalled":
+                doc.rename(doc.with_name("moved.md"))
+                (root / "spec/moved.md").write_text("\n" + item)
+            else:
+                doc.write_text("# [SPC-000002] session [DEC-000003]\n")
+            (root / "binary.dat").write_bytes(b"\0\xffnew")
+        else:
+            assert index == 2 and "duplicate" not in diagnostics
+            assert "[SPC-000002] -> missing [DEC-000003]" in diagnostics
+            doc.write_text(item if outcome == "cycle" else "# [SPC-000002] session\n")
+
+    count = 1 if outcome == "stalled" else 2
+    calls = script_codex_calls(
+        monkeypatch,
+        [
+            (
+                0,
+                '{"type":"turn.completed"}\n',
+                json.dumps({"status": "resolved", "report": f"修正 {i}"}),
+            )
+            for i in range(1, count + 1)
+        ],
+        on_call=repair,
+    )
+    result = runner.invoke(app, ["session", "join"], catch_exceptions=False)
+    assert len(calls) == count, result.output
+    report = terminal_primary_report(result).read_text()
+    assert all(f"修正 {i}" in report for i in range(1, count + 1))
+    assert "duplicate [SPC-000001]" in report
+    assert run_git(root, "status", "--porcelain").stdout == ""
+    if outcome == "resolved":
+        assert result.exit_code == 0, result.output
+        assert current_branch(root) == home
+        assert "機械検査後の merge 確定: `confirmed`" in report
+        assert doc.read_text() == "# [SPC-000002] session\n"
+        assert not (root / ".cmoc/gu/join").exists()
+    else:
+        assert result.exit_code == 1 and "進展がない" in report
+        assert current_branch(root) == SESSION_BRANCH
+        assert run_git(root, "rev-parse", home).stdout.strip() == home_commit
+        assert run_git(root, "rev-parse", "HEAD").stdout.strip() == session_commit
+        [patch] = (root / ".cmoc/gu/join").glob("*/changes.patch")
+        assert str(patch) in report
+        assert "spec/other.md" not in patch.read_text()
+        run_git(root, "apply", str(patch))
+        assert (root / "binary.dat").read_bytes() == b"\0\xffnew"
+
+
+def test_session_join_leaves_unowned_index_untouched(
+    session_conflict_repository, session_preprocess, monkeypatch
+):
+    """呼び出し中に別途 staging された差分を commit や準備の取消に含めない。"""
+    root, home = session_conflict_repository
+    baseline = run_git(root, "rev-parse", home).stdout
+
+    def index_changed(parameter, **kwargs):
+        (root / "external.txt").write_text("external\n")
+        run_git(root, "add", "external.txt")
+        return Mock(
+            output_json={"status": "resolved", "report": "完了"}, call_log_path=None
+        )
+
+    monkeypatch.setattr(session_join_module, "run_codex_exec", index_changed)
+    result = runner.invoke(app, ["session", "join"], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert "帰属を確認できません" in terminal_primary_report(result).read_text()
+    assert run_git(root, "rev-parse", home).stdout == baseline
+    assert run_git(root, "show", ":external.txt").stdout == "external\n"
+    assert merge_conflict_module.unmerged_paths(root) == ["spec/spec.md"]
+
+
+def test_session_join_preserves_partial_work_on_proposal_failure(
+    session_conflict_repository, session_preprocess, monkeypatch
+):
+    """差分案を永続化できなければ、再試行でも部分成果を消さない。"""
+    root, home = session_conflict_repository
+    saved = run_git(root, "rev-parse", home).stdout
+    extra = root / "result.txt"
+
+    def unresolved(parameter, **kwargs):
+        extra.write_text("partial\n")
+        return Mock(
+            output_json={
+                "status": "unresolved",
+                "report": "競合の解消には人間の判断が必要。",
+            },
+            call_log_path=None,
+        )
+
+    monkeypatch.setattr(session_join_module, "run_codex_exec", unresolved)
+    monkeypatch.setattr(
+        merge_conflict_module,
+        "save_proposal",
+        Mock(side_effect=OSError("cannot save patch")),
+    )
+    for _ in range(2):
+        result = runner.invoke(app, ["session", "join"], catch_exceptions=False)
+        assert result.exit_code == 1
+        assert extra.read_text() == "partial\n"
+        assert run_git(root, "rev-parse", home).stdout == saved
+        assert merge_conflict_module.unmerged_paths(root) == ["spec/spec.md"]
+        report = terminal_primary_report(result).read_text()
+        assert "cannot save patch" in report and "result.txt" in report
+        assert "退避" in report
+        assert (
+            json.loads(session_state_path(root, SESSION_BRANCH).read_text())["session"][
+                "state"
+            ]
+            == "error"
+        )
+
+
+@pytest.mark.parametrize("status", ["resolved", "unresolved", "empty"])
+def test_session_join_modify_delete_without_markers(
+    session_completion_repository,
+    tmp_path,
+    monkeypatch,
+    nonpersistent_codex_ids,
+    status,
+):
+    """削除と変更が衝突したときの未編集の採用、未解消、補正不能を区別する。"""
+    root, home = session_completion_repository
+    monkeypatch.chdir(root)
+    setup_codex_home(tmp_path, monkeypatch)
+    seed_search_config(root)
+    write_refactor_state(root, {})
+    readme = root / "README.md"
+    readme.unlink()
+    run_git(root, "add", "-A")
+    run_git(root, "commit", "-m", "delete readme")
+    session_commit = run_git(root, "rev-parse", "HEAD").stdout.strip()
+    run_git(root, "switch", home)
+    readme.write_text("home revision\n")
+    run_git(root, "commit", "-am", "modify readme")
+    home_commit = run_git(root, "rev-parse", "HEAD").stdout.strip()
+    chosen = run_git(root, "rev-parse", "HEAD:README.md").stdout.strip()
+    run_git(root, "switch", SESSION_BRANCH)
+    reply = (
+        "変更版を保持。テスト未実施。"
+        if status == "resolved"
+        else "README.md の削除と改訂が相反。改訂を残す案を推奨。情報を保てるため。削除の要否は人間の判断待ち。"
+    )
+
+    def observe(index, call):
+        assert readme.read_text() == "home revision\n"
+        assert merge_conflict_module.unmerged_paths(root) == ["README.md"]
+        if index == 1:
+            assert "統合結果の検査で見つかった問題" not in call["prompt"]
+            assert "README.md" not in call["prompt"]
+            if status == "unresolved":
+                (root / "extra.txt").write_text("independent\n")
+        else:
+            assert "resume" in call["argv"] and "出力補正" in call["prompt"]
+
+    stdout = (
+        '{"type":"thread.started","thread_id":"session-1"}\n{"type":"turn.completed"}\n'
+    )
+    answer = (
+        "" if status == "empty" else json.dumps({"status": status, "report": reply})
+    )
+    count = 3 if status == "empty" else 1
+    calls = script_codex_calls(
+        monkeypatch, [(0, stdout, answer)] * count, on_call=observe
+    )
+    result = runner.invoke(app, ["session", "join"], catch_exceptions=False)
+    assert len(calls) == count, result.output
+    report = terminal_primary_report(result).read_text()
+    assert "DU" in report and chosen in report
+    assert run_git(root, "status", "--porcelain").stdout == ""
+    if status == "resolved":
+        assert result.exit_code == 0, result.output
+        assert "conflict_outcomes" in report and reply in report
+        assert readme.read_text() == "home revision\n"
+    else:
+        assert result.exit_code == 1
+        assert current_branch(root) == SESSION_BRANCH and not readme.exists()
+        assert run_git(root, "rev-parse", "HEAD").stdout.strip() == session_commit
+        assert run_git(root, "rev-parse", home).stdout.strip() == home_commit
+        if status == "empty":
+            assert "failed" in report and "call_log" in report
+            assert not (root / ".cmoc/gu/join").exists()
+        else:
+            assert reply in report
+            [patch] = (root / ".cmoc/gu/join").glob("*/changes.patch")
+            assert str(patch) in report and "README.md" not in patch.read_text()
+            assert not (root / "extra.txt").exists()
+            run_git(root, "apply", str(patch))
+            assert (root / "extra.txt").read_text() == "independent\n"
