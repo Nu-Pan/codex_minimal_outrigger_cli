@@ -224,6 +224,9 @@ def resolve_merge_conflicts(
             call_log=str(log) if log else None,
         )
         result.update(call)
+        # 停止確認や編集の観測中に中断しても、差分案の要否が判明するまで戻さない。
+        if call["resolution_status"] == "unresolved":
+            result["proposal_status"] = "pending"
         save()
         if before_commit is not None:
             before_commit()

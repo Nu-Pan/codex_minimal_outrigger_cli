@@ -18,7 +18,10 @@ from .runtime_git import (
     run_git,
 )
 from .runtime_merge_conflict import resolve_merge_conflicts, unmerged_paths
-from .runtime_primary_report import update_primary_report_fields
+from .runtime_primary_report import (
+    current_primary_report_fields,
+    update_primary_report_fields,
+)
 from .runtime_refactor import merge_refactor_states
 from .runtime_results import CodexExecCallable
 from .runtime_run import (
@@ -36,6 +39,16 @@ MANUAL_RECOVERY = (
 
 class JoinRecoveryError(CmocError):
     """同じ試行で取り消しや資源の破棄を続けられない停止を表す。"""
+
+
+def import_report_fields(
+    *, merge_status: str, **results: str | None
+) -> dict[str, str | None]:
+    """取り込みを照合できなかった試行では、復旧記録の値を確定結果として示さない。"""
+    # 停止後に記録を再読した場合も、同じ invocation での照合失敗を優先する。
+    if current_primary_report_fields().get("merge_status") == "not_confirmed":
+        return {"merge_status": "not_confirmed", **dict.fromkeys(results)}
+    return {"merge_status": merge_status, **results}
 
 
 def report_join_stop(error: BaseException, *worktrees: Path) -> None:
@@ -514,6 +527,8 @@ def confirm_import(record: MergeRecord) -> bool:
     try:
         return _confirm_import(record)
     except Exception as exc:
+        # 失敗後に復旧記録を再読しても、未検証の成立記録で報告を上書きしない。
+        update_primary_report_fields(merge_status="not_confirmed")
         raise JoinRecoveryError(str(exc), [MANUAL_RECOVERY], error_detail(exc)) from exc
 
 
@@ -632,6 +647,15 @@ def require_preparation_ownership(record: MergeRecord) -> str:
     pending_paths = set(
         worktree_change_paths(context.source_worktree, include_rename_sources=True)
     )
+    if record.resolution.get("process_stop_error") and (
+        pending_paths or head != record.owned_source_head
+    ):
+        # 停止を確認できなかった回では、同じパスや親を持つ人間の編集もあり得る。
+        raise CmocError(
+            "競合解消 process の停止確認に失敗した後の変更の帰属を確認できません。",
+            [],
+            head,
+        )
     if not _preparation_paths_match(record, pending_paths):
         raise CmocError(
             "取り込み元の未確定差分の帰属を確認できません。",

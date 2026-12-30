@@ -3208,6 +3208,12 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
     run_head = run_git(context.run_worktree, "rev-parse", "HEAD").stdout.strip()
     session_head = run_git(root, "rev-parse", "HEAD").stdout.strip()
     calls: list[AgentCallParameter] = []
+    recommendation = (
+        "検証不足: 人間意図を確認できず、未解消が残っています。\n"
+        "README.md の session 版と run 版で案内先が異なります。"
+        "両方を利用するなら併記を推奨します。どちらの読者も手順を参照できますが、"
+        "両方の更新が必要です。両方をサポートしますか？"
+    )
 
     def unresolved_codex(parameter: AgentCallParameter, **_kwargs: object) -> object:
         calls.append(parameter)
@@ -3216,7 +3222,7 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
         return SimpleNamespace(
             output_json={
                 "status": "unresolved",
-                "report": "検証不足: 人間意図を確認できず、未解消が残っています。\n",
+                "report": recommendation,
             }
         )
 
@@ -3226,7 +3232,8 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
     assert len(calls) == 1
     assert failed.exit_code == 1
     failed_report = terminal_primary_report(failed).read_text()
-    assert "検証不足: 人間意図を確認できず、未解消が残っています。" in failed_report
+    assert recommendation in failed_report
+    assert "cmoc run join" not in report_section(failed_report, "次の操作")
     assert "未解決の競合があります。" in failed_report
     assert "src/incidental.py" in failed_report
     assert run_git(root, "rev-parse", "HEAD").stdout.strip() == session_head
@@ -3247,6 +3254,7 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
     assert metadata["source_commit"] == session_head
     assert metadata["paths"] == ["src/incidental.py"]
     assert metadata["calls"][0]["resolution_status"] == "unresolved"
+    assert metadata["calls"][0]["agent_report"] == recommendation
     assert "README.md" not in patch.read_text()
     run_git(context.run_worktree, "apply", "--check", str(patch))
 
@@ -4282,12 +4290,20 @@ def test_join_preserves_resources_when_import_receipt_is_invalid(
     monkeypatch.setattr(
         run_join_module, "doctor_preprocess_for_join", lambda: pytest.fail("doctor")
     )
-    for operation in ("join", "abandon"):
-        result = runner.invoke(app, ["run", operation], catch_exceptions=False)
+    for command in (
+        ["run", "join"],
+        ["run", "abandon"],
+        ["feedback", "close", "fbc_000000_2026-10-08_00-00", "--reason", "test"],
+    ):
+        result = runner.invoke(app, command, catch_exceptions=False)
         assert result.exit_code == 1 and "Codex CLI" in result.output
         report = terminal_primary_report(result).read_text()
         assert "取り込み記録が不完全" in report
+        assert report_metadata(report)["merge_status"] == "not_confirmed"
         assert "cmoc run" not in report_section(report, "次の操作")
+        assert "close を再実行" not in report
+        if command[:2] == ["feedback", "close"]:
+            assert "Codex CLI" in report_metadata(report)["next_operation"]
         assert _state(path)["run"]["state"] == "error"
         assert (
             run_git(root, "rev-parse", "HEAD").stdout.strip() == context.run_fork_commit
@@ -4326,6 +4342,23 @@ def test_join_keeps_merge_when_writer_stop_unconfirmed(
         == baseline
     )
     assert run_git(root, "rev-parse", "HEAD").stdout.strip() == baseline
+
+    # 停止後に人間が作った merge は、両親が一致しても今回の準備 commit ではない。
+    (context.run_worktree / "README.md").write_text("human resolution\n")
+    run_git(context.run_worktree, "add", "README.md")
+    run_git(context.run_worktree, "commit", "-m", "manual resolution")
+    human_head = run_git(context.run_worktree, "rev-parse", "HEAD").stdout.strip()
+    # 同一 process の CLI runner で、前回の親 process が終了済みの状態にする。
+    run_join_module.delete_run_process_id(root, context.session_id)
+    stop.side_effect = None
+    stop.return_value = []
+    retry = runner.invoke(app, ["run", "join"], catch_exceptions=False)
+    assert (
+        run_git(context.run_worktree, "rev-parse", "HEAD").stdout.strip() == human_head
+    )
+    assert run_git(root, "rev-parse", "HEAD").stdout.strip() == baseline
+    assert retry.exit_code == 1 and "Codex CLI" in retry.output
+    assert "帰属" in terminal_primary_report(retry).read_text()
 
 
 def test_join_partial_cleanup_failure_keeps_identity_and_recovery_actions(

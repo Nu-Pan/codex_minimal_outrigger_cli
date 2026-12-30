@@ -4,12 +4,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .runtime_errors import CmocError
-from .runtime_git import current_branch, require_clean_worktree
+from .runtime_git import current_branch
 from .runtime_join import (
     MANUAL_RECOVERY,
     MergeContext,
     MergeRecord,
     confirm_import,
+    import_report_fields,
     read_merge_record,
     report_join_stop,
     require_preparation_ownership,
@@ -19,6 +20,7 @@ from .runtime_join import (
 )
 from .runtime_paths import repo_root, sessions_dir, work_root
 from .runtime_primary_report import update_primary_report_fields
+from .runtime_run_lifecycle import worktree_change_paths
 from .runtime_state import load_state_for_branch, state_path
 
 
@@ -52,11 +54,13 @@ class SessionJoinRecord(MergeRecord):
             "home_branch_head_before_merge": self.target_head
             or attempt.get("target_head"),
             "prepared_session_head": self.prepared_head or attempt.get("prepared_head"),
-            "merge_commit": self.join_commit,
-            "imported_home_commit": self.target_commit,
-            "imported_home_tree": self.target_tree,
-            "merge_status": "completed" if self.imported else "not_completed",
-            "join_recovery": "post_join" if self.imported else "preparation",
+            **import_report_fields(
+                merge_status="completed" if self.imported else "not_completed",
+                merge_commit=self.join_commit,
+                imported_home_commit=self.target_commit,
+                imported_home_tree=self.target_tree,
+                join_recovery="post_join" if self.imported else "preparation",
+            ),
             "conflict_resolution": resolution,
             "conflict_paths": [
                 str(self.context.source_worktree / path)
@@ -156,10 +160,11 @@ def require_no_pending_session_join(repo: Path, worktree: Path) -> None:
     """未完了の取り込みを通常の編集や session 終了で上書きしない。"""
     record = pending_session_join(repo, worktree)
     if record is not None:
+        actions = session_recovery_actions(record)
         update_primary_report_fields(**record.report_fields())
         raise CmocError(
             "session join の復旧を先に実行してください。",
-            session_recovery_actions(record),
+            actions,
             record.context.source_branch,
         )
 
@@ -191,8 +196,12 @@ def session_recovery_actions(record: SessionJoinRecord) -> list[str]:
                 )
                 return [MANUAL_RECOVERY]
             require_preparation_ownership(record)
-        else:
-            require_clean_worktree(work)
+        elif changes := worktree_change_paths(work, include_rename_sources=True):
+            # 準備変更が残っていないなら、通常の未確定差分は人間が先に整理できる。
+            update_primary_report_fields(remaining_changes={str(work): changes})
+            return [
+                "先に作業ツリーと index の未確定差分を commit または退避してください。"
+            ]
     except Exception as exc:
         report_join_stop(exc, work)
         return [MANUAL_RECOVERY]
