@@ -175,6 +175,7 @@ def run_doctor_preprocess(
     sync_refactor_entries: bool = True,
     rollback_on_interruption: bool = False,
     session_join_preparation: bool = False,
+    run_join_preparation: bool = False,
 ) -> None:
     """current と main worktree の共通修復を排他実行し、修復差分だけを commit する。"""
     root = root.resolve()
@@ -183,7 +184,8 @@ def run_doctor_preprocess(
 
         require_no_pending_session_join(repo_root(root), root)
     # 停止した join の後処理を、通常同期で上書きしない。
-    from .runtime_join import confirm_import
+    from .runtime_join import confirm_import, report_join_stop
+    from .runtime_run_join import join_recovery_actions
     from .runtime_run_join_state import restore_pending_join
 
     branch = run_git(
@@ -191,23 +193,37 @@ def run_doctor_preprocess(
     ).stdout.strip()
     record = restore_pending_join(repo_root(root), branch)
     if record is not None:
-        imported = confirm_import(record)
+        try:
+            imported = confirm_import(record)
+        except Exception as exc:
+            report_join_stop(
+                exc, record.context.run_worktree, record.context.session_worktree
+            )
+            raise
         if imported and not explicit_doctor:
             update_primary_report_fields(
                 **record.report_fields(), join_recovery="post_join"
             )
             return
-        if any(
-            candidate.is_dir()
-            and run_git(
-                ["rev-parse", "-q", "--verify", "MERGE_HEAD"], candidate, check=False
-            ).returncode
-            == 0
-            for candidate in {root, record.context.run_worktree}
+        if not imported and (
+            (
+                record.preparation_started
+                and not (run_join_preparation and record.pending_action == "doctor")
+            )
+            or any(
+                candidate.is_dir()
+                and run_git(
+                    ["rev-parse", "-q", "--verify", "MERGE_HEAD"],
+                    candidate,
+                    check=False,
+                ).returncode
+                == 0
+                for candidate in {root, record.context.run_worktree}
+            )
         ):
             raise CmocError(
                 "join 準備の復旧を先に実行してください。",
-                ["`cmoc run join` で復旧してください。"],
+                list(join_recovery_actions(record.context)),
                 "",
             )
         if not explicit_doctor:

@@ -48,7 +48,9 @@
 5. `cmoc decision apply` を実行する。commit 済みの変更を基に、decision の形式検証・修正、`spec/` の仕様の同期、実装やテストの追従が順番に進む。assist の対話内容は apply に渡らない。正常終了すると結果が session に自動で取り込まれる。
 6. report と差分を確認し、採用する場合は `cmoc session join` で分岐元に取り込む。
 
-apply が途中で止まったら、まず report で取り込み状況を確認する。未取り込みなら `cmoc run join` で確定済みの段階を取り込むか、`cmoc run abandon` で run を破棄する。失敗後に途中成果を取り込んでも次回の apply は前の比較始点から確認する。
+apply が途中で止まったら、まず report で取り込み状況と停止理由を確認する。未取り込みで検査に合格する場合は `cmoc run join` で確定分を取り込める。想定外差分で停止した run から成果を取り出すには、人間が Codex CLI を直接起動して対処する。未取り込みの run 全体を破棄する場合に限り、破棄条件を確認して `cmoc run abandon` を使う。途中成果を取り込んでも次回の apply は前の比較始点から確認する。
+
+取り込み済みなら後処理だけを再開する。feedback の自然完了時の自動取り込みには `cmoc feedback report`、それ以外の run には `cmoc run join`、session には同じ worktree で `cmoc session join` を使う。成否や変更の帰属が不明な場合は手を加えず、復旧の範囲と操作 [SPC-000516] を確認する。
 
 個別の修正依頼には `cmoc tui` を使う。`cmoc tui` と `cmoc decision assist` の対話は `cmoc resume <実行ID>` で再開できる。旧コマンドの読み取り専用の対話やその再開履歴は対象外。詳しい操作と復旧方法は [cmoc 使用方法](spec/app_spec/usage.md) [SPC-000512] を参照。
 

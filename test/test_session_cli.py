@@ -1680,6 +1680,13 @@ def test_session_join_resumes_post_join_after_partial_completion(
     assert record is not None and record.imported
     assert record.original_source_head == source_head
     assert record.target_commit == imported
+    if failure_stage == "import":
+        # 旧形式で保存した通常の session join も、後処理だけ再開できる。
+        path = state_file.parent / "session_join" / state_file.name
+        saved = json.loads(path.read_text())
+        saved["force_paths"] = []
+        saved["context"]["revert_base"] = None
+        path.write_text(json.dumps(saved))
     if failure_stage != "import":
         assert run_git(root, "branch", "--list", SESSION_BRANCH).stdout == ""
 
@@ -1849,6 +1856,31 @@ def test_session_join_rechecks_new_problems_against_original_heads(
         assert (root / "binary.dat").read_bytes() == b"\0\xffnew"
 
 
+def test_session_join_keeps_unconfirmed_writes_and_blocks_retry_guidance(
+    session_conflict_repository, session_preprocess, monkeypatch
+):
+    """競合解消の停止を確認できないとき、別コマンドでも再試行を勧めない。"""
+    root, home = session_conflict_repository
+    baseline = run_git(root, "rev-parse", home).stdout.strip()
+
+    def resolve(*args, **kwargs):
+        (root / "spec/spec.md").write_text("pending\n")
+        return Mock(output_json={"status": "resolved", "report": "both"})
+
+    monkeypatch.setattr(session_join_module, "run_codex_exec", resolve)
+    stop = Mock(side_effect=OSError("writer alive"))
+    monkeypatch.setattr(merge_module, "stop_tracked_codex_children", stop)
+    for operation in ("join", "abandon"):
+        result = runner.invoke(app, ["session", operation], catch_exceptions=False)
+        assert result.exit_code == 1 and "Codex CLI" in result.output
+        assert "`cmoc session join`" not in result.output
+        assert run_git(root, "rev-parse", home).stdout.strip() == baseline
+        assert (root / "spec/spec.md").read_text() == "pending\n"
+        assert merge_conflict_module.unmerged_paths(root) == ["spec/spec.md"]
+        assert pending_session_join(root, root) is not None
+        stop.assert_called_once()
+
+
 def test_session_join_leaves_unowned_index_untouched(
     session_conflict_repository, session_preprocess, monkeypatch
 ):
@@ -1866,7 +1898,13 @@ def test_session_join_leaves_unowned_index_untouched(
     monkeypatch.setattr(session_join_module, "run_codex_exec", index_changed)
     result = runner.invoke(app, ["session", "join"], catch_exceptions=False)
     assert result.exit_code == 1
-    assert "帰属を確認できません" in terminal_primary_report(result).read_text()
+    report = terminal_primary_report(result).read_text()
+    assert "帰属を確認できません" in report and "external.txt" in report
+    assert "Codex CLI" in result.output
+    assert "`cmoc session join`" not in result.output
+    blocked = runner.invoke(app, ["session", "abandon"], catch_exceptions=False)
+    assert blocked.exit_code == 1 and "Codex CLI" in blocked.output
+    assert "`cmoc session join`" not in blocked.output
     assert run_git(root, "rev-parse", home).stdout == baseline
     assert run_git(root, "show", ":external.txt").stdout == "external\n"
     assert merge_conflict_module.unmerged_paths(root) == ["spec/spec.md"]

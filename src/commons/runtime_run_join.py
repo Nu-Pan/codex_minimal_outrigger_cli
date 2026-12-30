@@ -1,7 +1,7 @@
 """editing run の join と cleanup で共有する runtime 処理。"""
 
 import os
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -12,15 +12,18 @@ from .runtime_git import (
     branch_exists,
     current_branch,
     delete_branch,
+    file_role,
     head_commit,
-    literal_pathspec,
     remove_worktree,
     require_clean_worktree,
     run_git,
 )
 from .runtime_join import (
+    MANUAL_RECOVERY,
+    JoinRecoveryError,
     confirm_import,
     prepare_and_import,
+    report_join_stop,
     require_preparation_ownership,
     rollback_join_preparation,
 )
@@ -36,7 +39,9 @@ from .runtime_primary_report_specs import TerminalClassification
 from .runtime_results import TerminalResult
 from .runtime_run import (
     delete_run_process_id,
+    read_run_process_id,
     run_lifecycle_lock,
+    run_process_id_path,
     stop_error_run_process,
     stop_tracked_codex_children,
 )
@@ -44,14 +49,15 @@ from .runtime_run_join_state import (
     JoinRecord,
     join_record,
     load_join_record,
+    matches_run,
 )
 from .runtime_run_lifecycle import (
     EditingRunContext,
-    GitChange,
-    commit_work_unit,
+    active_run_for_branch,
     resolve_active_run,
     tree_changes,
     unexpected_run_paths,
+    worktree_change_paths,
 )
 from .runtime_run_report import write_lifecycle_report
 from .runtime_state import RunPart, SessionState, load_state_for_branch, write_state
@@ -88,6 +94,13 @@ def _run_join_doctor(
                     **record.report_fields(), join_recovery="post_join"
                 )
                 return
+            if rollback_on_interruption:
+                # 新しい feedback report の前処理で停止中の run の準備を開始しない。
+                raise CmocError(
+                    "未取り込みの run が残っています。",
+                    list(join_recovery_actions(record.context)),
+                    record.context.run_branch,
+                )
             rollback_join_preparation(record)
             record.preparation_started = True
             record.pending_action = "doctor"
@@ -100,7 +113,9 @@ def _run_join_doctor(
             rollback_on_interruption=True,
         )
     else:
-        run_doctor_preprocess(root, sync_refactor_entries=sync_refactor_entries)
+        run_doctor_preprocess(
+            root, sync_refactor_entries=sync_refactor_entries, run_join_preparation=True
+        )
     if record is not None and not record.finished:
         record.owned_source_head = require_preparation_ownership(record)
         record.pending_action = None
@@ -109,72 +124,54 @@ def _run_join_doctor(
 
 def validate_run_join(
     context: EditingRunContext,
-    warnings: list[str],
     *,
-    force_resolve: bool = False,
-    run_ignored_paths: Collection[str] = (),
     original_run_head: str | None = None,
 ) -> None:
-    """明示 join と self-joining workload が共有する clean・差分検査を行う。"""
-    # session と run の両 worktree を clean にし、fork 以後の差分を分類する。
+    """自動・明示 join とも準備前の確定済み成果を検査し、違反を変更せずに報告する。"""
+    # doctor の準備変更や session の変更を検査範囲に含めない。
     require_clean_worktree(context.session_worktree)
     require_clean_worktree(context.run_worktree)
-    run_changes = tree_changes(
-        context.run_worktree,
-        context.run_fork_commit,
-        original_run_head or "HEAD",
+    end = original_run_head or head_commit(context.run_worktree)
+    changes = tree_changes(context.run_worktree, context.run_fork_commit, end)
+    paths = unexpected_run_paths(context, changes)
+    if not paths:
+        return
+
+    # rename では違反した側と移動の両端が分かるようにする。
+    operations = {
+        "A": "追加",
+        "M": "変更",
+        "D": "削除",
+        "R": "移動",
+        "C": "コピー",
+        "T": "種別変更",
+    }
+    reasons = {
+        path: f"{operations.get(change.status[0], change.status)} {' → '.join(change.paths)} "
+        f"（{file_role(context.run_worktree, context.run_worktree / path) or '分類対象外'}）は "
+        f"{context.kind} の編集範囲と管理更新の対象外です。"
+        for change in changes
+        for path in change.paths
+        if path in paths
+    }
+    update_primary_report_fields(
+        join_status="error",
+        join_diff_validation="failed",
+        join_diff_base={"same_as": "run_fork_commit"},
+        join_diff_end={"same_as": "original_run_head"},
+        original_run_head=end,
+        unexpected_paths=paths,
+        unexpected_reasons=reasons,
+        merge_status="not_run",
+        run_join_commit=None,
+        post_join_hook="not_run",
+        cleanup="not_run",
     )
-    # session 側の commit 済み変更は file 種別を問わず統合対象にする。
-    run_unexpected = unexpected_run_paths(
-        context,
-        run_changes,
-        ignored_paths=run_ignored_paths,
+    raise CmocError(
+        "run branch に想定外差分があります。",
+        [],
+        "\n".join(f"{path}: {reason}" for path, reason in reasons.items()),
     )
-    if run_unexpected and not force_resolve:
-        _raise_unexpected(
-            context,
-            "run branch に想定外差分があります。",
-            run_unexpected,
-            warnings,
-        )
-    if run_unexpected:
-        # force-resolve は run branch の想定外差分だけを fork commit へ戻す。
-        record = join_record(context)
-        record.pending_action = "force"
-        record.force_paths = sorted(
-            {
-                path
-                for change in run_changes
-                if set(run_unexpected).intersection(change.paths)
-                for path in change.paths
-            }
-        )
-        record.save()
-        _revert_unexpected_run_paths(context, run_changes, run_unexpected)
-        record.owned_source_head = require_preparation_ownership(record)
-        record.pending_action = None
-        record.force_paths = []
-        record.save()
-        warnings.append(
-            "--force-resolve reverted unexpected run paths: "
-            + ", ".join(run_unexpected)
-        )
-        run_changes = tree_changes(
-            context.run_worktree,
-            context.run_fork_commit,
-        )
-        remaining = unexpected_run_paths(
-            context,
-            run_changes,
-            ignored_paths=run_ignored_paths,
-        )
-        if remaining:
-            _raise_unexpected(
-                context,
-                "run branch の想定外差分を解消できませんでした。",
-                remaining,
-                warnings,
-            )
 
 
 def merge_run(
@@ -195,7 +192,8 @@ def merge_run(
     if not confirm_import(record):
         # 未取り込みの再試行だけ今回の開始状態を記録する。後処理再開時は上書きしない。
         record.context = context
-        record.target_head = session_head_before_join
+        # 検査中の session 更新を同じ試行で取り込まない。
+        record.target_head = record.target_head or session_head_before_join
     prepare_and_import(
         record,
         build_run_join_conflict_resolution_request,
@@ -234,37 +232,6 @@ def merge_run(
     )
 
 
-def _revert_unexpected_run_paths(
-    context: EditingRunContext,
-    changes: list[GitChange],
-    unexpected_paths: list[str],
-) -> None:
-    """force-resolve 対象の変更を fork commit へ戻して commit する。"""
-    # 検出済み repository path を literal として指定し、rename の両端を一緒に戻す。
-    unexpected = set(unexpected_paths)
-    paths = sorted(
-        {
-            path
-            for change in changes
-            if unexpected.intersection(change.paths)
-            for path in change.paths
-        }
-    )
-    run_git(
-        [
-            "restore",
-            "--source",
-            context.run_fork_commit,
-            "--staged",
-            "--worktree",
-            "--",
-            *[literal_pathspec(path) for path in paths],
-        ],
-        context.run_worktree,
-    )
-    commit_work_unit(context.run_worktree, "cmoc run force resolve")
-
-
 def cleanup_joined_run(
     context: EditingRunContext,
     warnings: list[str],
@@ -272,16 +239,17 @@ def cleanup_joined_run(
 ) -> str:
     """merge 済み run の worktree と branch を安全条件付きで削除する。"""
     # state、到達可能性、保存済み report の全条件を確認してから削除する。
+    record = load_join_record(context.repo, context.session_id)
+    if record is None or not matches_run(record, context) or not confirm_import(record):
+        warnings.append("run cleanup stopped: join recovery record was not confirmed")
+        raise JoinRecoveryError(
+            "cleanup 前に取り込みを確認できません。",
+            [MANUAL_RECOVERY],
+            context.run_branch,
+        )
     try:
-        record = load_join_record(context.repo, context.session_id)
-        if (
-            record is None
-            or not confirm_import(record)
-            or not record.workload_post_join
-        ):
-            warnings.append(
-                "run cleanup deferred: join recovery record was not confirmed"
-            )
+        if not record.workload_post_join:
+            warnings.append("run cleanup deferred: post-join incomplete")
             return "deferred"
         _, _, state = load_state_for_branch(context.repo, context.session_branch)
         saved = (
@@ -391,35 +359,10 @@ def _cleanup_run_matches_prepared(
         return False
 
 
-def _raise_unexpected(
-    context: EditingRunContext,
-    summary: str,
-    paths: list[str],
-    warnings: list[str],
-) -> None:
-    """想定外差分を report に記録して join failure として送出する。"""
-    # 差分を report に保存してから、join を中断する。
-    update_primary_report_fields(
-        state_after=context.state_before,
-        run_join_commit=None,
-        post_join_hook="not_run",
-        cleanup="not_run",
-        unexpected_paths=paths,
-    )
-    raise CmocError(
-        summary,
-        [
-            "run branch のみを修復する場合は `cmoc run join --force-resolve` を実行してください。"
-        ],
-        "\n".join(paths),
-    )
-
-
 def join_editing_run(
     context: EditingRunContext | None = None,
     *,
     automatic: bool = False,
-    force_resolve: bool = False,
     warnings: list[str] | None = None,
     save_report: Callable[[str, TerminalClassification, list[str]], Path] | None = None,
     classification: TerminalClassification = "natural_completion",
@@ -514,7 +457,7 @@ def join_editing_run(
             existing = load_join_record(active.repo, active.session_id)
             recovered_import = (
                 existing is not None
-                and existing.context.run_branch == active.run_branch
+                and matches_run(existing, active)
                 and confirm_import(existing)
             )
             if not recovered_import and (
@@ -528,6 +471,7 @@ def join_editing_run(
                 )
             # doctor による run の管理更新より先に元の成果を固定する。
             if not recovered_import:
+                phase = "process stop"
                 if active.state_before == "error":
                     _tracked, warning = stop_error_run_process(
                         active.repo, active.session_id
@@ -537,11 +481,19 @@ def join_editing_run(
                 warnings.extend(
                     stop_tracked_codex_children(active.repo, active.session_id) or []
                 )
+                update_primary_report_fields(process_stop="confirmed")
+            phase = "join preconditions"
             # 停止後の確定済み成果を固定し、doctor の管理更新より先に保存する。
             record = join_record(active)
             recovered_import = confirm_import(record)
             if not recovered_import:
                 rollback_join_preparation(record)
+                if head_commit(active.run_worktree) != record.original_source_head:
+                    raise JoinRecoveryError(
+                        "保存した統合前 run HEAD と一致しません。",
+                        [MANUAL_RECOVERY],
+                        active.run_branch,
+                    )
                 for worktree in (active.session_worktree, active.run_worktree):
                     # 未 ignore の管理領域は doctor が修復する。既存の作業差分は保持する。
                     status = run_git(
@@ -580,8 +532,6 @@ def join_editing_run(
                 record.save()
                 validate_run_join(
                     active,
-                    warnings,
-                    force_resolve=force_resolve,
                     original_run_head=record.original_source_head,
                 )
             details["join_diff_validation"] = (
@@ -663,18 +613,30 @@ def join_editing_run(
             if not set_primary_report_completion_handler(finish_join):
                 finish_join()
         except BaseException as exc:
-            failed_record = load_join_record(original.repo, original.session_id)
-            if (
-                failed_record is not None
-                and failed_record.context.run_branch == original.run_branch
-            ):
-                try:
-                    rollback_join_preparation(failed_record)
+            # 照合できなかった記録や停止に失敗した process を残したまま取り消さない。
+            if phase == "process stop":
+                update_primary_report_fields(process_stop="unconfirmed")
+            if phase == "process stop" or isinstance(exc, JoinRecoveryError):
+                report_join_stop(exc, original.run_worktree, original.session_worktree)
+            try:
+                failed_record = load_join_record(original.repo, original.session_id)
+                if failed_record is not None and matches_run(failed_record, original):
+                    if (
+                        confirmed
+                        and phase
+                        not in {
+                            "process stop",
+                            "join preconditions",
+                            "feedback recovery boundary",
+                        }
+                        and not isinstance(exc, JoinRecoveryError)
+                    ):
+                        rollback_join_preparation(failed_record)
                     details.update(failed_record.report_fields())
-                except BaseException as rollback_error:
-                    details.update(
-                        merge_rollback="failed", rollback_error=repr(rollback_error)
-                    )
+            except BaseException as rollback_error:
+                report_join_stop(
+                    rollback_error, original.run_worktree, original.session_worktree
+                )
             if phase == "merge and post-join":
                 phase = str(current_primary_report_fields().get("join_phase", phase))
             details.update(
@@ -694,6 +656,13 @@ def join_editing_run(
                     for name, value in current_primary_report_fields().items()
                     if name
                     in {
+                        "unexpected_paths",
+                        "unexpected_reasons",
+                        "process_stop",
+                        "merge_rollback",
+                        "rollback_error",
+                        "remaining_changes",
+                        "recovery_error",
                         "merge_status",
                         "run_join_commit",
                         "post_join_hook",
@@ -715,16 +684,21 @@ def join_editing_run(
                 state_after = saved.run.state
             except BaseException:
                 state_after = "unconfirmed"
+            actions = join_recovery_actions(original)
+            if (
+                phase == "join doctor preprocess"
+                and not current_primary_report_fields().get("recovery_error")
+            ):
+                actions = (
+                    tuple(exc.next_actions)
+                    if isinstance(exc, CmocError) and exc.next_actions
+                    else ("先に doctor の失敗原因を確認し、解消してください。",)
+                )
+            update_primary_report_fields(recovery_next_actions=actions)
             try:
                 persist(state_after, "error")
             except BaseException as report_error:
                 warnings.append(f"join report save failed: {report_error!r}")
-            actions = (
-                tuple(exc.next_actions)
-                if phase == "feedback recovery boundary" and isinstance(exc, CmocError)
-                else join_recovery_actions(original)
-            )
-            update_primary_report_fields(recovery_next_actions=actions)
             raise CmocError(
                 "run join または必要な後処理に失敗しました。",
                 list(actions),
@@ -777,27 +751,114 @@ def remaining_run_resources(context: EditingRunContext) -> dict[str, object]:
     }
 
 
+def pending_run_actions(repo: Path, branch: str) -> list[str]:
+    """他の操作が検出した active run にも、同じ復旧条件を適用する。"""
+    # 検査先の session と呼び出し元の branch は異なり得る。
+    try:
+        context, _ = active_run_for_branch(
+            repo,
+            branch,
+            {"running", "joinable", "error"},
+            allow_missing_run_worktree=True,
+        )
+    except Exception as exc:
+        report_join_stop(exc)
+        return [MANUAL_RECOVERY]
+    return list(join_recovery_actions(context))
+
+
 def join_recovery_actions(context: EditingRunContext) -> tuple[str, ...]:
-    """取り込みに必要な資源の実在に合わせて次の操作を案内する。"""
-    record = load_join_record(context.repo, context.session_id)
+    """取り込み成立・変更の帰属・残存差分に合わせ、選べる操作だけを案内する。"""
+    # 記録や Git の照合自体が失敗した場合も、元の失敗を隠さない。
+    fields = current_primary_report_fields()
+    if fields.get("recovery_error"):
+        return (MANUAL_RECOVERY,)
+    if fields.get("process_stop") == "unconfirmed":
+        return ("書き込み得る process の停止を先に確認してください。", MANUAL_RECOVERY)
+    try:
+        return _run_actions(context)
+    except Exception as exc:
+        report_join_stop(exc, context.run_worktree, context.session_worktree)
+        return (MANUAL_RECOVERY,)
+
+
+def _run_actions(context: EditingRunContext) -> tuple[str, ...]:
+    # 過去の run の記録から今回の成立や後処理を推測しない。
+    repo, session_id = context.repo, context.session_id
+    _, _, state = load_state_for_branch(repo, context.session_branch)
+    if (
+        state.run.branch != context.run_branch
+        or state.run.kind != context.kind
+        or state.run.fork_commit != context.run_fork_commit
+    ):
+        return (MANUAL_RECOVERY,)
+    record = load_join_record(repo, session_id)
+    if record is not None and not matches_run(record, context):
+        if not record.finished or record.context.run_branch == context.run_branch:
+            return (MANUAL_RECOVERY,)
+        record = None
+    imported = record is not None and confirm_import(record)
+    if context.kind == "feedback_report":
+        from sub_commands.feedback.recovery import feedback_publication_pending
+
+        if feedback_publication_pending(context):
+            if not imported:
+                return (MANUAL_RECOVERY,)
+            return (
+                "`cmoc feedback report` で未完了の公開または後処理を再開してください。",
+            )
+    if imported:
+        return ("`cmoc run join` で未完了の後処理を再開してください。",)
+    if record is not None and record.preparation_started:
+        # 前回の取り消しが未完了の間は、破棄を復旧に使わない。
+        return (MANUAL_RECOVERY,)
+
+    # session の未確定変更は取り込みと破棄の両方を妨げる。
+    session_changes = worktree_change_paths(
+        context.session_worktree, include_rename_sources=True
+    )
+    if session_changes:
+        update_primary_report_fields(remaining_changes={"session": session_changes})
+        return ("先に session の未確定差分を commit または退避してください。",)
+    tracking = run_process_id_path(repo, session_id)
+    if (
+        state.run.state == "running" or tracking.exists() or tracking.is_symlink()
+    ) and read_run_process_id(repo, session_id) is None:
+        return ("process の停止と追跡記録を確認してください。", MANUAL_RECOVERY)
+    abandon = "run 全体を破棄する場合に限り、先に `cmoc run abandon` で停止を確認して破棄してください。"
+    if state.run.state == "running":
+        return ("実行中の run の終了を待ってください。", abandon)
+    if not context.run_worktree.is_dir() or not branch_exists(repo, context.run_branch):
+        return ("取り込みに必要な run 資源がありません。", MANUAL_RECOVERY, abandon)
+
+    # この invocation 以外で止まった run も準備前の同じ範囲で判断する。
+    head = head_commit(context.run_worktree)
+    if record is not None and head != record.original_source_head:
+        return (MANUAL_RECOVERY,)
+    changes = tree_changes(context.run_worktree, context.run_fork_commit, head)
+    if unexpected_run_paths(context, changes):
+        return (
+            "想定外差分を含む run から成果を取り出す場合は、" + MANUAL_RECOVERY,
+            abandon,
+        )
+    pending = worktree_change_paths(context.run_worktree, include_rename_sources=True)
+    if pending:
+        update_primary_report_fields(remaining_changes={"run": pending})
+        return ("先に process の停止と未確定差分の解消を確認してください。", abandon)
     if (
         record is not None
-        and record.context.run_branch == context.run_branch
-        and confirm_import(record)
+        and record.attempts
+        and record.attempts[-1]["target_head"] == head_commit(context.session_worktree)
     ):
-        return (
-            "`cmoc run join` で未完了の後処理を再開してください。",
-            "`cmoc run abandon` で残る隔離資源を破棄できます。取り込み済み commit は保持されます。",
-        )
-    resources = remaining_run_resources(context)
-    if resources["branch"] is True and resources["worktree"] is True:
-        return (
-            "process の停止と両 worktree の未確定差分を確認し、`cmoc run join` で再試行してください。",
-            "`cmoc run abandon` で残る隔離資源を破棄できます。取り込み済み commit は保持されます。",
-        )
-    return (
-        "join に必要な資源を確認できません。残存資源を修復するか、`cmoc run abandon` で回収してください。",
-    )
+        resolution = record.attempts[-1]["resolution"]
+        if resolution.get("resolution_status") == "unresolved" or resolution.get(
+            "stop_reason"
+        ):
+            return (
+                "報告の未解消箇所と判断事項を確認し、先に原因を解消してください。",
+                abandon,
+            )
+    return ("`cmoc run join` で確定済みの成果を取り込めます。", abandon)
 
 
 def restore_run_error(context: EditingRunContext) -> None:
@@ -812,14 +873,15 @@ def restore_run_error(context: EditingRunContext) -> None:
                 str(context.state_path),
             )
         record = load_join_record(context.repo, context.session_id)
-        if record is not None and record.context.run_branch == context.run_branch:
+        if record is not None and matches_run(record, context):
             record.finished = False
             record.save()
         state.run = RunPart(
             "error", context.kind, context.run_branch, context.run_fork_commit
         )
         write_state(context.state_path, state)
-        delete_run_process_id(context.repo, context.session_id)
+        if not current_primary_report_fields().get("recovery_error"):
+            delete_run_process_id(context.repo, context.session_id)
         update_primary_report_fields(
             state_after="error",
             remaining_resources=remaining_run_resources(context),

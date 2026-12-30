@@ -17,6 +17,7 @@ from cmoc_runtime import (
     work_root,
     write_state,
 )
+from commons.runtime_join import MANUAL_RECOVERY, confirm_import, report_join_stop
 from commons.runtime_primary_report import update_primary_report_fields
 from commons.runtime_run import (
     delete_run_process_id,
@@ -28,6 +29,8 @@ from commons.runtime_run import (
     stop_tracked_codex_children,
     worktree_for_branch_optional,
 )
+from commons.runtime_run_join import join_recovery_actions
+from commons.runtime_run_join_state import load_join_record, matches_run
 from commons.runtime_run_lifecycle import EditingRunContext, resolve_active_run
 from commons.runtime_run_report import write_lifecycle_report
 
@@ -68,10 +71,7 @@ def _cmoc_run_abandon_body() -> TerminalResult:
             state_before=state.run.state,
             state_after=state.run.state,
         )
-        from sub_commands.feedback.recovery import require_manual_feedback_run
-
-        require_manual_feedback_run(context)
-        require_clean_worktree(context.session_worktree)
+        _require_abandonable(initial_context, context)
         warnings: list[str] = []
         stopped = "not_running"
         if state.run.state == "running":
@@ -81,6 +81,11 @@ def _cmoc_run_abandon_body() -> TerminalResult:
         else:
             stopped = _stop_joinable_run(context, warnings)
         update_primary_report_fields(process_stop=stopped)
+        # 停止処理中の自動 join や対象の交替を、最初の削除より先に検出する。
+        current, state = resolve_active_run(
+            {"running", "joinable", "error"}, allow_missing_run_worktree=True
+        )
+        _require_abandonable(context, current)
         if context.kind == "feedback_report":
             from sub_commands.feedback.recovery import finish_manual_feedback_run
 
@@ -110,8 +115,6 @@ def _cmoc_run_abandon_body() -> TerminalResult:
             )
         state.run = RunPart()
         write_state(context.state_path, state)
-        from commons.runtime_run_join_state import load_join_record
-
         record = load_join_record(context.repo, context.session_id)
         if record is not None and record.context.run_branch == context.run_branch:
             record.finished = True
@@ -149,6 +152,42 @@ def _cmoc_run_abandon_body() -> TerminalResult:
         ),
         warnings=tuple(warnings),
     )
+
+
+def _require_abandonable(
+    original: EditingRunContext, current: EditingRunContext
+) -> None:
+    # 停止前後とも、取り込み済み・照合不能・準備の復旧未完了を破棄から除く。
+    from sub_commands.feedback.recovery import require_manual_feedback_run
+
+    if original != current:
+        raise CmocError(
+            "破棄対象の run または状態が変更されています。",
+            [MANUAL_RECOVERY],
+            current.run_branch,
+        )
+    require_manual_feedback_run(current)
+    try:
+        record = load_join_record(current.repo, current.session_id)
+        imported = False
+        if record is not None and record.context.run_branch == current.run_branch:
+            if not matches_run(record, current):
+                raise CmocError("join の対象が一致しません。", [], current.run_branch)
+            imported = confirm_import(record)
+            if not imported and record.preparation_started:
+                raise CmocError(
+                    "join の準備変更の帰属を確認できません。", [], current.run_branch
+                )
+    except Exception as exc:
+        report_join_stop(exc, current.run_worktree, current.session_worktree)
+        raise
+    if imported:
+        raise CmocError(
+            "取り込み済みの run は破棄できません。",
+            list(join_recovery_actions(current)),
+            current.run_branch,
+        )
+    require_clean_worktree(current.session_worktree)
 
 
 def _stop_running_run(

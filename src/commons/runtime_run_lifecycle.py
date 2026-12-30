@@ -105,9 +105,11 @@ def require_ready_session() -> tuple[Path, Path, str, Path, SessionState, str]:
     restore_pending_join(repository, branch)
     session_id, path, state = load_state_for_branch(repository, branch)
     if state.session.state != "active" or state.run.state != "ready":
+        from .runtime_run_join import pending_run_actions
+
         raise CmocError(
             "editing run を開始できる session state ではありません。",
-            ["既存 run を join または abandon してから再実行してください。"],
+            pending_run_actions(repository, branch),
             f"session.state: {state.session.state}\nrun.state: {state.run.state}",
         )
     require_clean_worktree(session_worktree)
@@ -250,6 +252,23 @@ def resolve_active_run(
     from .runtime_run_join_state import restore_pending_join
 
     restore_pending_join(repository, branch)
+    return active_run_for_branch(
+        repository,
+        branch,
+        allowed_states,
+        allow_missing_run_worktree=allow_missing_run_worktree,
+    )
+
+
+def active_run_for_branch(
+    repository: Path,
+    branch: str,
+    allowed_states: set[str],
+    *,
+    allow_missing_run_worktree: bool,
+) -> tuple[EditingRunContext, SessionState]:
+    """指定した session から、状態を変更せずに復旧対象と資源を照合する。"""
+    # 別の session からの案内にも同じ管理 path と identity の条件を使う。
     session_id, path, state = load_state_for_branch(repository, branch)
     if state.session.state != "active" or state.run.state not in allowed_states:
         raise CmocError(
@@ -295,7 +314,11 @@ def resolve_active_run(
         )
     expected = expected_run_worktree(repository, run_branch)
     run_worktree = worktrees.get(run_branch)
-    if run_worktree is None and allow_missing_run_worktree:
+    if (
+        run_worktree is None
+        and allow_missing_run_worktree
+        and not (expected.exists() or expected.is_symlink())
+    ):
         run_worktree = expected
     if run_worktree is None or run_worktree.resolve() != expected.resolve():
         raise CmocError(

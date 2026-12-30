@@ -20,6 +20,7 @@ from cmoc_runtime import (
 )
 from commons.runtime_paths import reuse_root_queries
 from commons.runtime_primary_report import update_primary_report_fields
+from commons.runtime_run_join import pending_run_actions
 
 
 def cmoc_session_abandon_impl() -> None:
@@ -71,9 +72,7 @@ def _cmoc_session_abandon_body() -> TerminalResult:
         if state.run.state != "ready":
             raise CmocError(
                 "session abandon の事前条件を満たしていません。",
-                [
-                    "先に `cmoc run abandon` で未 join の編集 run を破棄してから再実行してください。"
-                ],
+                pending_run_actions(repo, branch),
                 f"run.state: {state.run.state}\n{path}",
             )
         session_commit = head_commit(work)

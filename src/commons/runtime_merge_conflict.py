@@ -151,6 +151,17 @@ def resolve_merge_conflicts(
         "source_commit": source_commit,
         "target_commit": target_commit,
         "initial_conflicts": initial_conflicts,
+        # 後から index に追加された別の変更を準備時の差分と見なさない。
+        "merge_paths": sorted(
+            conflicts
+            | {
+                path
+                for path in run_git(
+                    ["diff", "--cached", "--name-only", "--no-renames", "-z"], root
+                ).stdout.split("\0")
+                if path
+            }
+        ),
         "conflict_kinds": kinds,
         "content_conflicts": sorted(content),
         "agent_status": "not_needed",

@@ -1,18 +1,24 @@
 """session join の identity、復旧記録、および未完了操作の境界。"""
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
 from .runtime_errors import CmocError
+from .runtime_git import current_branch, require_clean_worktree
 from .runtime_join import (
+    MANUAL_RECOVERY,
     MergeContext,
     MergeRecord,
+    confirm_import,
+    read_merge_record,
+    report_join_stop,
+    require_preparation_ownership,
     require_regular_record_path,
     save_merge_record,
     validate_merge_record,
 )
 from .runtime_paths import repo_root, sessions_dir, work_root
+from .runtime_primary_report import update_primary_report_fields
 from .runtime_state import load_state_for_branch, state_path
 
 
@@ -86,7 +92,7 @@ def load_session_join_record(repo: Path, session_id: str) -> SessionJoinRecord |
     if not path.exists():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = read_merge_record(path)
         if set(data) != set(SessionJoinRecord.__dataclass_fields__):
             raise ValueError("unexpected fields")
         context = data.pop("context")
@@ -117,7 +123,7 @@ def load_session_join_record(repo: Path, session_id: str) -> SessionJoinRecord |
         return record
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise CmocError(
-            "session join 復旧記録を検証できません。", [], str(path)
+            "session join 復旧記録を検証できません。", [MANUAL_RECOVERY], str(path)
         ) from exc
 
 
@@ -139,7 +145,9 @@ def pending_session_join(repo: Path, worktree: Path) -> SessionJoinRecord | None
             pending.append(record)
     if len(pending) > 1:
         raise CmocError(
-            "未完了の session join を一意に特定できません。", [], str(directory)
+            "未完了の session join を一意に特定できません。",
+            [MANUAL_RECOVERY],
+            str(directory),
         )
     return pending[0] if pending else None
 
@@ -148,8 +156,54 @@ def require_no_pending_session_join(repo: Path, worktree: Path) -> None:
     """未完了の取り込みを通常の編集や session 終了で上書きしない。"""
     record = pending_session_join(repo, worktree)
     if record is not None:
+        update_primary_report_fields(**record.report_fields())
         raise CmocError(
             "session join の復旧を先に実行してください。",
-            ["`cmoc session join` で未完了の準備または後処理を再開してください。"],
+            session_recovery_actions(record),
             record.context.source_branch,
         )
+
+
+def session_recovery_actions(record: SessionJoinRecord) -> list[str]:
+    """同じ作業先で照合できた進行段階に応じて、先に必要な対処を返す。"""
+    # 他のコマンドが検出した場合にも、成立や帰属が不明なまま再実行を促さない。
+    work = record.context.source_worktree
+    try:
+        imported = confirm_import(record)
+        if current_branch(work) not in {
+            record.context.source_branch,
+            record.context.target_branch,
+        }:
+            return [MANUAL_RECOVERY]
+        if not imported and record.preparation_started:
+            if (
+                record.resolution.get("process_stop_error")
+                or record.resolution.get("ownership_error")
+                or record.resolution.get("proposal_status") in {"pending", "failed"}
+            ):
+                report_join_stop(
+                    CmocError(
+                        "停止・変更の帰属または差分案の保存が未確認です。",
+                        [],
+                        record.context.source_branch,
+                    ),
+                    work,
+                )
+                return [MANUAL_RECOVERY]
+            require_preparation_ownership(record)
+        else:
+            require_clean_worktree(work)
+    except Exception as exc:
+        report_join_stop(exc, work)
+        return [MANUAL_RECOVERY]
+    if imported:
+        return [
+            "同じ worktree で `cmoc session join` を実行し、未完了の後処理を再開してください。"
+        ]
+    if record.attempts:
+        resolution = record.attempts[-1]["resolution"]
+        if resolution.get("resolution_status") == "unresolved" or resolution.get(
+            "stop_reason"
+        ):
+            return ["報告の未解消箇所と判断事項を確認し、先に原因を解消してください。"]
+    return ["同じ worktree で `cmoc session join` を実行してください。"]

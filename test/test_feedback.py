@@ -3809,7 +3809,9 @@ def test_failed_feedback_unit_rolls_back_and_manual_completion_keeps_raw(
     completed = runner.invoke(app, ["run", operation], catch_exceptions=False)
     assert completed.exit_code == 0, completed.output
     if operation == "join":
-        preprocess.assert_called_once_with(root, sync_refactor_entries=False)
+        preprocess.assert_called_once_with(
+            root, sync_refactor_entries=False, run_join_preparation=True
+        )
     else:
         preprocess.assert_called_once_with(root)
     assert (root / "README.md").read_text() == (
