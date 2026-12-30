@@ -22,7 +22,7 @@ merge source、merge target、および `{{repository-default-branch}}` の扱�
 
 1. 対象 session と復旧情報を確認する。取り込み済みなら、doctor・準備・merge を繰り返さず後処理へ進む。
 2. 事前条件を確認し、準備前の session HEAD を記録する。doctor の共通前処理 [SPC-000124] を呼び出し、refactor state の entry 同期は統合後まで遅延する。
-3. session branch 上で基準 home HEAD を merge し、競合の有無を問わず統合結果の検査 [SPC-000260] と管理物の同期を完了する。
+3. session branch 上で基準 home HEAD を merge し、競合の有無を問わず統合結果の検査・再検査 [SPC-000647] と管理物の同期を完了する。
 4. 同じ worktree を home branch へ切り替え、準備完了の session を取り込む。未取り込み commit がなければ共通の no-op 条件を適用する。
 5. `{{cmoc-session-state-file}}` の `session.state` を `joined` にする。
 6. 安全に削除できる場合のみ session branch を削除する。実際の state と cleanup 結果を primary report に保存した後、join の完了を記録する。
@@ -35,15 +35,15 @@ merge source、merge target、および `{{repository-default-branch}}` の扱�
 
 session join と repository-local feedback state の境界は、feedback の管理対象と配置 [SPC-000226] を正本とする。
 
-## [SPC-000489] `git merge` がコンフリクトした場合
+## [SPC-000489] Git の競合と統合で生じた不整合
 
-判断基準、agent と cmoc の責務、受理、および報告は、join の競合解消 [SPC-000253] に従う。準備 merge の source は基準 home HEAD、target は home 統合直前の session HEAD とする。
+Git が競合を報告せず、統合結果の検査で問題が見つかった場合も、判断基準、agent と cmoc の責務、受理、および報告は、join の競合解消 [SPC-000253] に従う。準備 merge の source は基準 home HEAD、target は home 統合直前の session HEAD とする。
 
-競合解消 call または機械検査が失敗した場合は、home への取り込み、`session.state=joined` への更新、および session branch の削除を行わない。共通の復旧処理で準備を取り消し、`session join` の失敗時の処理 [SPC-000491] に従い停止する。
+未解消で停止する場合や、呼び出し・検査自体に失敗した場合は、home への取り込み、`session.state=joined` への更新、および session branch の削除を行わない。取り込み前の復旧 [SPC-000258] を行い、`session join` の失敗時の処理 [SPC-000491] に従い停止する。
 
 ## [SPC-000490] 競合解消用の agent call
 
-agent は、home を session branch へ統合中の worktree を cwd として、decision・reference を読み取り専用で参照し、アクセス境界内の spec file と realization file を編集する。session join のために新しい editing run は作らない。
+agent は、home を session branch へ統合中の worktree を cwd とする。decision・reference の確定済み変更を含む編集範囲は、統合の判断基準 [SPC-000259] に従う。session join のために新しい editing run は作らない。
 
 session 固有の入力には `build_session_join_conflict_resolution_request` [DEC-000022] を使う。この builder は共通 request builder を呼び出す。共通 policy、指示文と起動条件の構築は、競合解消の入力 [SPC-000262] に従う。
 
@@ -68,5 +68,5 @@ session 固有の入力には `build_session_join_conflict_resolution_request` [
 - report は `{{repo-root}}/.cmoc/gu/report/session/join/{{execution-id}}.md` に保存する。
 - 実行情報には、command、生成日時、repo root、terminal result の共通分類、終了コード、session branch、home branch、準備前の session HEAD、基準 home HEAD、作成した merge commit、および session state の実行前後の値を含める。確定できなかった値は `null` とする。
 - 詳細結果には、事前検証、準備完了 session HEAD、取り込み成立の commit と tree、branch 切替、merge 結果、準備の取消と復旧結果、conflict path、conflict 解消用 agent call の実行状態と機械検査後の merge の確定、state 遷移、session branch の cleanup、warning またはエラー、および Codex call log を含める。
-- 競合解消 call の回答原文と cmoc が観測した付随編集・処理結果は、競合解消の受理と報告 [SPC-000261] に従って記録する。
+- 各回の回答原文、付随編集、検査結果、未解消事項と差分案の所在を含む解消の記録は、競合解消の受理と報告 [SPC-000261] に従う。
 - 実行しなかった merge、conflict 解消、state 更新、または cleanup は未実行として扱う。確定していない解消結果を作ってはならない。

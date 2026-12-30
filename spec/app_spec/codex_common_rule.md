@@ -144,7 +144,8 @@ sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_m
 | assist の初回処理・対話・再開（依頼に応じた編集範囲 [SPC-000329]） | `DECISION_ASSIST` |
 | apply の spec 同期 | `SPEC_WRITE` |
 | apply の realization 追従、refactor | `REALIZATION_WRITE` |
-| 汎用 TUI、両 join の競合解消、feedback の修正 | `SPEC_AND_REALIZATION_WRITE` |
+| run・session の join での競合・不整合の解消（統合の判断基準 [SPC-000259]） | `JOIN_CONFLICT_RESOLUTION` |
+| 汎用 TUI、feedback の修正 | `SPEC_AND_REALIZATION_WRITE` |
 | feedback の同一性判定、報告の重要事項確認、回復確認 | `READONLY` |
 
 対話を再開するときも元の mode を維持する [DEC-000039]。制限の文面と例外には共通の構築処理 [SPC-000020] を使う。
