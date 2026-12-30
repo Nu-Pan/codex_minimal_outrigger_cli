@@ -12,7 +12,7 @@
 
 feedback report の自然完了と正常なユーザー中断は、いずれも自動 join の対象とする。publication の違いは、feedback の自動 join と確定 [SPC-000392]、feedback のユーザー中断 [SPC-000400] に従う。
 
-異常時の取り込み再試行や確定済み部分成果の取り込みには `cmoc run join` [DEC-000041]、隔離資源の破棄には `cmoc run abandon` [DEC-000042] を使う。封印済み report cut を持つ自動 join 済み feedback run の復旧は、join 後の公開失敗 [SPC-000399] に従う。
+異常時に `cmoc run join` [DEC-000041] で確定済みの成果を取り込めるか、`cmoc run abandon` [DEC-000042] で run を破棄できるかは、run の join 失敗と復旧 [SPC-000355] に従って判断する。封印済み report cut を持つ自動 join 済み feedback run の復旧は、join 後の公開失敗 [SPC-000399] に従う。
 
 汎用の `cmoc run fork` は提供しない。`cmoc session fork`、`cmoc session join`、および `cmoc session abandon` は維持し、外側の session lifecycle として扱う。
 
@@ -73,7 +73,7 @@ workload は、write 権限を持つ最初の本命 agent call の開始前に�
 
 run を作る workload は、個別仕様に従って本命処理の成果を確定した後、`run.state=joinable` にして、同じ invocation 内で自動 join する。正常系として定義されたユーザー中断では、子 process の停止と未確定処理単位の整合化を終えてから、この境界へ進む。本命処理の続行不能な失敗では自動 join しない。
 
-自動 join は、手動の `cmoc run join` [SPC-000346] と同じ事前条件、差分検査、merge、競合解消、post-join、および cleanup 条件を適用する。通常モードの差分検査を用い、`--force-resolve` を暗黙に有効化しない。公開 CLI を再帰的に起動する必要はない。
+自動 join は、手動の `cmoc run join` [SPC-000346] と同じ事前条件、差分検査、merge、競合解消、post-join、および cleanup 条件を適用する。公開 CLI を再帰的に起動する必要はない。
 
 `joinable` は確定済み成果を取り込める状態であり、invocation の正常終了ではない。自動 join と必要な後処理、結果保存、`ready` への初期化、および資源の cleanup の結果を確定してから、最外側の invocation を終了する。各処理の順序と失敗時の扱いは、run の取り込みと後処理 [SPC-000350]、run の join 失敗と復旧 [SPC-000355]、使用済み branch と worktree の削除 [SPC-000357] に従う。
 
@@ -92,10 +92,10 @@ run 成立前に終了した場合は、共通開始処理 [SPC-000342] と個�
 
 ## [SPC-000346] `cmoc run join`
 
-### [SPC-000347] active workload の解決
+### [SPC-000347] active workload の解決と引数
 
 - join 対象の workload と branch は session state の `run.kind` と `run.branch` から解決する。
-- 位置引数や workload を指定する option は受け取らず、想定外差分への対応用 option `--force-resolve` を受け取る。
+- 位置引数やサブコマンド固有の option は受け取らない。廃止した `--force-resolve` [DEC-000059] は不明な option として join 開始前に拒否し、help・自動補完 [SPC-000000]・復旧案内に出さない。
 
 ### [SPC-000348] 事前条件
 
@@ -112,10 +112,9 @@ workload または join の停止失敗後は、書き込み得る process の�
 
 ### [SPC-000349] 差分検査
 
-- 検査範囲は `run.fork_commit`（`{{cmoc-run-fork-commit}}`）から、run の取り込みと後処理 [SPC-000350] が定める統合前 run HEAD までとする。active workload の想定内差分だけを許可する。
-- 通常モードでは、この範囲の想定外差分を report して join を中止する。
-- `--force-resolve` は、この範囲の想定外差分だけを run 上で revert して続行する。元の commit は書き換えず、取消を後続の commit として確定し、session の変更を run に統合する前に処理を終える。競合や不整合の解消にこの option を要求しない。指定しても統合結果の検査 [SPC-000647] や編集制限を緩めない。
-- run 開始後の session branch の commit 済み変更は、decision・reference・spec・realization の区分で制限せず統合対象とする。session 由来の変更を workload の想定外差分として拒否・revert してはいけない。
+- 自動・明示 join ともに、`run.fork_commit`（`{{cmoc-run-fork-commit}}`）から、run の取り込みと後処理 [SPC-000350] が定める統合前 run HEAD までを検査する [DEC-000059]。active workload の想定内差分だけを許可する。
+- 想定外差分があれば、該当パスごとにどの変更がなぜ許されないかを報告し、session の統合に進まずエラー終了する。想定外差分を含む run の確定済み成果をそのまま保持する。差分を取り消して続行する手段は設けない。すでに加えた準備変更の扱いは、失敗時の復旧 [SPC-000258] に従う。
+- run 開始後の session branch の commit 済み変更は、decision・reference・spec・realization の区分で制限せず統合対象とする [DEC-000127]。session 由来の変更を workload の想定外差分として拒否・revert してはいけない。
 
 この検査は元の workload の成果物に対する検査である。再試行でも保存した統合前 run HEAD を用い、session の統合、競合解消、または refactor state 同期を含む準備後の HEAD を終点にしない。取り込み済みの復旧では、この検査を再適用しない。
 
@@ -141,7 +140,7 @@ workload または join の停止失敗後は、書き込み得る process の�
 
 1. 既存の復旧情報を照合し、取り込み済みなら準備を繰り返さず後処理へ進む。未取り込みなら残る準備を安全に復旧する。
 2. 元の確定済み成果を統合前 run HEAD として記録する。join 前の doctor が run に管理更新を加える場合も、その更新より先に記録し、再試行では前回の統合前 run HEAD を保持する。
-3. doctor の共通前処理 [SPC-000124] と事前条件を検査し、対象 run と今回の開始時の state を確定する。基準 session HEAD を記録し、run の差分検査 [SPC-000349] と必要な `--force-resolve` の取消を終える。doctor の同期境界は、編集 run の join 時の同期 [SPC-000145] に従う。
+3. doctor の共通前処理 [SPC-000124] と事前条件を検査し、対象 run と今回の開始時の state を確定する。基準 session HEAD を記録し、run の差分検査 [SPC-000349] に合格した場合だけ次に進む。doctor の同期境界は、編集 run の join 時の同期 [SPC-000145] に従う。
 4. 共通処理で session を run へ統合し、競合の有無を問わず統合結果の検査・再検査 [SPC-000647] と refactor state の同期を完了する。準備完了 run HEAD とその検査結果を保存する。
 
 #### [SPC-000352] session への取り込み
@@ -173,7 +172,7 @@ run 固有の入力には `build_run_join_conflict_resolution_request` [DEC-0000
 
 join の事前検査で停止した場合は、取り込みを開始せず、既存の差分と run を保持する。その invocation の対象となる停止済み run を特定できる場合は `run.state=error` とする。対象がない場合は存在しない run や state を作らず、別の実行中 invocation を妨げる state 変更も行わない。失敗・取消を本命処理の正常終了や正常なユーザー中断へ変換しない。
 
-取り込み前の取消、変更の帰属確認、取り込み成立の照合、および取り込み後に rollback しない境界は、共通の join 失敗時の復旧と再試行 [SPC-000258] に従う。復旧を完了した場合も `run.state=error` とし、元の成果を持つ run branch と run worktree を保持する。復旧を完了できない場合は残存資源を削除せず、必要な次の操作を示す。
+取り込み前の取消、変更の帰属確認、取り込み成立の照合、および取り込み後に rollback しない境界は、共通の join 失敗時の復旧と再試行 [SPC-000258] に従う。未取り込みのまま停止した run は、準備の取消を完了した場合も `run.state=error` とし、元の成果を持つ run branch と run worktree を保持する。
 
 取り込み成立後の失敗も `run.state=error` として、未完了の hook、report、publication、state 更新、または cleanup を記録する。状態保存自体に失敗した場合は成功と表示せず、確認できた state と復旧に必要な記録を残す。
 
@@ -181,11 +180,11 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 
 未取り込みの再試行では、元の成果に対して差分検査をやり直す。取り込み済みの場合は共通処理で元の取り込み結果を確認し、未完了の後処理だけを進める。apply の join 後 hook [SPC-000320] は、取り込みが成立した join の開始時 state に基づく。取り込み前に失敗した試行の state や後処理再開時の state と混同しない。
 
-復旧情報 [SPC-000295] と Git の状態を照合し、次のように扱う [DEC-000045]。
+復旧情報 [SPC-000295] と Git の状態を照合し、次の条件で操作を選ぶ [DEC-000045]。取り込みの成否や変更の帰属が不明な場合には、共通の停止条件 [SPC-000258] を優先する。案内には復旧の範囲と操作 [SPC-000516] を適用する。
 
-- 未取り込みなら、必要な資源と確定済みの成果が残っている場合に `cmoc run join` を案内する。破棄には `cmoc run abandon` の事前条件 [SPC-000360] を適用する。
+- 未取り込みで必要な資源と確定済みの成果が残っていれば、本命処理の途中までの成果も、事前条件 [SPC-000348] と差分検査 [SPC-000349] を満たして取り込める。想定外差分で停止した場合は `cmoc run join` を案内しない。手動で再実行されても、同じ範囲の検査を省略しない。
+- 未取り込みの run 全体の破棄には、想定外差分で停止した場合も `cmoc run abandon` の事前条件 [SPC-000360] と破棄手順 [SPC-000361] を適用する。成果を取り出すための操作として破棄を案内しない。
 - 取り込み済みなら、merge commit を作らずに成立した場合も含め、`cmoc run abandon` を拒否する。未完了の後処理は原則として `cmoc run join` で再開する。
-- 成立の有無が不明なら、取り消し・再取り込み・破棄を行わず、確認できなかった点と残存資源を示す [DEC-000009]。
 
 封印済み report cut を持つ自動 join 済み feedback run の後処理だけは `cmoc feedback report` で再開し、join 後の公開失敗 [SPC-000399] に従う。
 
@@ -202,7 +201,7 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 - 取り込み成立を確認でき、記録された準備完了 run HEAD が `{{cmoc-session-branch}}` から到達可能である。残存する run branch・worktree はその成果を指し、新しい未確定差分を持たない。
 - 必要な後処理の結果と report が保存済みであり、隔離資源を削除しても取り込みと未完了処理を判別できる復旧情報が保持される。
 
-確認に失敗した場合は削除せず、warning として report する。cleanup の保留と、削除操作自体の失敗を区別し、後者は run の join 失敗と復旧 [SPC-000355] に従う。`ready` であることだけで、資源削除まで完了したとは表示しない。
+確認に失敗した場合は削除せず、warning として report する。取り込みの成否や変更の帰属が不明なら共通の停止条件 [SPC-000258] を適用する。cleanup の保留と、削除操作自体の失敗を区別し、後者は run の join 失敗と復旧 [SPC-000355] に従う。`ready` であることだけで、資源削除まで完了したとは表示しない。
 
 ## [SPC-000358] `cmoc run abandon`
 
@@ -217,7 +216,8 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 次の場合はエラー終了する。
 
 - `run.state` が `ready` である。
-- join または後処理が実行中であるか、対象 run が未取り込みであると確認できない [SPC-000355]。
+- join または後処理が実行中である。
+- 対象 run の未取り込みを確認できないか、join に伴う変更の帰属が不明である [SPC-000355]。
 - active run の kind・branch・所定の worktree を特定できない、または残存資源の帰属 [SPC-000290] を確認できない。
 - `{{cmoc-session-branch}}` 側の worktree または staging area に未コミット差分がある。
 
@@ -225,7 +225,7 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 
 - session branch、その commit、session home branch、保存済み report、session state file 自体を破棄してはいけない。
 - `run.state` が `running` の場合は対象を照合して対応する process を停止し、停止を確認してから cleanup する [SPC-000506]。停止失敗後の run も、`error` であることを理由に停止確認を省略しない。realization refactor 固有の停止確認は、refactor のエラー処理 [SPC-000447] に従う。
-- 停止確認後、破棄に入る前に、対象が同じ run で未取り込みのままであることを再確認する [DEC-000042]。途中で自動 join に移った場合は破棄しない。
+- 停止確認後、破棄に入る前に、対象が同じ run で未取り込みのままであること [DEC-000042] と破棄の事前条件 [SPC-000360] を再確認する。途中で自動 join に移った場合は破棄しない。
 - 削除対象の外から、対象を再確認して run worktree、run branch の順で取り除く [DEC-000105]。未 merge の成果や対象 run の未確定差分は破棄してよい。
 - cleanup 後に `run.state` を `ready` にして active run 情報を初期化する。
 - 破棄作業そのものに agent call を使わない。primary report の重要事項確認 [DEC-000077] は共通規則に従う。
@@ -246,11 +246,11 @@ workload、明示 join、および abandon の report から、run kind、branch
 自動 join を含む workload と明示 join の primary report は、次を判別可能にする。
 
 - 事前条件の検査結果、統合前 run HEAD、基準 session HEAD、準備完了 run HEAD、および差分検査の範囲と結果。
-- 想定外差分と `--force-resolve` の扱い、session → run の統合、競合解消 call、機械検査、run 側の refactor state 同期と commit の結果。
+- 差分検査 [SPC-000349] で見つかった想定外差分の箇所と理由、session → run の統合、競合解消 call、機械検査、run 側の refactor state 同期と commit の結果。
 - session への取り込み成立の有無、`{{cmoc-run-join-commit}}` または no-op、および成立時の session commit と tree。no-op の join commit は `null` とする。
 - 初回の準備・取り込みと、取り込み済みの復旧の区別。復旧で merge を省略しても、元の取り込み commit を `null` や新しい no-op に置き換えない。
 - post-join hook、workload 固有の確定処理、state 初期化、および cleanup の実際の結果。
-- 失敗段階、process の停止確認、rollback、残存資源・差分、未完了処理、および次の操作。
+- 失敗段階、process の停止確認、rollback、残存資源・差分、未完了処理、および次の操作。停止した場合は共通の停止時の報告 [SPC-000258] と run の復旧条件 [SPC-000355] に従う。
 
 元の workload の成果と準備による変更を区別する。確定できない値は `null` とし、未実行・失敗・完了・以前の完了結果の再利用を区別する。複数の役割を持つ同じ commit は一度掲載して役割を対応付ける。記録の具体的な field 名や保存形式は固定しない。
 
@@ -299,7 +299,8 @@ join または abandon を開始できなかった場合は、確定できた ac
 
 terminal result の出力先、共通 field、および表示順序は、端末表示とファイル出力・ログの規則 [SPC-000086] を正本とする。各 lifecycle 操作では、次の内容を示す。
 
-- workload の terminal result では、自動 join を含む終了結果を示す。異常時は成立済み run の state と残存資源・差分に応じ、手動 join・abandon または workload 固有 recovery の実行可否を示す。run 成立前に終了した場合は、その段階を示し、存在しない run の操作を案内しない。
+- workload の terminal result では、自動 join を含む終了結果を示す。run 成立前に終了した場合は、その段階を示し、存在しない run の操作を案内しない。
+- 成立済み run の異常時は、workload・明示 join・abandon とも、state と残存資源・差分に応じて手動 join・abandon または workload 固有 recovery の実行可否を示す。停止理由と次の操作は run の復旧条件 [SPC-000355] に従って案内する。
 - 明示 join と自動 join を含む workload の terminal result では、run 側の準備と refactor state 同期、session への取り込みと `{{cmoc-run-join-commit}}`、post-join hook、および cleanup の結果をサブコマンド固有結果として判別可能にする。取り込み済みの復旧では、今回再開した処理を示す。
 - apply の比較始点を保持した join を、report や terminal result で「比較始点を更新した」と表示してはならない。
 - abandon の terminal result では、破棄対象と cleanup の結果をサブコマンド固有結果として判別可能にする。

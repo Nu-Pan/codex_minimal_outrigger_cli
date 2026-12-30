@@ -31,7 +31,7 @@ cmoc feedback close <案件ID> --reason "外部で修正し、人間が解決を
 
 close は編集 run を開始しないため、active session branch と worktree・staging area の clean 状態を固有の条件にはしない。doctor preprocess の共通責務は省略しない。
 
-進行中、自動 join 前に停止中、または recovery 待ちの feedback run が同じ repository にある場合は、close を開始しない。その run の状態に応じた join・abandon または feedback report recovery を案内する。close を使って run の固定入力や封印済み結果を変更してはならない。
+進行中、自動 join 前に停止中、または recovery 待ちの feedback run が同じ repository にある場合は、close を開始しない。run の状態に応じて、破棄の条件 [SPC-000360] や停止後の復旧条件 [SPC-000355] を満たす操作だけを案内する。close を使って run の固定入力や封印済み結果を変更してはならない。
 
 ## [SPC-000372] 対象不在・対象外・再実行・競合
 
