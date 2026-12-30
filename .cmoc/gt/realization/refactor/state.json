@@ -518,6 +518,9 @@
   "src/commons/runtime_merge_conflict.py": {
     "last_investigated_at": "2026-10-19_20-39-23_507"
   },
+  "src/commons/runtime_merge_proposal.py": {
+    "last_investigated_at": null
+  },
   "src/commons/runtime_merge_validation.py": {
     "last_investigated_at": null
   },
