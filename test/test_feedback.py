@@ -4230,6 +4230,11 @@ def test_agent_issues_are_compacted_then_removed_for_terminal_verdicts(
             "terminal_verdict": terminal_verdict,
         }
     verdicts = {identity: "human_required" for identity in cases}
+    # 判断を求める推奨案と、案を選ぶ前の質問をそれぞれ正式な提出から一覧へ渡す。
+    actions = {
+        "README.md": "設定例を残す案を推奨します。導入時に参照できますが、更新時の確認が増えます。採用しますか？",
+        "reference/spec.md": "設定例は管理者だけが読む想定ですか？",
+    }
 
     def fake_call(*_args: Any, **kwargs: Any) -> SimpleNamespace:
         identity = (
@@ -4237,15 +4242,11 @@ def test_agent_issues_are_compacted_then_removed_for_terminal_verdicts(
             .removeprefix("feedback issue remediation (")
             .removesuffix(")")
         )
-        return _fake_result(
-            root,
-            _remediation_output(
-                identity,
-                verdicts[identity],
-                reference_path=cases[identity]["reference_path"],
-            ),
-            kwargs["remediation"],
-        )
+        path = cases[identity]["reference_path"]
+        output = _remediation_output(identity, verdicts[identity], reference_path=path)
+        if verdicts[identity] == "human_required":
+            output["result"]["human_action"] = actions[path]
+        return _fake_result(root, output, kwargs["remediation"])
 
     monkeypatch.setattr(feedback_report_module, "run_codex_exec", fake_call)
 
@@ -4261,7 +4262,9 @@ def test_agent_issues_are_compacted_then_removed_for_terminal_verdicts(
         assert not case["raw_path"].exists()
         issue = first_state.issues[identity]
         assert issue["occurrence_count"] == 1
-        assert issue["verification"]["human_action"] == "README の設定を修正する。"
+        action = actions[case["reference_path"]]
+        assert issue["verification"]["human_action"] == action
+        assert action in first_text
         expected_evidence = [
             {
                 "kind": "repository_content",

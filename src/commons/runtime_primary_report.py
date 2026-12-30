@@ -585,6 +585,9 @@ def _report_fields(
         known["completion_reason"] = "error"
     if command_name == "feedback report":
         known.update(feedback_statuses(logger))
+    if command_name == "feedback close" and result.next_actions:
+        # doctor や未終了 run で開始できないときも、端末と同じ復旧手順を示す。
+        known.setdefault("next_operation", " ".join(result.next_actions))
 
     fields: list[tuple[str, object]] = [
         ("command", " ".join(command_argv)),

@@ -9,6 +9,7 @@ from .runtime_join import (
     MANUAL_RECOVERY,
     MergeContext,
     MergeRecord,
+    import_report_fields,
     read_merge_record,
     require_regular_record_path,
     save_merge_record,
@@ -67,12 +68,14 @@ class JoinRecord(MergeRecord):
             "prepared_run_head": prepared,
             "join_diff_base": {"same_as": "run_fork_commit"},
             "join_diff_end": {"same_as": "original_run_head"},
-            "run_join_commit": self.join_commit,
-            "imported_session_commit": self.target_commit,
-            "imported_session_tree": self.target_tree,
-            "merge_status": ("merged" if self.join_commit else "no_op")
-            if self.imported
-            else "not_run",
+            **import_report_fields(
+                merge_status=("merged" if self.join_commit else "no_op")
+                if self.imported
+                else "not_run",
+                run_join_commit=self.join_commit,
+                imported_session_commit=self.target_commit,
+                imported_session_tree=self.target_tree,
+            ),
             "refactor_state_sync_status": "rolled_back"
             if attempt and (prepared or sync_commit)
             else "completed"

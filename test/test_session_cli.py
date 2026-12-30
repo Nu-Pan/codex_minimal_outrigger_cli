@@ -41,6 +41,7 @@ from _git_support import (
     init_repo,
     run_git,
 )
+from _report_support import report_metadata, report_section
 
 import cmoc_runtime
 import commons.runtime_cli as runtime_cli
@@ -1694,6 +1695,19 @@ def test_session_join_resumes_post_join_after_partial_completion(
     monkeypatch.setattr(
         runtime_cli, "run_doctor_preprocess", doctor_module.run_doctor_preprocess
     )
+    if failure_stage == "cleanup":
+        # 取り込み後に加わった差分だけが再開を妨げていれば、先にその整理を案内する。
+        extra = root / "pending.txt"
+        extra.write_text("human change\n")
+        for command in (["session", "join"], ["session", "fork"]):
+            blocked = runner.invoke(app, command, catch_exceptions=False)
+            assert blocked.exit_code == 1
+            report = terminal_primary_report(blocked).read_text()
+            assert "pending.txt" in report
+            for text in (blocked.output, report_section(report, "次の操作")):
+                assert "未確定差分" in text and "`cmoc session join`" not in text
+            assert extra.read_text() == "human change\n"
+        extra.unlink()
     for command in (["session", "fork"], ["session", "abandon"], ["run", "join"]):
         rejected = runner.invoke(app, command)
         assert rejected.exit_code != 0
@@ -1856,8 +1870,50 @@ def test_session_join_rechecks_new_problems_against_original_heads(
         assert (root / "binary.dat").read_bytes() == b"\0\xffnew"
 
 
+def test_session_join_rejects_unconfirmed_import(
+    session_completion_repository, session_preprocess, monkeypatch
+):
+    """保存された成立記録を Git で確認できなければ、他の操作でも成功と表示しない。"""
+    # 両 branch が同じ commit を指していても、異なる tree の記録は使えない。
+    root, home = session_completion_repository
+    monkeypatch.chdir(root)
+    head = run_git(root, "rev-parse", "HEAD").stdout.strip()
+    record = session_join_module.SessionJoinRecord(
+        merge_module.MergeContext(root, SESSION_ID, SESSION_BRANCH, root, home, root),
+        original_source_head=head,
+        target_head=head,
+        prepared_head=head,
+        preparation_started=True,
+        import_started=True,
+        imported=True,
+        target_commit=head,
+        target_tree="0" * 40,
+    )
+    record.save()
+    monkeypatch.setattr(
+        runtime_cli, "run_doctor_preprocess", doctor_module.run_doctor_preprocess
+    )
+    for operation in ("join", "abandon"):
+        result = runner.invoke(app, ["session", operation], catch_exceptions=False)
+        assert result.exit_code == 1
+        report = terminal_primary_report(result).read_text()
+        metadata = report_metadata(report)
+        assert metadata["merge_status"] == "not_confirmed"
+        assert (
+            metadata["imported_home_commit"] is metadata["imported_home_tree"] is None
+        )
+        assert "取り込み成果を確認できません" in report
+        for text in (result.output, report_section(report, "次の操作")):
+            assert "Codex CLI" in text and "`cmoc session join`" not in text
+        assert pending_session_join(root, root) == record
+        assert current_branch(root) == SESSION_BRANCH
+        assert run_git(root, "rev-parse", home).stdout.strip() == head
+    assert session_preprocess == []
+
+
+@pytest.mark.parametrize("status", ["resolved", "unresolved"])
 def test_session_join_keeps_unconfirmed_writes_and_blocks_retry_guidance(
-    session_conflict_repository, session_preprocess, monkeypatch
+    session_conflict_repository, session_preprocess, monkeypatch, status
 ):
     """競合解消の停止を確認できないとき、別コマンドでも再試行を勧めない。"""
     root, home = session_conflict_repository
@@ -1865,20 +1921,40 @@ def test_session_join_keeps_unconfirmed_writes_and_blocks_retry_guidance(
 
     def resolve(*args, **kwargs):
         (root / "spec/spec.md").write_text("pending\n")
-        return Mock(output_json={"status": "resolved", "report": "both"})
+        return Mock(output_json={"status": status, "report": "both"})
 
     monkeypatch.setattr(session_join_module, "run_codex_exec", resolve)
     stop = Mock(side_effect=OSError("writer alive"))
     monkeypatch.setattr(merge_module, "stop_tracked_codex_children", stop)
+    monkeypatch.setattr(
+        runtime_cli, "run_doctor_preprocess", doctor_module.run_doctor_preprocess
+    )
     for operation in ("join", "abandon"):
         result = runner.invoke(app, ["session", operation], catch_exceptions=False)
         assert result.exit_code == 1 and "Codex CLI" in result.output
         assert "`cmoc session join`" not in result.output
+        if status == "unresolved" and operation == "join":
+            assert "差分案の保存が未確認" in terminal_primary_report(result).read_text()
         assert run_git(root, "rev-parse", home).stdout.strip() == baseline
         assert (root / "spec/spec.md").read_text() == "pending\n"
         assert merge_conflict_module.unmerged_paths(root) == ["spec/spec.md"]
         assert pending_session_join(root, root) is not None
         stop.assert_called_once()
+
+    # 停止だけを後で確認できても、未保存の部分成果や同じパスへの別の編集は消さない。
+    if status == "resolved":
+        (root / "spec/spec.md").write_text("human change\n")
+    stop.side_effect = None
+    stop.return_value = []
+    retry = runner.invoke(app, ["session", "join"], catch_exceptions=False)
+    assert retry.exit_code == 1
+    reason = "差分案" if status == "unresolved" else "帰属"
+    assert reason in terminal_primary_report(retry).read_text()
+    assert (root / "spec/spec.md").read_text() == (
+        "pending\n" if status == "unresolved" else "human change\n"
+    )
+    assert merge_conflict_module.unmerged_paths(root) == ["spec/spec.md"]
+    assert session_preprocess == [root]
 
 
 def test_session_join_leaves_unowned_index_untouched(
@@ -1979,7 +2055,11 @@ def test_session_join_modify_delete_without_markers(
     reply = (
         "変更版を保持。テスト未実施。"
         if status == "resolved"
-        else "README.md の削除と改訂が相反。改訂を残す案を推奨。情報を保てるため。削除の要否は人間の判断待ち。"
+        else (
+            "README.md は session の削除と home の改訂が両立せず未解消。"
+            "案内を引き続き公開する前提なら、最新の手順を残せるので home の改訂を推奨。"
+            "その場合、session の削除は反映されません。案内の公開を続けますか？"
+        )
     )
 
     def observe(index, call):
@@ -2023,6 +2103,12 @@ def test_session_join_modify_delete_without_markers(
         else:
             assert reply in report
             [patch] = (root / ".cmoc/gu/join").glob("*/changes.patch")
+            proposal = json.loads(patch.with_name("proposal.json").read_text())
+            assert proposal["source_commit"] == home_commit
+            assert proposal["target_commit"] == session_commit
+            assert proposal["resolution_status"] == "unresolved"
+            assert proposal["agent_report"] == reply
+            assert "`cmoc session join`" not in report_section(report, "次の操作")
             assert str(patch) in report and "README.md" not in patch.read_text()
             assert not (root / "extra.txt").exists()
             run_git(root, "apply", str(patch))

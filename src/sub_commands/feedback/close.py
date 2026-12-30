@@ -108,7 +108,6 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
         human_reason=reason,
         publication_status="not_started",
         cleanup="not_started",
-        next_operation="同じ案件 ID と保存済み理由で close を再実行してください。",
     )
     if isinstance(reason, str) and reason.strip():
         update_primary_report_input(reason)
@@ -132,6 +131,9 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
         try:
             state = validate_feedback_state(repository)
             _require_no_feedback_run(repository)
+            update_primary_report_fields(
+                next_operation="同じ案件 ID と保存済み理由で close を再実行してください。"
+            )
             work = load_close_work(repository)
             if work is not None:
                 fixed_update = work
@@ -249,17 +251,14 @@ def _require_no_feedback_run(repo: Path) -> None:
         session = SessionState.from_dict(_read_state_data(path), path)
         if session.run.kind == "feedback_report" and session.run.state != "ready":
             branch = f"cmoc/session/{path.stem}"
-            actions = pending_run_actions(repo, branch)
-            update_primary_report_fields(next_operation=" ".join(actions))
             raise CmocError(
                 "未完了の feedback run/publication/cleanup があるため close を開始できません。"
                 if pending
                 else "未終了の feedback run があります。",
-                actions,
+                pending_run_actions(repo, branch),
                 branch,
             )
     if pending:
-        update_primary_report_fields(next_operation=MANUAL_RECOVERY)
         raise CmocError(
             "未完了の feedback run/publication/cleanup があるため close を開始できません。",
             [MANUAL_RECOVERY],

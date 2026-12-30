@@ -602,6 +602,12 @@ def test_handoff_uses_canonical_body_and_typed_references(
     reference_path = tmp_path / "src/worker.py"
     external_path = tmp_path.parent / "related-notes.md"
     fields = handoff_input(target_id, "本文を保持する <!-- コメント -->\n続き")
+    # 推測や採否を尋ねる提案が、受け手の決定事項に混ざらないことも確認する。
+    fields["background"] = "未読を見落としたくないのではないかと推測しています。"
+    fields["decisions"] = "一覧の既読表示を維持する。"
+    fields["open_questions"] = (
+        "探す手間を減らすため未読だけの表示を提案します。切り替えを追加しますか？"
+    )
     fields["references"] = [
         {
             "description": "処理本体",
