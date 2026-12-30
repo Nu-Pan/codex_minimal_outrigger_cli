@@ -20,6 +20,7 @@ class FileAccessMode(StrEnum):
     SPEC_WRITE = auto()
     REALIZATION_WRITE = auto()
     SPEC_AND_REALIZATION_WRITE = auto()
+    JOIN_CONFLICT_RESOLUTION = auto()
 
 
 @dataclass(frozen=True)

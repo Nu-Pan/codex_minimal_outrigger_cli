@@ -66,10 +66,14 @@ def build_file_access_policy(
         case FileAccessMode.SPEC_AND_REALIZATION_WRITE:
             # NOTE
             #   spec, realization に対する編集操作用
-            #   join の競合解消、TUI、feedback issue に基づく自動修正で使用する
+            #   TUI、feedback issue に基づく自動修正で使用する
             mode_prohibit = [
                 "decision, reference は書き込み禁止",
                 # spec, realization は読み書き許可
+            ]
+        case FileAccessMode.JOIN_CONFLICT_RESOLUTION:
+            mode_prohibit = [
+                "decision, reference は各 branch で確定済みの変更を統合するために必要な範囲を越えて編集してはいけない",
             ]
         case _:
             raise ValueError(f"Invalid mode (mode={mode})")
