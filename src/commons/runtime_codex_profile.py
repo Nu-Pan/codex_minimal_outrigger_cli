@@ -9,7 +9,6 @@ subprocess 境界の不変条件を共有するため、分割すると呼び出
 「realization file を扱う判断基準」
 """
 
-import codecs
 import errno
 import fcntl
 import json
@@ -24,7 +23,8 @@ import time
 import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from io import StringIO
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -56,6 +56,7 @@ from .runtime_feedback_protocol import (
     FEEDBACK_PROTOCOL_ENV,
 )
 from .runtime_feedback_remediation_mcp import REMEDIATION_CONNECTION_ENV
+from .runtime_json_schema import reject_non_json_constant
 from .runtime_logging import SubcommandLogger, current_subcommand_logger
 from .runtime_paths import schema_store_dir
 
@@ -1187,7 +1188,8 @@ def run_codex_subprocess(
             return _run_subprocess_with_started_callback(
                 argv, process_started_callback, cancellation=cancellation, **kwargs
             )
-        return subprocess.run(argv, **kwargs)
+        with _process_start_errors():
+            return subprocess.run(argv, **kwargs)
     except FileNotFoundError as exc:
         if not _is_missing_codex_executable(exc, argv, kwargs):
             raise
@@ -1198,6 +1200,16 @@ def run_codex_subprocess(
             ["Codex CLI をインストールし、PATH に codex を含めてください。"],
             f"argv: {argv}\nerror: {exc}",
         ) from exc
+
+
+@contextmanager
+def _process_start_errors() -> Iterator[None]:
+    # tracking と CLI 不在の処理に元の OS 例外を渡し、起動後の失敗と区別する。
+    try:
+        yield
+    except OSError as exc:
+        setattr(exc, "cmoc_process_start_failed", True)
+        raise
 
 
 def _run_subprocess_with_started_callback(
@@ -1232,7 +1244,8 @@ def _run_subprocess_with_started_callback(
     if cancellation is not None or timeout is not None:
         kwargs["start_new_session"] = True
     try:
-        process = subprocess.Popen(argv, **kwargs)
+        with _process_start_errors():
+            process = subprocess.Popen(argv, **kwargs)
     except FileNotFoundError:
         # CLI 不在と cwd 不在の区別は外側の共通判定を維持する。
         raise
@@ -1278,11 +1291,7 @@ def _run_subprocess_with_started_callback(
                     ) from stop_error
             else:
                 process.kill()
-            stdout, stderr = process.communicate()
-            # 呼び出し元は、停止が確認できた取消と終了不明を区別して記録する。
-            setattr(exc, "cmoc_process_returncode", process.returncode)
-            setattr(exc, "cmoc_process_stdout", stdout)
-            setattr(exc, "cmoc_process_stderr", stderr)
+            _collect_stopped_process(process, exc)
             raise
 
         returncode = process.wait()
@@ -1299,6 +1308,16 @@ def _run_subprocess_with_started_callback(
             if stream is not None:
                 stream.close()
     return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+
+
+def _collect_stopped_process(
+    process: subprocess.Popen[Any], error: BaseException
+) -> None:
+    # tracking の有無にかかわらず、停止後に回収できた診断と終了状態を引き継ぐ。
+    stdout, stderr = process.communicate()
+    setattr(error, "cmoc_process_returncode", process.returncode)
+    setattr(error, "cmoc_process_stdout", stdout)
+    setattr(error, "cmoc_process_stderr", stderr)
 
 
 def _kill_codex_process_group(process: subprocess.Popen[Any]) -> None:
@@ -1325,15 +1344,14 @@ def _communicate_codex_process(
     timeout: float | None,
     cancellation: threading.Event | None,
     *,
-    stdout_line_callback: Callable[[str], None] | None = None,
+    stdout_line_callback: Callable[[bytes], None] | None = None,
     stdout_destination: Any = None,
 ) -> tuple[Any, Any]:
     # 初回 exec の UUID は process 終了を待たず保存・確保する。TUI は監視しない。
     if stdout_line_callback is not None:
         assert input_data is None and process.stdout is not None
         deadline = time.monotonic() + timeout if timeout is not None else None
-        decoder = codecs.getincrementaldecoder("utf-8")()
-        pending = ""
+        pending = b""
         while True:
             if cancellation is not None and cancellation.is_set():
                 raise KeyboardInterrupt
@@ -1344,12 +1362,12 @@ def _communicate_codex_process(
             if not readable:
                 continue
             chunk = os.read(process.stdout.fileno(), 65536)
-            text = decoder.decode(chunk, final=not chunk)
-            stdout_destination.write(text)
+            # デコード前に記録し、文字の途中で分割された chunk も行単位で渡す。
+            stdout_destination.write(chunk)
             stdout_destination.flush()
-            pending += text
-            while "\n" in pending:
-                line, pending = pending.split("\n", 1)
+            pending += chunk
+            while b"\n" in pending:
+                line, pending = pending.split(b"\n", 1)
                 stdout_line_callback(line)
             if not chunk:
                 if pending:
@@ -1471,7 +1489,8 @@ def run_tracked_codex_subprocess(
         try:
             with run_process_id_file_lock(tracking_path):
                 _read_tracked_process_file(tracking_path)
-                process = subprocess.Popen(argv, start_new_session=True, **kwargs)
+                with _process_start_errors():
+                    process = subprocess.Popen(argv, start_new_session=True, **kwargs)
                 # {{work-root}}/spec/app_spec/sub_command/editing_run.md
                 # tracking 更新に失敗しても、後から PGID を再探索して別 group を停止しない
                 # よう、Popen 直後の identity snapshot を cleanup に引き継ぐ。
@@ -1574,8 +1593,7 @@ def run_tracked_codex_subprocess(
                 # 通常の tracked call の終了処理は workload の責務に保つ。
                 raise
             _kill_codex_process_group(process)
-            process.communicate()
-            setattr(exc, "cmoc_process_returncode", process.returncode)
+            _collect_stopped_process(process, exc)
             raise
         result = subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
         if check and result.returncode:
@@ -1673,52 +1691,6 @@ def prepare_schema(root: Path, schema_source_path: Path) -> tuple[Path, str]:
     return schema_path, schema_text
 
 
-def codex_error_text(stdout_text: str, stderr_text: str) -> str:
-    """Codex の stderr と JSONL event 内 message を利用者向け detail に束ねる。"""
-    fragments: list[str] = [stderr_text]
-    for line in stdout_text.splitlines():
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            # {{work-root}}/spec/app_spec/codex_exec_rule.md
-            # blank でも元の line を表示できるようにする。malformed stdout は無視できる
-            # diagnostic ではなく protocol failure である。
-            fragments.append(f"malformed JSONL event (invalid JSON): {line}")
-            continue
-        if not isinstance(item, dict):
-            # {{work-root}}/spec/app_spec/codex_exec_rule.md
-            # 既知の JSONL event は object なので、malformed output を error detail に残して
-            # caller が non-retryable failure path を選ぶようにする。
-            fragments.append(f"malformed JSONL event (expected object): {line}")
-            continue
-        message = item.get("message")
-        if isinstance(message, str):
-            fragments.append(message)
-        error = item.get("error")
-        if isinstance(error, dict) and isinstance(error.get("message"), str):
-            fragments.append(error["message"])
-    return "\n".join(fragments)
-
-
-def extract_resume_token(stdout_text: str) -> str | None:
-    """`codex exec resume` に渡す session ID を Codex JSONL stdout から拾う。"""
-    for line in stdout_text.splitlines():
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(item, dict):
-            # {{work-root}}/spec/app_spec/codex_exec_rule.md
-            # non-object event は session ID を持てない。
-            continue
-        if item.get("type") != "thread.started":
-            continue
-        value = item.get("thread_id")
-        if isinstance(value, str) and value:
-            return value
-    return None
-
-
 _CAPACITY_ERROR_MARKER = "Selected model is at capacity"
 _QUOTA_ERROR_MARKERS = (
     "Quota exceeded",
@@ -1741,45 +1713,113 @@ def _failure_outcome(message: object) -> CodexOutcome:
     return "failed"
 
 
-def classify_codex_call(stdout_text: str, returncode: int) -> CodexOutcome:
-    """CLI 終了状態と最後の turn 診断から、成功または回復待ちの理由を返す。"""
-    # spec/app_spec/codex_exec_rule.md の最終的な成功と失敗の判断。
-    # Codex 0.155.1: JSONL terminal と exit status の両方を確認する。
-    # https://github.com/openai/codex/blob/be2951ea34f0d295ed0becf97079f92fa5f6950e/codex-rs/exec/src/event_processor_with_jsonl_output.rs#L506-L556
-    # https://github.com/openai/codex/blob/be2951ea34f0d295ed0becf97079f92fa5f6950e/codex-rs/exec/src/lib.rs#L1243-L1264
-    # event stream を解釈できない場合は回復を推定しない。
+@dataclass(frozen=True)
+class CodexCallInspection:
+    """単一の stdout から得た終端判定、実際の会話 ID 通知と診断。"""
+
+    outcome: CodexOutcome
+    session_id: str | None
+    diagnostics: str
+
+
+def inspect_codex_call(
+    stdout_text: str, returncode: int, *, resume_session_id: str | None = None
+) -> CodexCallInspection:
+    """全行の整合性を確かめ、再開先を今回の ID 通知と区別して返す。"""
+    # LF だけで区切り、JSON 文字列内の Unicode 改行や末尾の行終端を誤認しない。
+    session_id = None
+    messages: list[str] = []
     errors: list[CodexOutcome] = []
     terminal: str | None = None
     final_failure: CodexOutcome = "failed"
-    for line in stdout_text.splitlines():
+    invalid = False
+    for number, raw in enumerate(StringIO(stdout_text), 1):
+        line = raw.removesuffix("\n")
         try:
-            item = json.loads(line)
+            item = json.loads(line, parse_constant=reject_non_json_constant)
         except ValueError, RecursionError:
-            return "failed"
+            messages.append(
+                f"line {number}: malformed JSONL event (invalid JSON): {line}"
+            )
+            invalid = True
+            continue
         if not isinstance(item, dict):
-            return "failed"
+            messages.append(
+                f"line {number}: malformed JSONL event (expected object): {line}"
+            )
+            invalid = True
+            continue
+
+        # CLI の明示した診断は、成否にかかわらず後で調べられるようにする。
+        message = item.get("message")
+        if isinstance(message, str):
+            messages.append(message)
+        error = item.get("error")
+        detail = error.get("message") if isinstance(error, dict) else None
+        if isinstance(detail, str):
+            messages.append(detail)
+
+        # 同じ ID の再通知を許し、矛盾する ID から再開先を選ばない。
         event_type = item.get("type")
         if not isinstance(event_type, str):
-            return "failed"
-        if event_type in {"turn.completed", "turn.failed"}:
+            messages.append(f"line {number}: invalid event type")
+            invalid = True
+        elif event_type == "thread.started":
+            value = item.get("thread_id")
+            if not isinstance(value, str) or not value.strip():
+                messages.append(f"line {number}: missing or invalid thread_id")
+                invalid = True
+            elif session_id is not None and value != session_id:
+                messages.append(f"line {number}: conflicting thread_id")
+                invalid = True
+            elif resume_session_id is not None and value != resume_session_id:
+                messages.append(f"line {number}: thread_id differs from resume target")
+                invalid = True
+            else:
+                session_id = value
+        elif event_type in {"turn.completed", "turn.failed"}:
             if terminal is not None:
-                return "failed"
+                messages.append(f"line {number}: multiple terminal events")
+                invalid = True
             terminal = event_type
             if event_type == "turn.failed":
-                error = item.get("error")
-                final_failure = _failure_outcome(
-                    error.get("message") if isinstance(error, dict) else None
-                )
+                final_failure = _failure_outcome(detail)
+        elif terminal is not None and event_type in {"error", "turn.started"}:
+            messages.append(f"line {number}: {event_type} after terminal event")
+            invalid = True
         elif event_type == "error":
-            if terminal is not None:
-                return "failed"
-            errors.append(_failure_outcome(item.get("message")))
-        elif terminal is not None and event_type == "turn.started":
-            return "failed"
-    if terminal == "turn.completed":
-        return "succeeded" if returncode == 0 else "failed"
-    if terminal == "turn.failed":
-        return final_failure
-    if errors and len(set(errors)) == 1:
-        return errors[-1]
-    return "failed"
+            errors.append(_failure_outcome(message))
+
+    # 正常終了と成功終端を両方要求する。壊れた記録の一部から回復を判断しない。
+    # Codex 0.155.1 の JSONL 終端と終了コードの対応
+    # https://github.com/openai/codex/blob/be2951ea34f0d295ed0becf97079f92fa5f6950e/codex-rs/exec/src/event_processor_with_jsonl_output.rs#L506-L556
+    # https://github.com/openai/codex/blob/be2951ea34f0d295ed0becf97079f92fa5f6950e/codex-rs/exec/src/lib.rs#L1243-L1264
+    outcome: CodexOutcome = "failed"
+    if invalid:
+        session_id = None
+    elif terminal == "turn.completed":
+        if returncode == 0:
+            outcome = "succeeded"
+    elif terminal == "turn.failed":
+        outcome = final_failure
+    elif errors and len(set(errors)) == 1:
+        outcome = errors[-1]
+    return CodexCallInspection(outcome, session_id, "\n".join(messages))
+
+
+def classify_codex_call(stdout_text: str, returncode: int) -> CodexOutcome:
+    """終了状態と JSONL の終端を照合し、成功または回復待ちの理由を返す。"""
+    # 個別の呼び出しと同じ規則で検査する。
+    return inspect_codex_call(stdout_text, returncode).outcome
+
+
+def codex_error_text(stdout_text: str, stderr_text: str) -> str:
+    """標準エラーに JSONL の診断と異常行の位置を添える。"""
+    # 診断の抽出には終了コードを使わない。
+    return "\n".join((stderr_text, inspect_codex_call(stdout_text, 0).diagnostics))
+
+
+def extract_resume_token(stdout_text: str) -> str | None:
+    """整合した JSONL で実際に通知された会話 ID だけを返す。"""
+    # 終端が失敗でも、回復後に再開する会話を特定できる。
+    return inspect_codex_call(stdout_text, 0).session_id

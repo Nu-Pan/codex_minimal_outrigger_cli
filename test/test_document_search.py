@@ -1443,11 +1443,16 @@ def test_mcp_cosine_ranking_is_independent_of_candidate_limit(
     path = "spec/allowed.md"
     # 異なる合法上限 20・21 と未採用候補一件で順位と値を検査する。50 の境界は別ケースで保つ。
     candidate_count = 21
-    available = candidate_count + 1
+    available = 20
     (root / path).write_text("".join(f"候補 {i}\n" for i in range(available)))
     vectors = [(i - available // 2, 20) for i in range(available)]
+    # 21・22 位を別ファイルに置き、上位 20 件が一つのファイルに集約されても
+    # 次点のファイルを補充しないことを、上限を広げた結果と照合する。
+    other = "spec/next.md"
+    (root / other).write_text("次点\n上限外\n")
     worker = candidate_worker(
-        {path: [(i + 1, i + 1) for i in range(available)]}, vectors={path: vectors}
+        {path: [(i + 1, i + 1) for i in range(available)], other: [(1, 1), (2, 2)]},
+        vectors={path: vectors, other: [(-3, 4), (-1, 0)]},
     )
     expected = {i + 1: x / math.hypot(x, y) for i, (x, y) in enumerate(vectors)}
     results = []
@@ -1475,11 +1480,21 @@ def test_mcp_cosine_ranking_is_independent_of_candidate_limit(
                 search,
             )
             result = _assert_search_result(response, tool["outputSchema"], error=False)
-            assert [hit["path"] for hit in result["hits"]] == [path]
+            assert [hit["path"] for hit in result["hits"]] == (
+                [path] if limit == 20 else [path, other]
+            )
             ranges = result["hits"][0]["ranges"]
             assert [location["start_line"] for location in ranges] == list(
-                range(available, available - limit, -1)
+                range(available, 0, -1)
             )
+            if limit == candidate_count:
+                assert result["hits"][1]["ranges"] == [
+                    {
+                        "start_line": 1,
+                        "end_line": 1,
+                        "max_similarity": pytest.approx(-0.6),
+                    }
+                ]
             assert all(
                 location["start_line"] == location["end_line"]
                 and location["max_similarity"]

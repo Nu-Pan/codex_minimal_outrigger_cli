@@ -31,7 +31,7 @@ feedback reporter の提供が無効な call の補正・再開 prompt に報告
 - stdout は `{{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_stdout.jsonl` に出力すること
 - stderr は `{{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_stderr.log` に出力すること
 - stdout, stderr をコンソールに出力しないこと
-- stdout は元の出力を保存し、各行を JSON オブジェクトとして読み取る。空行、不正な JSON、オブジェクト以外の値を読み飛ばしてはならない。末尾の行終端自体は空行に数えない。異常時は行番号と理由を診断に残す [DEC-000099]
+- stdout は診断のために元の出力を保存する [DEC-000099]。非対話の実行結果の検査 [DEC-000073] では、各行を JSON オブジェクトとして読み取る。空行、不正な JSON、オブジェクト以外の値を読み飛ばしてはならない。末尾の行終端自体は空行に数えない。異常時は行番号と理由を診断に残す
 
 ## [SPC-000040] 非対話 call の会話 ID の取得
 

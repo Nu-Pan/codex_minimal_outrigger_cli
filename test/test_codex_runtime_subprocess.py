@@ -86,6 +86,8 @@ def test_probe_deadline_preserves_budget_and_cleans_up(
             run_codex_subprocess(["codex"], **options)
 
     assert error.value.output == "partial output"
+    assert error.value.cmoc_process_stdout == "partial output"
+    assert error.value.cmoc_process_returncode == -signal.SIGKILL
     assert popen.call_args.kwargs["start_new_session"] is True
     stop.assert_called_once_with(
         4321, expected_leader=(4321, 333), expected_members=((4321, 333),)

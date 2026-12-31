@@ -140,6 +140,7 @@ def load_join_record(repo: Path, session_id: str) -> JoinRecord | None:
 
         if (
             record.context.session_branch != f"cmoc/session/{session_id}"
+            or run_branch_session_id(record.context.run_branch) != session_id
             or record.context.state_path != state_path(repo, session_id)
             or record.context.run_worktree
             != expected_run_worktree(repo, record.context.run_branch)
@@ -205,6 +206,13 @@ def restore_pending_join(repo: Path, branch: str) -> JoinRecord | None:
         if record is None or record.finished:
             return None
         _, path, state = load_state_for_branch(repo, branch)
+        # ready への初期化で run.branch がなくても、別 run からは復元しない。
+        if branch not in {record.context.session_branch, record.context.run_branch}:
+            raise CmocError(
+                "現在の branch が未完了 join の対象と一致しません。",
+                [MANUAL_RECOVERY],
+                f"current: {branch}\nrun: {record.context.run_branch}",
+            )
         if state.session.session_fork_commit != record.context.session_fork_commit:
             raise CmocError(
                 "未完了 join と session の分岐元が一致しません。",

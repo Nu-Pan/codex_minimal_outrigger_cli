@@ -80,9 +80,13 @@ def test_run_codex_exec_corrects_schema_output_in_same_session(
         '{"type": "thread.started", "thread_id": "session-1"}\n'
         '{"type": "turn.completed"}\n'
     )
+    corrected_stdout = '{"type":"turn.started"}\n{"type":"turn.completed"}\n'
     calls = script_codex_calls(
         monkeypatch,
-        [(0, stdout, '{"bad": "自分の引用です。"}'), (0, stdout, '{"ok": true}')],
+        [
+            (0, stdout, '{"bad": "自分の引用です。"}'),
+            (0, corrected_stdout, '{"ok": true}', "correction only\n"),
+        ],
         stderr="private stderr\n",
     )
     schema = tmp_path / "schema.json"
@@ -180,12 +184,15 @@ def test_run_codex_exec_corrects_schema_output_in_same_session(
     ):
         assert call_logs[1][key] == call_logs[0][key]
     assert len({log["stdout_log_path"] for log in call_logs}) == 2
-    assert all(Path(log["stdout_log_path"]).read_text() == stdout for log in call_logs)
+    assert [Path(log["stdout_log_path"]).read_text() for log in call_logs] == [
+        stdout,
+        corrected_stdout,
+    ]
     assert len({log["stderr_log_path"] for log in call_logs}) == 2
-    assert all(
-        Path(log["stderr_log_path"]).read_text() == "private stderr\n"
-        for log in call_logs
-    )
+    assert [Path(log["stderr_log_path"]).read_text() for log in call_logs] == [
+        "private stderr\n",
+        "correction only\n",
+    ]
     assert len({log["prompt_log_path"] for log in call_logs}) == 2
     assert result.call_log_path == call_paths[1]
     log_events = [json.loads(line) for line in logger.path.read_text().splitlines()]
@@ -198,6 +205,13 @@ def test_run_codex_exec_corrects_schema_output_in_same_session(
     assert codex_events[0]["call_log_path"] == str(call_paths[0])
     assert len({event["agent_call_id"] for event in codex_events}) == 1
     assert len({event["codex_call_id"] for event in codex_events}) == 2
+    # 補正の再開先は初回の通知から得る。再通知がなければ観測値は空のまま。
+    for event, log in zip(codex_events, call_logs, strict=True):
+        for key in ("execution_id", "agent_call_id", "codex_call_id"):
+            assert event[key] == log[key]
+        assert event["resume_session_id"] == log.get("resume_session_id")
+    assert [event["codex_session_id"] for event in codex_events] == ["session-1", None]
+    assert [event["resume_session_id"] for event in codex_events] == [None, "session-1"]
     captured = capsys.readouterr()
     assert captured.out == captured.err == ""
 

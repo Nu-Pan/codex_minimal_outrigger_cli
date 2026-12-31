@@ -87,20 +87,17 @@ def quota_probe_prompt(agent_call_cwd: Path) -> str:
 
 
 def test_session_id_is_read_from_persisted_stdout_jsonl_log(tmp_path: Path) -> None:
-    """保存済み stdout JSONL から session ID を復元し、欠落時は None にする。"""
+    """保存済み stdout JSONL から session ID を復元し、ログ欠落は失敗とする。"""
     log_path = tmp_path / "failed_call.jsonl"
     log_path.write_text('{"type":"thread.started","thread_id":"sess-from-log"}\n')
 
     assert (
-        runtime_codex_exec._extract_session_id_from_stdout_log(log_path)
+        runtime_codex_exec._inspect_stdout_log(log_path, 1).session_id
         == "sess-from-log"
     )
-    assert (
-        runtime_codex_exec._extract_session_id_from_stdout_log(
-            tmp_path / "missing.jsonl"
-        )
-        is None
-    )
+    missing = runtime_codex_exec._inspect_stdout_log(tmp_path / "missing.jsonl", 0)
+    assert missing.session_id is None and missing.outcome == "failed"
+    assert "cannot read stdout log" in missing.diagnostics
 
 
 def test_run_codex_exec_polls_and_resumes_after_quota(
@@ -135,10 +132,17 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
                 1,
                 '{"type": "thread.started", "thread_id": "sess-1"}\n'
                 '{"type": "error", "message": "Quota exceeded"}\n',
-                None,
+                "interrupted answer",
+                "quota stderr",
             ),
-            (0, '{"type": "turn.completed"}\n', reply),
-            (0, '{"type": "turn.completed"}\n', '{"ok": true}'),
+            (
+                0,
+                '{"type":"thread.started","thread_id":"probe-1"}\n'
+                '{"type": "turn.completed"}\n',
+                reply,
+                "probe stderr",
+            ),
+            (0, '{"type": "turn.completed"}\n', '{"ok": true}', "resumed stderr"),
         ],
     )
     parameter = AgentCallParameter(
@@ -224,11 +228,19 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
     assert probe_logs[0]["reasoning_effort"] == probe_call_config.reasoning_effort
     assert probe_logs[0]["file_access_mode"] == "readonly"
     assert Path(probe_logs[0]["stdout_log_path"]).read_text().strip() == (
-        '{"type": "turn.completed"}'
+        '{"type":"thread.started","thread_id":"probe-1"}\n{"type": "turn.completed"}'
     )
     assert Path(probe_logs[0]["prompt_log_path"]).read_text() == probe_prompt
-    assert Path(probe_logs[0]["stderr_log_path"]).read_text() == ""
-    assert Path(probe_logs[0]["output_path"]).read_text() == reply
+    assert [Path(log["stderr_log_path"]).read_text() for log in call_logs] == [
+        "quota stderr",
+        "probe stderr",
+        "resumed stderr",
+    ]
+    assert [Path(log["output_path"]).read_text() for log in call_logs] == [
+        "interrupted answer",
+        reply,
+        '{"ok": true}',
+    ]
     main_entries = [
         (path, log) for path, log in call_entries if log["purpose"] == "codex exec"
     ]
@@ -279,6 +291,28 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
         "succeeded",
         "succeeded",
     ]
+    # 本命と独立した probe の ID や出力が再開先へ混入していないことを確認する。
+    assert len({log["codex_call_id"] for log in call_logs}) == 3
+    assert initial_log["agent_call_id"] == resume_log["agent_call_id"]
+    assert initial_log["agent_call_id"] != probe_logs[0]["agent_call_id"]
+    assert [event["codex_session_id"] for event in codex_events] == [
+        "sess-1",
+        "probe-1",
+        None,
+    ]
+    assert [event["resume_session_id"] for event in codex_events] == [
+        None,
+        None,
+        "sess-1",
+    ]
+    for event, (path, log) in zip(codex_events, call_entries, strict=True):
+        assert event["call_log_path"] == str(path)
+        assert event["resume_session_id"] == log.get("resume_session_id")
+        for key in ("execution_id", "agent_call_id", "codex_call_id"):
+            assert event[key] == log[key]
+        for key in ("stdout_log_path", "stderr_log_path", "output_path"):
+            assert Path(log[key]).name.startswith(log["codex_call_id"] + "_")
+            assert event[key] == log[key]
     assert codex_events[0]["returncode"] == 1
     assert codex_events[0]["stdout_log_path"] == main_logs[0]["stdout_log_path"]
     assert codex_events[0]["prompt_log_path"] == main_logs[0]["prompt_log_path"]
@@ -642,12 +676,14 @@ def test_parallel_quota_calls_share_probe_result(
         )
 
 
-def test_session_id_returns_none_for_invalid_stdout_encoding(tmp_path: Path) -> None:
-    """不正な UTF-8 の保存ログでは resume せず再実行する。"""
+def test_invalid_stdout_encoding_prevents_recovery(tmp_path: Path) -> None:
+    """不正な UTF-8 の保存ログでは ID 未通知として再実行しない。"""
     log_path = tmp_path / "invalid_encoding.jsonl"
     log_path.write_bytes(b"\xff\n")
 
-    assert runtime_codex_exec._extract_session_id_from_stdout_log(log_path) is None
+    inspection = runtime_codex_exec._inspect_stdout_log(log_path, 0)
+    assert inspection.session_id is None and inspection.outcome == "failed"
+    assert "line 1: invalid UTF-8" in inspection.diagnostics
 
 
 def test_recovery_group_is_released_when_progress_output_fails(

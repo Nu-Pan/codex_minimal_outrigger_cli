@@ -18,10 +18,11 @@ from config.cmoc_config import CmocConfig
 
 from .runtime_cli import mark_current_tui_process_started
 from .runtime_codex_exec import TUI_REQUEST_BUILDERS, run_codex_exec
+from .runtime_codex_logging import format_codex_call_error
 from .runtime_codex_profile import (
-    classify_codex_call,
     codex_subprocess_env,
     document_search_mcp_override_args,
+    inspect_codex_call,
     prepare_codex_override_args,
     reserve_validation_record,
     resolve_codex_home,
@@ -73,19 +74,14 @@ def _kind(parameter: AgentCallParameter) -> str:
     )
 
 
-def _session_id(stdout: str) -> str:
-    """保存済み JSONL が示す、一意な初回会話 UUID を取得する。"""
-    # 最初に見つかった ID だけで、矛盾する stream を受理しない。
-    events = [json.loads(line) for line in stdout.splitlines()]
-    values = [
-        event.get("thread_id")
-        for event in events
-        if isinstance(event, dict) and event.get("type") == "thread.started"
-    ]
-    if len(values) != 1 or not isinstance(values[0], str):
-        raise ValueError("exactly one initial session UUID is required")
-    value = values[0]
-    if str(UUID(value)) != value:
+def _initial_session_id(stdout: str, returncode: int) -> str:
+    """初回の成功と、一意に特定できる会話 UUID を同じ記録で確認する。"""
+    # 同じ ID の再通知も含め、公開 resume でも非対話 call と同じ判定を使う。
+    inspection = inspect_codex_call(stdout, returncode)
+    if inspection.outcome != "succeeded":
+        raise ValueError("initial exec did not succeed")
+    value = inspection.session_id
+    if value is None or str(UUID(value)) != value:
         raise ValueError("initial session ID is not a canonical UUID")
     return value
 
@@ -124,18 +120,14 @@ def _initial_evidence(result: CodexExecResult) -> dict[str, Any]:
     # exec の終了結果と、保存済みの終端情報を両方確認してから移行する。
     call = json.loads(result.call_log_path.read_text(encoding="utf-8"))
     stdout = result.stdout_log_path.read_text(encoding="utf-8")
-    if (
-        result.returncode != 0
-        or classify_codex_call(stdout, result.returncode) != "succeeded"
-    ):
-        raise ValueError("initial exec did not succeed")
+    session_id = _initial_session_id(stdout, result.returncode)
     if not result.output_path.is_file():
         raise ValueError("initial output was not saved")
     return {
         "initial_status": "succeeded",
         "initial_process_state": "exited",
         "initial_returncode": result.returncode,
-        "initial_session_id": _session_id(stdout),
+        "initial_session_id": session_id,
         "initial_execution_id": call["execution_id"],
         "initial_agent_call_id": call["agent_call_id"],
         "initial_codex_call_id": call["codex_call_id"],
@@ -354,6 +346,7 @@ def _run_codex_tui_process(
             elif record["tui_process_state"] == "started":
                 save_state("unknown")
             else:
+                call["error"] = format_codex_call_error(exc)
                 save_state("spawn_failed")
             raise
         else:
@@ -366,6 +359,7 @@ def _run_codex_tui_process(
                     **context,
                     process_state=record["tui_process_state"],
                     returncode=record["tui_returncode"],
+                    error=call.get("error"),
                 )
         if result.returncode != 0:
             raise CmocError(
@@ -776,10 +770,7 @@ def _validated_resume_record(
                 if initial[field] != record[initial_field]:
                     raise ValueError(f"initial {field} is inconsistent")
             stdout = Path(record["initial_stdout_log_path"]).read_text(encoding="utf-8")
-            if (
-                classify_codex_call(stdout, 0) != "succeeded"
-                or _session_id(stdout) != record["initial_session_id"]
-            ):
+            if _initial_session_id(stdout, 0) != record["initial_session_id"]:
                 raise ValueError("initial terminal information or UUID is inconsistent")
         paths = AgentCallPathContext(Path(record["cwd"]))
         if (

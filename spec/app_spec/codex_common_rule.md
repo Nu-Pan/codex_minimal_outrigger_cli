@@ -298,13 +298,15 @@ prompt literal には cmoc 自身の仕様を定義する文を含めない。�
 
 作業ごとの builder [DEC-000022] は、共通の組み立てと Markdown 表現 [DEC-000020] に従い、`build_complete_prompt` で各部分を統合し、`render_sd_node_as_markdown` で Markdown に変換する。`include_*` の各引数は対応する規定の文面を独立に選択する。`enable_document_search_mcp` と `enable_feedback_reporting` には、それぞれ文書検索 MCP と feedback reporter の提供状態 [DEC-000072] を渡す。
 
+各 root、作業固有の追加分 `additional_placeholders`、各規定のプレースホルダ定義は、共通の型 `PlaceholderMap` [DEC-000020] で受け渡す。同名の定義は置換値の文字列表現が一致する場合だけ統合し、異なれば起動前に止める [DEC-000124]。
+
 作業先と入力を組み込んだ最終 prompt [DEC-000140] で、次の順序と参照先を確認する。
 
 1. 先頭に依頼を示す `objective` [SPC-000027] があり、「この依頼に適用する規定」から、その依頼と直後の基礎規定 `fundamental_policy` の両方を参照できる。
 2. 基礎規定の順序は、feedback の報告 [SPC-000210]、依頼の引き渡し [SPC-000033]、ファイルアクセス制限 [SPC-000020]、作業の基本規定、検索と原文の確認 [SPC-000150]、文書の分類・読み方・参照形式 [SPC-000650] とする。ファイルアクセス制限と作業の基本規定は必ず含め、ほかは選択したものだけを置く。
 3. 基礎規定の後には、参照整合性、spec、realization の各 policy のうち選択したものだけがこの順に並ぶ。
 4. 規定の後には、指定があれば作業固有の固定部分 `static_sections`、実行時入力 `dynamic_sections` がこの順に続く。冒頭では依頼本文や比較対象などの変動する入力を参照で示し、固定部分に値を埋め込まない。
-5. 各 root、作業固有の追加分 `additional_placeholders`、各規定の placeholder 定義を、同名の値の照合規則 [DEC-000124] に従って統合し、末尾にまとめる。
+5. 統合したプレースホルダ定義は末尾にまとめる。
 
 prompt の確定前後に行う処理は、次のように区別する。
 
@@ -406,6 +408,6 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 ## [SPC-000035] Codex CLI 呼び出し情報の保存
 
 - Codex CLI 呼び出しに関する情報は `{{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_call.json` に保存すること
-- 呼び出し記録から、親の実行 ID、agent call ID、および個々の Codex call ID の対応を追跡可能にする
+- 呼び出し記録から、親の実行 ID、agent call ID、個々の Codex call ID と、Codex が発行した会話 ID [SPC-000004] の対応をたどれるようにする [DEC-000099]。非対話 call で取得した会話 ID [SPC-000040] と、再開先に指定した ID を区別する。対話への移行と公開 resume では、TUI 再開のための実行記録 [SPC-000121] に従う
 - プロセスの生成に失敗した場合も、確保した ID に失敗段階・原因・取得済みの記録を対応付ける [DEC-000099]。実際には得ていない戻り値・会話 ID・出力を補わない
 - 後続の Codex call は、先行する Codex call の log または出力を上書きしてはならない
