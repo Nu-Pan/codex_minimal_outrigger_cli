@@ -13,7 +13,7 @@ Git の差分による反映 [DEC-000047] では、decision と委任先の変�
 
 ## [SPC-000314] 追従対象差分
 
-- 各段階の比較対象と終点は、決定の反映手順 [DEC-000004] に従う。形式修正後の commit を spec 同期の終点、spec 同期後の commit を realization 追従の終点とする。
+- 各段階の比較対象は、決定の反映手順 [DEC-000004] に従う。形式修正後の commit を spec 同期の終点、spec 同期後の commit を realization 追従の終点とする。
 - 両段階で同じ始点 [DEC-000005] を使う。
     - `session.last_joined_apply_fork_commit` が `null` でない場合は、その commit。
     - `null` の場合は `session.session_fork_commit`。
