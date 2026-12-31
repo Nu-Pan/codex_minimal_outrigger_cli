@@ -27,10 +27,7 @@ def build_decision_format_request(agent_call_cwd: Path) -> AgentCallParameter:
     file_access_mode = FileAccessMode.DECISION_WRITE
     validation_tool = f"{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}"
     complete_prompt = build_complete_prompt(
-        context="""
-        このリポジトリでは、人間が決めた要求を decision に記録し、見出しの ID で各決定を参照する。
-        今回は、要求を仕様に反映する前の形式確認である。
-        """,
+        context="要求を仕様に反映する前に、decision の形式を確認する。GitHub Flavored Markdown の見出し一つを一項目とし、見出しの ID で各決定を参照する。",
         task="decision 全体の形式を検証し、指摘された形式違反と関連する参照を必要に応じて修正すること。",
         goal="""
         decision 全体が、決定内容と参照の意図を保ったまま形式検証に合格していること。

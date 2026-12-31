@@ -76,7 +76,7 @@ def build_feedback_issue_normalization_request(
             known_issue_block,
         ],
         include_cmoc_basic_instruction=True,
-        include_reference_policy=True,
+        include_document_reading_policy=True,
         include_routing_policy=True,
         enable_document_search_mcp=True,
         enable_feedback_reporting=enable_feedback_reporting,

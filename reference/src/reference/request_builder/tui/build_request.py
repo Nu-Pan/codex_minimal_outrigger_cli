@@ -48,20 +48,16 @@ def build_tui_request(
             original_prompt=original_prompt,
         )
         complete_prompt = build_complete_prompt(
-            context="""
-            このリポジトリでは、人間が決めた要求を decision に、その要求を具体化した仕様を spec に記録する。
-            仕様に従う実装やテストなどを realization と呼ぶ。
-            """,
+            context="この対話では、ユーザーが仕様（spec）や実装・テスト（realization）について個別に作業を依頼できる。",
             task=f"""
             後半の「オリジナルプロンプト」{original_prompt_block.ref_tag} とその後の対話でユーザーが依頼した作業を行うこと。
             """,
             goal="人間が定めた要求とこのセッションの規定を守り、ユーザーが求めた回答や成果物、変更が得られていること。",
             scope="""
-            - 入力と対話で受けた依頼の範囲で作業すること。各規定を根拠に範囲を広げてはいけない
+            - 作業は入力と対話で依頼された範囲に限る。reference integrity policy、spec policy、realization policy などの規定を根拠に範囲を広げてはいけない
             - 依頼を decision の変更として扱わず、人間が固定した要求と両立しない部分は変更を見送ること
             - 実装だけを依頼された場合は現行の spec に従うこと。仕様の見直しを依頼された範囲でのみ、decision の要求を保って spec を編集してよい
             - spec だけの変更を依頼された場合は realization を変更しないこと
-            - reference integrity policy、spec policy、realization policy は、その作業範囲内で適用すること
             """,
             completion_criteria="""
             - 依頼に関係のない未コミットの変更が保たれ、今回の作業で加えた変更と区別できること
@@ -72,12 +68,15 @@ def build_tui_request(
             path_context=path_context,
             dynamic_sections=[original_prompt_block],
             include_cmoc_basic_instruction=True,
+            include_document_reading_policy=True,
             include_reference_policy=True,
+            include_document_reference_policy=True,
             include_reference_integrity_policy=True,
             include_spec_policy=True,
             include_realization_policy=True,
             include_routing_policy=True,
             include_editor_input_handoff_policy=True,
+            include_realization_feedback_criteria=True,
             enable_document_search_mcp=True,
             enable_feedback_reporting=True,
         )

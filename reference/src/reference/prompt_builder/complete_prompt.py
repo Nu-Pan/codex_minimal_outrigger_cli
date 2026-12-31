@@ -11,13 +11,17 @@ from reference.request_builder.basic import FileAccessMode
 from .basic import PlaceholderMap
 
 # local
-from .policy.cmoc_basic import build_cmoc_basic_policy
+from .policy.cmoc_basic import build_cmoc_basic_policy, build_document_reading_policy
 from .policy.editor_input_handoff import build_editor_input_handoff_policy
 from .policy.feedback_reporting import build_feedback_reporting_policy
 from .policy.file_access import build_file_access_policy
 from .policy.fundamental import build_fundamental_policy
 from .policy.realization import build_realization_policy
-from .policy.reference import build_reference_integrity_policy, build_reference_policy
+from .policy.reference import (
+    build_document_reference_policy,
+    build_reference_integrity_policy,
+    build_reference_policy,
+)
 from .policy.routing import build_routing_policy
 from .policy.spec import build_spec_policy
 
@@ -72,12 +76,15 @@ def build_complete_prompt(
     dynamic_sections: Sequence[SDHeader | SDTagBlock] = (),
     additional_placeholders: PlaceholderMap | None = None,
     include_cmoc_basic_instruction: bool = False,
+    include_document_reading_policy: bool = False,
     include_reference_policy: bool = False,
+    include_document_reference_policy: bool = False,
     include_reference_integrity_policy: bool = False,
     include_spec_policy: bool = False,
     include_realization_policy: bool = False,
     include_routing_policy: bool = False,
     include_editor_input_handoff_policy: bool = False,
+    include_realization_feedback_criteria: bool = False,
     enable_document_search_mcp: bool = False,
     enable_feedback_reporting: bool = False,
 ) -> list[SDHeader | SDTagBlock]:
@@ -96,13 +103,16 @@ def build_complete_prompt(
             手順や順序の指定が必要な場合だけ、ここに手順の見出しを加える。
         dynamic_sections: 固定の文面に続けて置く、依頼本文や比較対象などの実行時入力。
         additional_placeholders: 作業固有のプレースホルダ名と置換値の対応。
-        include_cmoc_basic_instruction: ファイルの四区分と役割を含めるか。
-        include_reference_policy: 情報源への参照形式を含めるか。
+        include_cmoc_basic_instruction: ファイルの四区分と分類方法を含めるか。
+        include_document_reading_policy: 要求の根拠や文書内の参照の読み方を含めるか。
+        include_reference_policy: 回答や成果物での参照形式を含めるか。
+        include_document_reference_policy: decision・spec に参照を残す条件を含めるか。
         include_reference_integrity_policy: 変更で影響を受ける参照の確認・修正基準を含めるか。
         include_spec_policy: spec が満たすべき状態を含めるか。
         include_realization_policy: realization が満たすべき状態と確認方法を含めるか。
         include_routing_policy: 関連する原文の検索・確認方法を含めるか。
         include_editor_input_handoff_policy: 依頼の引き渡しに関する文面を含めるか。
+        include_realization_feedback_criteria: 報告規定に実装作業での追加条件を含めるか。
         enable_document_search_mcp: 文書検索 MCP の提供状態。検索方法の選択に使う。
         enable_feedback_reporting: reporter の提供状態。有効なときだけ報告規定を含める。
 
@@ -142,12 +152,15 @@ def build_complete_prompt(
         objective_prompt.append(SDHeader("non-goals", non_goals))
     objective = SDTagBlock("objective", *objective_prompt)
 
-    # 読み書きの制限と作業の基本規定は、どの呼び出しにも含める。
-    fundamental_policy_prompt: list[SDHeader | SDTagBlock] = list()
+    # 読み書きの制限と作業の基本規定は常に含め、ほかの規定は作業ごとに選ぶ。
+    fundamental_policy_prompt: list[SDHeader | SDTagBlock] = []
     if enable_feedback_reporting:
         _append(
             fundamental_policy_prompt,
-            build_feedback_reporting_policy(path_context),
+            build_feedback_reporting_policy(
+                path_context,
+                include_realization_criteria=include_realization_feedback_criteria,
+            ),
         )
     if include_editor_input_handoff_policy:
         _append(
@@ -171,11 +184,15 @@ def build_complete_prompt(
             fundamental_policy_prompt,
             build_cmoc_basic_policy(path_context),
         )
+    if include_document_reading_policy:
+        _append(fundamental_policy_prompt, build_document_reading_policy())
     if include_reference_policy:
         _append(
             fundamental_policy_prompt,
             build_reference_policy(),
         )
+    if include_document_reference_policy:
+        _append(fundamental_policy_prompt, build_document_reference_policy())
     fundamental_policy = SDTagBlock("fundamental_policy", *fundamental_policy_prompt)
     full_prompt: list[SDHeader | SDTagBlock] = [
         objective,

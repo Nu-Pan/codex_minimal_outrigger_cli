@@ -34,8 +34,11 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 
 ## [DEC-000021] エージェントへ伝える共通の文面
 
-- **区分と分類方法、委任の範囲**　[cmoc_basic.py](../reference/src/reference/prompt_builder/policy/cmoc_basic.py)\
+- **四区分と分類方法**　[cmoc_basic.py](../reference/src/reference/prompt_builder/policy/cmoc_basic.py)\
   `build_cmoc_basic_policy`
+
+- **要求と仕様の区別、委任の範囲、文書内の項目と参照の読み方**　[cmoc_basic.py](../reference/src/reference/prompt_builder/policy/cmoc_basic.py)\
+  `build_document_reading_policy`
 
 - **資料・skill の扱いと sandbox 外実行の申請条件**　[fundamental.py](../reference/src/reference/prompt_builder/policy/fundamental.py)\
   `build_fundamental_policy`
@@ -43,8 +46,14 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 - **直接アクセスの制限と例外**　[file_access.py](../reference/src/reference/prompt_builder/policy/file_access.py)\
   `build_file_access_policy`
 
-- **参照形式、報告時の例外、変更前後の参照の確認**　[reference.py](../reference/src/reference/prompt_builder/policy/reference.py)\
-  `build_reference_policy`、`build_reference_integrity_policy`
+- **回答や成果物の参照形式と報告時の例外**　[reference.py](../reference/src/reference/prompt_builder/policy/reference.py)\
+  `build_reference_policy`
+
+- **decision・spec に残す参照の書き方**　[reference.py](../reference/src/reference/prompt_builder/policy/reference.py)\
+  `build_document_reference_policy`
+
+- **編集や変更への追従で影響を受ける参照の確認と修正**　[reference.py](../reference/src/reference/prompt_builder/policy/reference.py)\
+  `build_reference_integrity_policy`
 
 - **spec で補った仕様を見直す基準と記述方法**　[spec.py](../reference/src/reference/prompt_builder/policy/spec.py)\
   `build_spec_policy`
@@ -58,8 +67,11 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 - **依頼の引き渡し**　[editor_input_handoff.py](../reference/src/reference/prompt_builder/policy/editor_input_handoff.py)\
   `build_editor_input_handoff_policy`
 
-- **feedback の判定基準と提出手順**　[feedback_reporting.py](../reference/src/reference/prompt_builder/policy/feedback_reporting.py)\
-  `build_feedback_criteria`、`build_feedback_reporting_policy`
+- **feedback の報告と再確認に共通する判定基準、realization 作業時の追加条件**　[feedback_reporting.py](../reference/src/reference/prompt_builder/policy/feedback_reporting.py)\
+  `build_feedback_criteria`
+
+- **feedback の報告時に伝える判定基準と提出手順の組み立て**　[feedback_reporting.py](../reference/src/reference/prompt_builder/policy/feedback_reporting.py)\
+  `build_feedback_reporting_policy`
 
 ## [DEC-000022] 作業ごとの呼び出し
 

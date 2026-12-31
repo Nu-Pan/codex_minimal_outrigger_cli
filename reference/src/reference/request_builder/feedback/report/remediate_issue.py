@@ -51,7 +51,7 @@ def build_feedback_issue_remediation_request(
         file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         path_context=path_context,
         static_sections=[
-            build_feedback_criteria(),
+            build_feedback_criteria(include_realization_criteria=True),
             SDHeader(
                 "判定の根拠",
                 f"MCP tool `{RemediationTool.GET_EVIDENCE.qualified_name}` で観測時の根拠と、再確認の場合はその経緯を取得する。必要な資料は何度でも取得してよい。",
@@ -134,7 +134,9 @@ def build_feedback_issue_remediation_request(
             ),
         ],
         include_cmoc_basic_instruction=True,
+        include_document_reading_policy=True,
         include_reference_policy=True,
+        include_document_reference_policy=True,
         include_reference_integrity_policy=True,
         include_spec_policy=True,
         include_realization_policy=True,

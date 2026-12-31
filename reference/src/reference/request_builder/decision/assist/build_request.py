@@ -60,11 +60,7 @@ def build_decision_assist_request(
         )
         validation_tool = f"{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}"
         complete_prompt = build_complete_prompt(
-            context="""
-            このリポジトリでは、人間が今後も守りたい要求を decision に記録する。
-            要求の一部を reference 内の資料やコードに委ねることもある。
-            エージェントが要求を具体化した仕様を spec、実装やテストなどを realization と呼ぶ。
-            """,
+            context="人間が今後も守りたい要求を decision に残すため、同じ対話で相談から編集まで進められる。",
             task=f"""
             後半の「ユーザー指示」{original_user_instruction.ref_tag} とその後の対話に沿って、決定についての相談に答えること。
             編集を任された場合は、依頼された範囲で変更を反映すること。
@@ -114,7 +110,9 @@ def build_decision_assist_request(
             ],
             dynamic_sections=[original_user_instruction],
             include_cmoc_basic_instruction=True,
+            include_document_reading_policy=True,
             include_reference_policy=True,
+            include_document_reference_policy=True,
             include_reference_integrity_policy=True,
             include_routing_policy=True,
             include_editor_input_handoff_policy=True,

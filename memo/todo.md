@@ -1,9 +1,3 @@
-## decision 方式への移行（2026-12-29 完了）
-
-- join 自の自動マージが複雑化しているので、シンプルにしたい (所有を無視して全部自動解決するくらいで良いまである)
-- `build_complete_prompt` で policy が有効化されるのって、それが書き込み対象である場合だけなのは？　であれば、「あるべき状態と書き換え時の規則のセット」は各 policy で共通して持つべき構成なのでは？　その前提に立ったら、動的プロンプト全体でどの policy にどの文言を持たせるか考えないとダメなのでは？
-- feedback remediation のスキーマが巨大すぎる。たぶん、要件を整理して根本的に見直す必要がある。
-
 ## サンドボックスシステムを考え直す
 
 - `memo/rethinking_sandbox.md`
@@ -17,39 +11,13 @@
     - テスト以外もシンプル化するべき
     - `cmoc simplification` とかで良いのかも
 
-## 未確定事項といっしょに推奨も出してほしい
-
-- プランを揉んでる時に未確定事項提示されるが、何が決まっていないかだけを言われても何の話かよくわからない
-- 代表的な選択肢と、どれがおすすめかを出してほしい
-    - いや、代表的な選択肢はいらないかも…
-    - なぜそれがおすすめなのかの説明は欲しい
-- そもそも、未確事項の提示ってどの指示が由来なんだ？
-
-## cmoc realization apply が途中停止することがある
-
-- 直近で２～３回見ている
-- 仕様不足を理由に途中でやめてしまう
-- 実装者裁量で勝手に埋めていいのに
-
-## エージェントに書かせたあれこれの精査
-
-- MCP tool の description
-    - ベクトル検索の MCP tool がひどいものだったので、他もひどいに違いない
-    - ベクトル検索の MCP tool と同様に、数値定義と自然言語的な説明は oracle file に引き上げたい
-- `reference/src/oracle/request_builder/realization/refactor/file_review_and_fix.py`
-- `reference/src/oracle/prompt_builder/policy/realization_findings.py`
-- `cmoc feedback report` の動的生成プロンプト
-- git commit `c71555d608c93043e9b8ebc1071f58b999f7bcc1` でなんか変更が入っている
-- `reference/src/oracle/request_builder/oracle/investigation/launch_tui.py`
-    - 「ユーザー指示が要求する事項を調査して回答する」になってるらしいんだけど、調査とは限らないよなぁ
-
 ## primary report の内容に対する不満
 
 - レイアウトを仕様化したので、しばらく様子見
 - エージェントによる要約がいくらなんでも見づらすぎ
     - これはもう html とかに持ち込んだ方が良いかも
  
-## 複数モデル混合での oracle doc 編集
+## 複数モデル混合での oracle doc 編集   
 
 - 計画は fable、日本語ライティングは gemini、問題の指摘は GPT みたいな構成
 - codex, claude, gemini の混合環境の定義から始まる

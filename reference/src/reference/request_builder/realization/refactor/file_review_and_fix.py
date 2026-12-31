@@ -99,9 +99,11 @@ def build_realization_refactor_request(
             "target-path": target,
         },
         include_cmoc_basic_instruction=True,
+        include_document_reading_policy=True,
         include_reference_policy=True,
         include_realization_policy=True,
         include_routing_policy=True,
+        include_realization_feedback_criteria=True,
         enable_document_search_mcp=True,
         enable_feedback_reporting=True,
     )

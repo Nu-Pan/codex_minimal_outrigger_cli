@@ -86,10 +86,7 @@ def _build_decision_apply_request_impl(
         case "to_spec":
             apply_from = "decision, reference"
             apply_to = "spec"
-            context = """
-            このリポジトリでは、人間が今後も守りたい要求を decision に記録し、エージェントがその要求を具体化した仕様を spec に記録する。
-            今回は、指定された二つの Git commit の間で生じた要求の変更を、仕様に反映する段階である。
-            """
+            context = "指定された二つの Git commit 間の要求の変更を、仕様（spec）に反映する段階である。"
             task = (
                 "要求の変更が仕様に与える影響を調べ、必要に応じて spec を編集すること。"
             )
@@ -105,10 +102,7 @@ def _build_decision_apply_request_impl(
         case "to_realization":
             apply_from = "decision, reference, spec"
             apply_to = "realization"
-            context = """
-            このリポジトリでは、人間が decision に記録した要求を spec で具体化し、実装やテストなどを realization と呼ぶ。
-            今回は、指定された二つの Git commit の間で生じた要求や仕様の変更を、実装やテストに反映する段階である。
-            """
+            context = "指定された二つの Git commit 間の要求や仕様の変更を、実装やテスト（realization）に反映する段階である。"
             task = "要求や仕様の変更が realization に与える影響を調べ、必要な修正と検証を行うこと。"
             goal = "今回の変更の影響を受ける realization がすべて、終点で有効な decision の要求と同期後の spec を満たし、関連箇所とも整合していること。"
             reference_scope = "realization に限る"
@@ -151,11 +145,14 @@ def _build_decision_apply_request_impl(
         ],
         dynamic_sections=[decision_apply_change],
         include_cmoc_basic_instruction=True,
+        include_document_reading_policy=True,
         include_reference_policy=True,
+        include_document_reference_policy=include_spec_policy,
         include_reference_integrity_policy=True,
         include_spec_policy=include_spec_policy,
         include_realization_policy=include_realization_policy,
         include_routing_policy=True,
+        include_realization_feedback_criteria=include_realization_policy,
         enable_document_search_mcp=True,
         enable_feedback_reporting=True,
     )
