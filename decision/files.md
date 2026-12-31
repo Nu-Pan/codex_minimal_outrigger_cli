@@ -1,15 +1,15 @@
 # [DEC-000030] 四区分の配置と編集者
 
-実装が変わっても守りたいことを decision に短く残す。人間とエージェントの分担 [DEC-000000] を、次の四区分で表す。
+実装が変わっても守りたいことを decision に短く残す。人間とエージェントの分担 [DEC-000000] に沿って、decision・reference は人間が管理し、spec・realization はエージェントが作成・更新する。
 
-| 区分 | 作業対象の worktree 内での配置 | 内容 | 編集者 |
-|---|---|---|---|
-| decision | `decision/**/*.md` | 人間が期待する状態と判断。あえて採用しなかった案とその理由も含む | 人間、assist・apply・join のエージェント |
-| reference | `reference/` 以下 | decision から参照する自由形式の資料・コード | 人間、assist・join のエージェント |
-| spec | `spec/**/*.md` | decision の要求を具体化し、必要に応じて見直す仕様 | エージェント |
-| realization | 分類対象のうち上記以外 | decision の要求と現行の spec を満たす実装・テスト・補助ファイル | エージェント |
+| 区分 | 作業対象の worktree 内での配置 | 内容 |
+|---|---|---|
+| decision | `decision/**/*.md` | 人間が期待する状態と判断。あえて採用しなかった案とその理由も含む |
+| reference | `reference/` 以下 | decision から参照する自由形式の資料・コード |
+| spec | `spec/**/*.md` | decision の要求を具体化し、必要に応じて見直す仕様 |
+| realization | 分類対象のうち上記以外 | decision の要求と現行の spec を満たす実装・テスト・補助ファイル |
 
-分類の対象と除外条件は、作業先と保護対象 [DEC-000010] に従う。decision・reference は人間が管理する。エージェントによる編集は、`decision assist` で依頼された作業 [DEC-000002]、`decision apply` での decision の形式修正 [DEC-000003]、join での確定済み変更の統合 [DEC-000009] に限る。
+分類の対象と除外条件は作業先と保護対象 [DEC-000010] に、エージェントの編集権限は作業ごとの読み書きの上限 [DEC-000006] に従う。
 
 エージェントが spec や realization で補った判断を、人間が固定した要求として扱わない。realization から要求を逆算しない。spec には実装差を許す境界を示し、空白を埋めるためだけに制約を増やさない。
 
