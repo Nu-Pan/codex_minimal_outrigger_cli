@@ -51,7 +51,7 @@
 - Codex CLI の組み込み model provider を明示的に選択する場合を含め、provider-local 設定が不要な provider は空の provider-local 設定を持ってよい
 - cmoc は model provider ID の allowlist または provider 固有 schema を持たず、Codex CLI が受理する model provider ID と provider-local key を許容する
 - provider-local key は選択した provider の定義直下に属する key だけを表し、完全な Codex config path や provider 外の設定を含めてはならない
-- git 追跡対象の `CmocConfig` に secret 値を直接保存してはならない
+- provider-local 設定にも、Git で共有する設定の秘密情報に関する制限 [SPC-000138] を適用する。例えば認証用の環境変数を名前で指定する場合、設定には変数名を保存し、変数の値に展開しない
 
 ## [SPC-000071] cmoc の責務境界
 
