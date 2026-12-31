@@ -23,6 +23,7 @@ from _codex_support import (
     setup_codex_home,
     stub_codex_overrides,
 )
+from reference.request_builder.common.quota_probe import PROBE_RESPONSE
 
 from commons import runtime_codex_exec as runtime
 from commons import runtime_codex_recovery as recovery
@@ -254,9 +255,9 @@ def test_reason_changes_preserve_settings_session_and_work(
             (1, jsonl(SESSION, CAPACITY), None),
             (1, jsonl(QUOTA), None),
             (1, jsonl(CAPACITY), None),
-            (0, jsonl(COMPLETED), "ready"),
+            (0, jsonl(COMPLETED), PROBE_RESPONSE),
             (1, jsonl(CAPACITY), None),
-            (0, jsonl(COMPLETED), "ready"),
+            (0, jsonl(COMPLETED), PROBE_RESPONSE),
             (0, jsonl(COMPLETED), "done"),
         ],
         on_call=during_call,
@@ -329,10 +330,10 @@ def test_quota_to_capacity_inherits_only_until_resume(
             (1, jsonl(SESSION, QUOTA), None),
             (1, jsonl(CAPACITY), None),
             (1, jsonl(QUOTA), None),
-            (0, jsonl(COMPLETED), "ready"),
+            (0, jsonl(COMPLETED), PROBE_RESPONSE),
             # 再開後の新しい quota 待機には、probe 自身の設定を再び使う。
             (1, jsonl(QUOTA), None),
-            (0, jsonl(COMPLETED), "ready"),
+            (0, jsonl(COMPLETED), PROBE_RESPONSE),
             (0, jsonl(COMPLETED), "done"),
         ],
     )
@@ -403,8 +404,12 @@ def test_recovery_does_not_stop_at_old_retry_limits(monkeypatch, reason):
     [
         (0, jsonl(COMPLETED), ""),
         (0, jsonl(COMPLETED), None),
+        (0, jsonl(COMPLETED), b"\xff"),
+        (0, jsonl(COMPLETED), "not ready"),
+        (0, jsonl(COMPLETED), f"{PROBE_RESPONSE} extra"),
         (0, jsonl(COMPLETED), "x" * 4097),
-        (0, "", "ready"),
+        (0, "", PROBE_RESPONSE),
+        (1, jsonl(COMPLETED), PROBE_RESPONSE),
         (1, jsonl({"type": "error", "message": "authentication failed"}), None),
         subprocess.TimeoutExpired(
             "codex", 0.1, output=b'{"type":"error","message":"Quota exceeded"}\n'
@@ -420,12 +425,38 @@ def test_unconfirmed_or_unrecoverable_probe_stops(
     assert len(calls) == 2
 
 
+def test_missing_probe_reply_cannot_reuse_previous_success(
+    structured_recovery_case, monkeypatch
+):
+    """回復直後に再発した場合は、前回の回答や途中の出力で再開しない。"""
+    # 二度目の probe では成功の終端と途中の応答だけを返す。
+    message = {
+        "type": "item.completed",
+        "item": {"type": "agent_message", "text": PROBE_RESPONSE},
+    }
+    calls = script_codex_calls(
+        monkeypatch,
+        [
+            (1, jsonl(SESSION, CAPACITY), None),
+            (0, jsonl(COMPLETED), PROBE_RESPONSE),
+            (1, jsonl(CAPACITY), None),
+            (0, jsonl(message, COMPLETED), None),
+        ],
+    )
+    with pytest.raises(CmocError, match="回復確認 probe"):
+        execute(structured_recovery_case)
+    assert len(calls) == 4
+    assert "resume" in calls[2]["argv"]
+    for probe in (calls[1], calls[3]):
+        assert "resume" not in probe["argv"] and "--output-schema" not in probe["argv"]
+
+
 def test_resume_failure_never_starts_fresh_session(recovery_control_case, monkeypatch):
     calls = script_codex_calls(
         monkeypatch,
         [
             (1, jsonl(SESSION, CAPACITY), None),
-            (0, jsonl(COMPLETED), "ready"),
+            (0, jsonl(COMPLETED), PROBE_RESPONSE),
             (1, jsonl({"type": "error", "message": "session does not exist"}), None),
         ],
     )
@@ -474,10 +505,10 @@ def test_recovery_during_correction_preserves_turn_budget(
             (0, jsonl(SESSION, COMPLETED), "{}"),
             (1, jsonl(CAPACITY), None),
             (1, jsonl(QUOTA), None),
-            (0, jsonl(COMPLETED), "ready"),
+            (0, jsonl(COMPLETED), PROBE_RESPONSE),
             (0, jsonl(COMPLETED), "{}"),
             (1, jsonl(CAPACITY), None),
-            (0, jsonl(COMPLETED), "ready"),
+            (0, jsonl(COMPLETED), PROBE_RESPONSE),
             (0, jsonl(COMPLETED), "{}"),
         ],
     )
@@ -547,7 +578,7 @@ def test_interruption_wins_over_probe_success(
             monkeypatch,
             [
                 (1, jsonl(CAPACITY), None),
-                (0, jsonl(COMPLETED), "ready"),
+                (0, jsonl(COMPLETED), PROBE_RESPONSE),
             ],
             on_call=on_call,
         )
@@ -640,7 +671,9 @@ def test_parallel_capacity_checks_share_only_matching_conditions(
         if prompt != "prompt":
             assert registered.wait(5)
             probes.append(codex_arg_value(argv, "--model"))
-        Path(codex_arg_value(argv, "--output-last-message")).write_text("ready")
+        Path(codex_arg_value(argv, "--output-last-message")).write_text(
+            PROBE_RESPONSE if prompt != "prompt" else "ready"
+        )
         return subprocess.CompletedProcess(argv, 0, jsonl(COMPLETED), "")
 
     monkeypatch.setattr(runtime, "run_codex_subprocess", run)

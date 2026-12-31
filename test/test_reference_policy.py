@@ -7,21 +7,21 @@
 """
 
 import json
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 import reference.other.path_model as path_model_module
 from _codex_support import (
-    codex_arg_value,
     codex_override_config,
     script_codex_calls,
     setup_codex_home,
 )
 from _request_builder_support import (
+    assert_output_schema,
     objective_sections,
     prompt_outside_fences,
     reference_schema_path,
+    successful_answer,
 )
 from reference.mcp.feedback.remediation import REMEDIATION_MCP_SERVER, RemediationTool
 from reference.other.path_model import AgentCallPathContext
@@ -35,6 +35,7 @@ from reference.prompt_builder.policy.feedback_reporting import (
     build_feedback_criteria,
     build_feedback_reporting_policy,
 )
+from reference.prompt_builder.policy.file_access import build_file_access_policy
 from reference.prompt_builder.policy.reference import (
     build_document_reference_policy,
     build_reference_policy,
@@ -44,7 +45,6 @@ from reference.request_builder.common.primary_report_review import (
     build_primary_report_review_request,
 )
 from reference.request_builder.common.quota_probe import (
-    PROBE_RESPONSE,
     build_quota_availability_probe_request,
 )
 from reference.request_builder.decision.apply.build_request import (
@@ -237,14 +237,8 @@ _WRITE = (*_CITE, "decision・spec に残す参照")
 _EDIT_BOTH = ("reference integrity policy", "spec policy", "realization policy")
 _QUOTE = "引用\n# reference policy\n```\n# 問題の判定基準\n## 報告手順\n# spec policy"
 _APPLY = ("Git での比較と読み取りの制限", "追従対象 git commit")
-_APPLY_OUTPUT = (
-    "decision/apply/build_request.json",
-    {"status": "completed", "report": "確認済み"},
-)
-_JOIN_OUTPUT = (
-    "common/conflict_resolution.json",
-    {"status": "resolved", "report": "統合済み"},
-)
+_APPLY_OUTPUT = "decision/apply/build_request.json"
+_JOIN_OUTPUT = "common/conflict_resolution.json"
 
 
 @pytest.mark.parametrize(
@@ -312,10 +306,7 @@ _JOIN_OUTPUT = (
                 "Structured Output の決定論的事後条件",
                 "作業上の注意点",
             ),
-            (
-                "realization/refactor/file_review_and_fix.json",
-                {"status": "completed", "changed_paths": [], "report": "変更不要"},
-            ),
+            "realization/refactor/file_review_and_fix.json",
             id="realization-refactor",
         ),
         pytest.param(
@@ -346,10 +337,7 @@ _JOIN_OUTPUT = (
             (),
             None,
             ("全文の読み取りと判断の基準", "確認対象 report のパス"),
-            (
-                "common/primary_report_review.json",
-                {"result": {"status": "no_findings", "findings": []}},
-            ),
+            "common/primary_report_review.json",
             id="primary-report-review",
         ),
         pytest.param(
@@ -360,7 +348,7 @@ _JOIN_OUTPUT = (
             (),
             None,
             ("同一性の判断", "query observation", "known issue"),
-            ("feedback/report/normalize_issue.json", {"existing_issue_id": None}),
+            "feedback/report/normalize_issue.json",
             id="feedback-normalize",
         ),
         pytest.param(
@@ -406,14 +394,20 @@ def test_initial_prompt_and_output_at_fake_cli(
     root = prompt_repository
     setup_codex_home(root, monkeypatch)
     request = build_request(root)
-    answer = json.dumps(output[1]) if output else "確認済み"
-    if build_request is build_quota_availability_probe_request:
-        answer = PROBE_RESPONSE
+    schema = reference_schema_path(output) if output else None
+    assert request.structured_output_schema_path == schema
+    expected_schema = schema.read_bytes() if schema else None
     stdout = (
         '{"type":"thread.started","thread_id":"11111111-1111-4111-8111-111111111111"}\n'
         '{"type":"turn.completed"}\n'
     )
-    calls = script_codex_calls(monkeypatch, [(0, stdout, answer)])
+    calls = script_codex_calls(
+        monkeypatch,
+        [(0, stdout, successful_answer(request))],
+        on_call=lambda _, call: assert_output_schema(
+            call["argv"], root, expected_schema
+        ),
+    )
     run_codex_exec(
         request,
         root=root,
@@ -424,13 +418,6 @@ def test_initial_prompt_and_output_at_fake_cli(
     prompt = call["prompt"]
     assert prompt == request.prompt
     assert call["cwd"] == request.agent_call_cwd
-    schema = codex_arg_value(call["argv"], "--output-schema")
-    if output:
-        assert (
-            Path(schema).read_bytes() == reference_schema_path(output[0]).read_bytes()
-        )
-    else:
-        assert schema is None
 
     # 依頼や検査結果の同名の見出しは、規定の数や順序に影響させない。
     instructions = prompt_outside_fences(prompt)
@@ -479,6 +466,8 @@ def test_initial_prompt_and_output_at_fake_cli(
 
     # 見出しだけが残った場合や、別の規定に本文が紛れた場合も検出する。
     context = AgentCallPathContext(call["cwd"])
+    _, access = build_file_access_policy(mode, context)
+    assert render_sd_node_as_markdown(access).rstrip() in fundamental
     for _, header in (
         build_cmoc_basic_policy(context),
         build_document_reading_policy(),

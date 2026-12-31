@@ -19,6 +19,7 @@ from _codex_support import (
 from _command_support import write_python_executable
 from _report_support import assert_report_layout, report_metadata, report_section
 from _request_builder_support import objective_sections
+from reference.request_builder.common.quota_probe import PROBE_RESPONSE
 
 import commons.runtime_cli as runtime_cli
 import commons.runtime_codex_exec as exec_module
@@ -227,7 +228,7 @@ def test_review_waits_probes_and_resumes_with_common_recovery(
                 + json.dumps({"type": "turn.failed", "error": {"message": reason}}),
                 None,
             ),
-            (0, _SUCCESS, "available"),
+            (0, _SUCCESS, PROBE_RESPONSE),
             (0, _SUCCESS, json.dumps({"result": _NONE})),
         ],
     )
@@ -260,7 +261,7 @@ def test_review_cancellation_prevents_all_subsequent_calls(
             0, (1, '{"type":"turn.failed","error":{"message":"Quota exceeded"}}', None)
         )
     if phase == "probe":
-        replies.insert(1, (0, _SUCCESS, "available"))
+        replies.insert(1, (0, _SUCCESS, PROBE_RESPONSE))
 
     def on_call(number, call):
         if (phase in {"initial", "acceptance"} and number == 1) or (

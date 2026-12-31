@@ -42,6 +42,7 @@ from _git_support import (
     run_git,
 )
 from _report_support import report_metadata, report_section
+from _request_builder_support import assert_join_call, configure_join
 
 import cmoc_runtime
 import commons.runtime_cli as runtime_cli
@@ -1799,7 +1800,7 @@ def test_session_join_rechecks_new_problems_against_original_heads(
     root, home = session_completion_repository
     monkeypatch.chdir(root)
     setup_codex_home(tmp_path, monkeypatch)
-    seed_search_config(root)
+    configure_join(root, CmocConfig())
     write_refactor_state(root, {})
     doc = root / "spec/local.md"
     item = "# [SPC-000001] session\n"
@@ -1817,8 +1818,7 @@ def test_session_join_rechecks_new_problems_against_original_heads(
     def repair(index, call):
         assert Path(call["cwd"]) == root
         assert not merge_conflict_module.unmerged_paths(root)
-        assert f"- {{{{source_commit}}}} = {home_commit}" in call["prompt"]
-        assert f"- {{{{target_commit}}}} = {session_commit}" in call["prompt"]
+        assert_join_call(call, root, source=home_commit, target=session_commit)
         diagnostics = call["prompt"].split("# 統合結果の検査で見つかった問題")[1]
         if index == 1:
             assert "duplicate [SPC-000001]" in diagnostics

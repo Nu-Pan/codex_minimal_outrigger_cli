@@ -25,8 +25,6 @@ import pytest
 from _cli_support import runner, terminal_primary_report
 from _codex_support import (
     call_decision_validation,
-    codex_arg_value,
-    codex_override_config,
     script_codex_calls,
     setup_codex_home,
 )
@@ -44,6 +42,8 @@ from _report_support import (
     report_section,
     report_text,
 )
+from _request_builder_support import assert_join_call, configure_join
+from reference.request_builder.common.quota_probe import PROBE_RESPONSE
 from reference.request_builder.decision.assist.build_request import (
     build_decision_assist_request,
 )
@@ -67,7 +67,7 @@ import sub_commands.run.abandon as run_abandon_module
 from basic.acp import AgentCallParameter, FileAccessMode
 from commons.runtime_codex_exec import run_codex_exec
 from commons.runtime_codex_recovery import check_recovery_interruption
-from commons.runtime_config import load_config, write_config
+from commons.runtime_config import load_config
 from commons.runtime_decision_validation import validate_decisions
 from commons.runtime_errors import CmocError
 from commons.runtime_ids import is_common_id
@@ -99,7 +99,6 @@ from commons.runtime_state import (
     state_path,
     write_state,
 )
-from config.cmoc_config import CodexCallConfig, CodexModelProviderConfig
 from main import app
 
 # agent 応答は差し替え、観測を送信しないため、collector の起動・probe を準備しない。
@@ -3070,14 +3069,7 @@ def test_run_join_conflict_launch_uses_shared_settings(
     # 起動設定の検査で同じ Git snapshot 取得・全件列挙を繰り返さない。
     monkeypatch.setattr(merge_module, "merge_refactor_states", lambda *_args: None)
     setup_codex_home(tmp_path, monkeypatch)
-    config = load_config(root)
-    config.codex.model_providers["shared"] = CodexModelProviderConfig(
-        {"base_url": "https://shared.invalid/v1", "env_key": "SHARED_AUTH"}
-    )
-    config.codex.agent_calls["build_merge_conflict_resolution_request"] = (
-        CodexCallConfig("shared", "shared-model", "shared-effort")
-    )
-    write_config(root / ".cmoc/gt/config.json", config)
+    configure_join(root, load_config(root))
     commit_work_unit(root, "configure shared editing")
 
     def conflict(worktree):
@@ -3111,6 +3103,12 @@ def test_run_join_conflict_launch_uses_shared_settings(
         else:
             run_worktree = Path(call["cwd"])
             assert run_worktree != root
+            assert_join_call(
+                call,
+                root,
+                source=run_git(root, "rev-parse", "HEAD").stdout.strip(),
+                target=run_git(run_worktree, "rev-parse", "HEAD").stdout.strip(),
+            )
             if git_conflict and index == (4 if automatic else 1):
                 assert "統合結果の検査で見つかった問題" not in call["prompt"]
                 assert merge_conflict_module.unmerged_paths(run_worktree) == [
@@ -3167,17 +3165,6 @@ def test_run_join_conflict_launch_uses_shared_settings(
         )
         assert "resume" not in second["argv"]
     assert _state(state_path)["run"]["state"] == "ready"
-    call = calls[-1]
-    assert codex_arg_value(call["argv"], "--model") == "shared-model"
-    overrides = codex_override_config(call["argv"])
-    assert overrides["model_provider"] == "shared"
-    assert overrides["model_reasoning_effort"] == "shared-effort"
-    assert overrides["model_providers"] == {
-        "shared": {
-            "base_url": "https://shared.invalid/v1",
-            "env_key": "SHARED_AUTH",
-        }
-    }
     logs = [
         json.loads(path.read_text())
         for path in (root / ".cmoc/gu/log/codex").glob("*/*_call.json")
@@ -4949,7 +4936,7 @@ def test_refactor_corrects_paths_but_never_corrects_accepted_incomplete(
                 '{"type":"error","message":"Quota exceeded"}\n',
                 "移動済み",
             ),
-            (0, '{"type":"turn.completed"}\n', "probe"),
+            (0, '{"type":"turn.completed"}\n', PROBE_RESPONSE),
         ]
     calls = script_codex_calls(
         monkeypatch,

@@ -16,6 +16,7 @@ from _codex_support import (
 from _git_support import init_repo, run_git
 from _request_builder_support import reference_schema_path
 from reference.other.cmoc_config import DocumentSearchConfig
+from reference.request_builder.common.quota_probe import PROBE_RESPONSE
 
 import cmoc_runtime
 import commons.runtime_codex_exec as runtime_codex_exec
@@ -693,7 +694,10 @@ def test_run_codex_exec_logs_capacity_recovery_calls(
                 "",
             )
         output = Path(argv[argv.index("--output-last-message") + 1])
-        output.write_text(json.dumps({"ok": True}), encoding="utf-8")
+        output.write_text(
+            PROBE_RESPONSE if len(prompts) == 2 else json.dumps({"ok": True}),
+            encoding="utf-8",
+        )
         return subprocess.CompletedProcess(argv, 0, '{"type":"turn.completed"}\n', "")
 
     monkeypatch.setattr(runtime_codex_exec, "run_codex_subprocess", fake_run)
@@ -805,7 +809,7 @@ def test_run_codex_exec_keeps_agent_diff_after_capacity_recovery(
                 '{"type":"error","message":"Selected model is at capacity"}\n',
                 None,
             ),
-            (0, stdout, '{"ok":true}\n'),
+            (0, stdout, PROBE_RESPONSE),
             (0, stdout, '{"ok":true}\n'),
         ],
         on_call=retain_artifact,

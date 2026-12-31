@@ -16,11 +16,13 @@ from _codex_support import (
     setup_codex_home,
 )
 from _git_support import SESSION_ID, run_git
+from _request_builder_support import reference_schema_path
 from reference.mcp.feedback.remediation import (
     REMEDIATION_MCP_SERVER,
     build_remediation_tools,
 )
 from reference.mcp.feedback.remediation import RemediationTool as Tool
+from reference.request_builder.common.quota_probe import PROBE_RESPONSE
 from test_feedback import _context, _payload, _remediation_output, _store_agent_issue
 
 from commons.runtime_feedback_remediation_mcp import REMEDIATION_CONNECTION_ENV
@@ -191,6 +193,15 @@ def test_retry_resume_proposal_and_receipt(issue_run, monkeypatch):
                 assert Tool.GET_ISSUE.qualified_name in call["prompt"]
                 tools = invoke()
                 assert len(tools) == 6 and tools == build_remediation_tools()
+                # 判定案と作業失敗を受け取るのは修正用 MCP の検査操作だけ。
+                [validate] = [
+                    tool for tool in tools if tool["name"] == Tool.VALIDATE_RESULT
+                ]
+                assert validate["inputSchema"] == json.loads(
+                    reference_schema_path(
+                        "feedback/report/remediate_issue.json"
+                    ).read_bytes()
+                )
                 assert "cmoc_feedback.submit_observation" not in call["prompt"]
                 assert "提出状況" in call["prompt"] and "日本語" in call["prompt"]
                 _rejected(invoke(Tool.GET_ISSUE, {"issue_id": identity}))
@@ -303,9 +314,9 @@ def test_retry_resume_proposal_and_receipt(issue_run, monkeypatch):
         monkeypatch,
         [
             (1, _STARTED + _QUOTA, "検査のみ"),
-            (0, _SUCCESS, "probe"),
+            (0, _SUCCESS, PROBE_RESPONSE),
             (1, _QUOTA, "提出済み"),
-            (0, _SUCCESS, "probe"),
+            (0, _SUCCESS, PROBE_RESPONSE),
             (0, _SUCCESS, "再送済み"),
         ],
         on_call=agent,
@@ -536,7 +547,7 @@ def test_recheck_keeps_first_commit_and_rejects_previous_id(
             (0, _STARTED + _SUCCESS, "{}"),
             (0, _SUCCESS, json.dumps({"existing_issue_id": identity})),
             *(
-                [(1, _STARTED + _QUOTA, "応答途絶"), (0, _SUCCESS, "probe")]
+                [(1, _STARTED + _QUOTA, "応答途絶"), (0, _SUCCESS, PROBE_RESPONSE)]
                 if second == "confirm"
                 else []
             ),
