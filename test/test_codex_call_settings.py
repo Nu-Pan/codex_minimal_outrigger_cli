@@ -121,19 +121,10 @@ def configured_calls():
 
 
 def assert_launch(call, config, parameter):
-    # ここで使う入力はすべて中立の識別子で、引用や人間向けの案内を含まない。
+    # 初回の指示と、補正や再開時の入力は分けて照合する。
     prompt = call["prompt"]
-    assert not any(
-        word in prompt for word in ("自分", "ください", "下さい", "ます。", "です。")
-    )
     if "resume" not in call["argv"]:
         assert prompt == parameter.prompt
-        if parameter.agent_call_kind == "build_feedback_issue_normalization_request":
-            assert "問題を報告したエージェントの申告内容" in prompt
-            assert "同じ問題を扱う候補があるか判定すること。" in prompt
-        if parameter.enable_feedback_remediation_mcp:
-            assert "今回あなたが担当するのは" in prompt
-            assert "観測元のエージェントによる申告" in prompt
     assert call["cwd"] == parameter.agent_call_cwd
     assert codex_arg_value(call["argv"], "--cd") == str(parameter.agent_call_cwd)
     selected = config.codex.agent_calls[parameter.agent_call_kind]

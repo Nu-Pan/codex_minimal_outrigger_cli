@@ -7,6 +7,7 @@
 """
 
 import json
+import re
 from unittest.mock import Mock
 
 import pytest
@@ -31,15 +32,20 @@ from reference.prompt_builder.policy.cmoc_basic import (
     build_cmoc_basic_policy,
     build_document_reading_policy,
 )
+from reference.prompt_builder.policy.editor_input_handoff import (
+    build_editor_input_handoff_policy,
+)
 from reference.prompt_builder.policy.feedback_reporting import (
     build_feedback_criteria,
     build_feedback_reporting_policy,
 )
 from reference.prompt_builder.policy.file_access import build_file_access_policy
+from reference.prompt_builder.policy.fundamental import build_fundamental_policy
 from reference.prompt_builder.policy.reference import (
     build_document_reference_policy,
     build_reference_policy,
 )
+from reference.prompt_builder.policy.spec import build_spec_policy
 from reference.request_builder.basic import FileAccessMode
 from reference.request_builder.common.primary_report_review import (
     build_primary_report_review_request,
@@ -394,6 +400,7 @@ def test_initial_prompt_and_output_at_fake_cli(
     root = prompt_repository
     setup_codex_home(root, monkeypatch)
     request = build_request(root)
+    expected_prompt = request.prompt
     schema = reference_schema_path(output) if output else None
     assert request.structured_output_schema_path == schema
     expected_schema = schema.read_bytes() if schema else None
@@ -416,12 +423,17 @@ def test_initial_prompt_and_output_at_fake_cli(
     )
     [call] = calls
     prompt = call["prompt"]
-    assert prompt == request.prompt
+    assert prompt == expected_prompt
     assert call["cwd"] == request.agent_call_cwd
 
     # 依頼や検査結果の同名の見出しは、規定の数や順序に影響させない。
     instructions = prompt_outside_fences(prompt)
     objective = objective_sections(instructions)
+    # 依頼から参照する入力や作業先が、最終 prompt 内で解決できることを確かめる。
+    assert objective["scope"]
+    objective_text = "\n".join(objective.values())
+    for name in re.findall(r'<cmoc_ref target="([^"]+)"/>', objective_text):
+        assert instructions.count(f'<cmoc_block id="{name}">') == 1
     guide, rest = instructions.split("</cmoc_block>", 1)[1].split(
         '<cmoc_block id="fundamental_policy">'
     )
@@ -459,15 +471,39 @@ def test_initial_prompt_and_output_at_fake_cli(
     expected.extend(documents)
     assert _headings(fundamental) == expected
     assert _headings(after) == [*editing, *sections, "place holder definition"]
+    _, spec_policy = build_spec_policy()
+    assert (render_sd_node_as_markdown(spec_policy).rstrip() in after) == (
+        "spec policy" in editing
+    )
     definitions = after.split("# place holder definition\n")[1]
     assert f"- {{{{repo-root}}}} = {root}" in definitions
     assert f"- {{{{work-root}}}} = {call['cwd']}" in definitions
+    for key in re.findall(r"\{\{[\w-]+\}\}", objective_text):
+        assert definitions.count(f"- {key} = ") == 1
+    if handoff or validation or output == _APPLY_OUTPUT or "改善の判断基準" in sections:
+        assert objective["completion criteria"]
+    if output == _APPLY_OUTPUT:
+        assert "始点: `before`" in after and "終点: `after`" in after
+    elif "改善の判断基準" in sections:
+        assert f"- {{{{target-path}}}} = {root / 'run/src/example.py'}" in definitions
+    elif output == _JOIN_OUTPUT:
+        assert "結果を検証" in objective["task"]
+        assert "未コミットで残す" in objective["scope"]
+    elif output == "common/primary_report_review.json":
+        assert str(root / "report.md") in prompt
+        assert "全文の確認未完了を区別" in objective["goal"]
     assert "referenece format" not in instructions
 
     # 見出しだけが残った場合や、別の規定に本文が紛れた場合も検出する。
     context = AgentCallPathContext(call["cwd"])
     _, access = build_file_access_policy(mode, context)
     assert render_sd_node_as_markdown(access).rstrip() in fundamental
+    _, basic = build_fundamental_policy()
+    assert render_sd_node_as_markdown(basic).rstrip() in fundamental
+    _, handoff_policy = build_editor_input_handoff_policy()
+    assert (
+        render_sd_node_as_markdown(handoff_policy).rstrip() in fundamental
+    ) == handoff
     for _, header in (
         build_cmoc_basic_policy(context),
         build_document_reading_policy(),
@@ -497,6 +533,12 @@ def test_initial_prompt_and_output_at_fake_cli(
         assert render_sd_node_as_markdown(criteria) in after
         assert RemediationTool.GET_ISSUE.qualified_name in objective["task"]
         assert RemediationTool.VALIDATE_RESULT.qualified_name in after
+        assert "観測元のエージェントによる申告" in after
+        assert "担当 issue に必要な範囲に限る" in objective["scope"]
+    elif "query observation" in sections:
+        assert "申告内容と確認済みの事実を区別" in after
+        assert "同じ問題を扱う候補があるか判定" in objective["task"]
+        assert "候補外の issue は探索しない" in objective["scope"]
 
 
 def _headings(text):

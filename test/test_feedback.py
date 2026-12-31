@@ -4349,6 +4349,9 @@ def test_feedback_recovers_after_auto_join_without_new_calls(
         == metadata["publication_execution_id"]
     )
     assert_report_layout(invocation.read_text())
+    checks = report_section(invocation.read_text(), "検証範囲")
+    assert "公開済みの generation と案件一覧" in checks
+    assert "取り込み対象の差分検査: 以前の実行で完了" in checks
     assert run_git(root, "rev-parse", "HEAD").stdout == joined_head
     assert not raw.exists()
     assert load_report_cut(root) is None

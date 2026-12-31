@@ -5,7 +5,7 @@ import json
 import pytest
 from _cli_support import runner, terminal_primary_report
 from _git_support import SESSION_ID, current_branch, run_git
-from _report_support import report_metadata
+from _report_support import report_metadata, report_section
 from reference.mcp.feedback.remediation import RemediationTool
 from test_feedback import _fake_result, _remediation_output, _store_agent_issue
 
@@ -20,7 +20,11 @@ from sub_commands.feedback import decision, recovery, remediation, report
 def _invoke():
     result = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
-    return report_metadata(terminal_primary_report(result).read_text())
+    content = terminal_primary_report(result).read_text()
+    metadata = report_metadata(content)
+    if metadata["result"] == "recheck_pending":
+        assert "新しい入力での再確認は未実施" in report_section(content, "検証範囲")
+    return metadata
 
 
 def _repair(root, identity, calls):

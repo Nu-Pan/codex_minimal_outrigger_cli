@@ -155,6 +155,7 @@ def test_review_accepts_schema_results_and_preserves_frozen_full_input(
     assert report_metadata(rendered) == report_metadata(source)
     for name in (
         "実行結果",
+        "検証範囲",
         "要注意事項",
         "次の操作",
         "元の指示",

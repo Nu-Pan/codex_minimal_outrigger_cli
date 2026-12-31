@@ -19,6 +19,7 @@ class ReportSummary:
     scope: tuple[str, ...] = ()
     attention: tuple[str, ...] = ()
     next_actions: tuple[str, ...] = ()
+    verification: tuple[str, ...] = ()
 
 
 _PURPOSES = {
@@ -83,12 +84,20 @@ def render_report_document(
                 else "入力未確定"
             )
         )
+    # 途中保存でも最終版でも、描画時点の検証記録を参照する。
+    stages, checks = _apply_progress(fields.get("apply_stages"))
+    verification = [*summary.verification, *checks, *_recorded_checks(fields)]
     intro = markdown_sections(
         [
             *identity,
             "## 実行結果",
             summary.outcome,
-            *(f"- {_brief(item)}" for item in summary.scope),
+            *(f"- {_brief(item)}" for item in (*summary.scope, *stages)),
+            "## 検証範囲",
+            *(
+                [f"- {_brief(item)}" for item in verification]
+                or ["- 掲載時点の記録から検証範囲を特定できません。"]
+            ),
             "## 要注意事項",
             *(f"- {_brief(item)}" for item in summary.attention),
             *(
@@ -131,6 +140,100 @@ def render_report_document(
         )
         + "\n"
     )
+
+
+def _apply_progress(stages: object) -> tuple[list[str], list[str]]:
+    # 形式検証は保存内容との照合、同期と追従は受理済みの申告が根拠となる。
+    execution: list[str] = []
+    verification: list[str] = []
+    if not isinstance(stages, dict):
+        return execution, verification
+    for role, label in (
+        ("decision", "decision 形式検証・修正"),
+        ("spec", "spec 同期"),
+        ("realization", "realization 追従"),
+    ):
+        stage = stages.get(role)
+        if not isinstance(stage, dict):
+            execution.append(f"{label}: 未確認")
+            verification.append(f"{label}: 検証範囲を特定できません")
+            continue
+        status = stage.get("status")
+        if role == "decision":
+            target = "保存済みの decision 全体の形式検証（検証 MCP）"
+            verified = "合格"
+        else:
+            target = f"{label}に必要な確認・検証"
+            verified = "完了（エージェントの報告）"
+
+        # 検証後の commit や join の失敗と、検証自体の結果を分ける。
+        if status == "completed":
+            outcome = "確定済み" if stage.get("confirmed") else "未確定"
+            check = verified
+        elif status == "not_started":
+            outcome = check = "未実行"
+        elif status == "incomplete":
+            outcome = "未完了"
+            check = "未完了の申告があり、検証の完了は未確認です。実施範囲と理由は詳細結果を参照"
+        else:
+            outcome = "未完了"
+            check = "検証の完了を確認できません"
+        execution.append(f"{label}: {outcome}")
+        verification.append(f"{target}: {check}")
+    return execution, verification
+
+
+def _recorded_checks(fields: dict[str, object]) -> list[str]:
+    # 終了コードや自由記述から検証の成否を推測しない。
+    checks = []
+    for name, label in (
+        ("common_environment", "共通実行環境"),
+        ("config_validation", "設定"),
+        ("management_validation", "管理領域"),
+        ("material_validation", "検索用コンポーネント"),
+    ):
+        if fields.get(name) is not None:
+            checks.append(f"{label}: {fields[name]}")
+    lines = ["doctor の検査　" + " / ".join(checks)] if checks else []
+    count = fields.get("remediation_checkpoint_count")
+    if isinstance(count, int):
+        lines.append(f"feedback の案件判定の確定記録: {count} 件")
+    if fields.get("result") == "recheck_pending":
+        lines.append(
+            "取り込み後に判定入力の変化を検出しました。新しい入力での再確認は未実施です。"
+        )
+
+    # 復旧で以前の検査を使った場合は、今回の検査と区別する。
+    for name, label in (
+        ("abandon_preconditions", "停止処理前後の run の同一性と破棄条件の検査"),
+        ("join_preconditions", "取り込みの事前条件"),
+        ("join_diff_validation", "取り込み対象の差分検査"),
+    ):
+        if fields.get(name) is not None:
+            result = {
+                "completed": "完了",
+                "failed": "失敗",
+                "not_run": "未実行",
+                "reused": "以前の検査結果を使用",
+                "previously_completed": "以前の実行で完了",
+            }.get(str(fields[name]), "未確認")
+            lines.append(f"{label}: {result}")
+    # 取り込み済みの復旧では、差分を再検査せず Git と成立記録を照合する。
+    merge = fields.get("merge_status")
+    if merge in ("completed", "merged", "no_op"):
+        lines.append("取り込み先と準備済みの成果の一致を確認しました。")
+    elif merge == "not_confirmed":
+        lines.append("取り込みの成立を確認できませんでした。")
+    resolution = fields.get("conflict_resolution")
+    if isinstance(resolution, dict):
+        attempts = resolution.get("checks")
+        if isinstance(attempts, list) and attempts and isinstance(attempts[-1], dict):
+            passed = attempts[-1].get("passed")
+            if isinstance(passed, bool):
+                lines.append(
+                    "統合結果の直近の検査記録: " + ("合格" if passed else "不合格")
+                )
+    return lines
 
 
 def markdown_sections(lines: list[str]) -> str:

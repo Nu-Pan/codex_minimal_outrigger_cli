@@ -107,15 +107,19 @@ def _report_summary(
         scope.append("サブコマンド固有の処理段階は未開始です。")
     if spec.template == "doctor":
         scope.append(f"doctor preprocess: {_stage_status(logger, classification)}")
+        scope.append(
+            f"検索索引の同期: {_field_status(fields.get('doctor_sync_status'))}"
+        )
         for name, label in (
             ("material_validation", "検索用コンポーネントの検証"),
             ("doctor_sync_status", "検索索引の同期"),
         ):
             status = _field_status(fields.get(name))
-            scope.append(f"{label}: {status}")
             if fields.get(name) is None or status in {
                 "not_started",
                 "not_completed",
+                "未実行",
+                "未完了",
                 "失敗",
             }:
                 attention.append(f"{label}は成功を確認できていません。")

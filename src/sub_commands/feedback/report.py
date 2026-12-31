@@ -196,6 +196,9 @@ def save_feedback_invocation_report(
                 f"run state: {fields.get('state_after')}",
                 f"cleanup: {fields.get('cleanup')}",
             ),
+            verification=(
+                "公開済みの generation と案件一覧を確認しました。判定の範囲はその入力境界までです。",
+            ),
         )
     else:
         summary = ReportSummary(
@@ -2108,7 +2111,9 @@ def _render_feedback_report(
         feedback_report_summary(
             issues,
             "report 保存時点の記録です。案件の判定と generation の準備までを掲載しています。",
-            scope=("issue の検証と自動 join 後の検査は完了しています。",),
+            verification=(
+                f"案件 {len(verdicts)} 件の判定と自動 join 後の検査が完了しました。",
+            ),
             publication_pending=True,
             notices=notices,
         ),

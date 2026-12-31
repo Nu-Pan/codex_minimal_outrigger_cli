@@ -237,7 +237,7 @@ def run_doctor_preprocess(
         config_additions={},
         search_config="未確認",
         material_condition="未確認",
-        common_environment="未実行",
+        common_environment="未完了",
         management_validation="未実行",
         material_validation="未実行",
         material_status="未実行",
@@ -254,11 +254,16 @@ def run_doctor_preprocess(
         doctor_sync_result=None,
         doctor_sync_progress=None,
     )
-    _check_common_environment()
+    try:
+        _check_common_environment()
+    except CmocError:
+        update_primary_report_fields(common_environment="失敗")
+        raise
     update_primary_report_fields(common_environment="成功")
     installation_root = _installation_root(root)
     update_primary_report_fields(
         cmoc_root=str(installation_root),
+        management_validation="未完了",
         material_path=str(installation_root / ".cmoc/gu/document_search/materials"),
         material_identity={
             "embedding_sha256": SEARCH_MATERIALS.embedding.sha256,

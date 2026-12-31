@@ -508,6 +508,7 @@ def test_early_error_saves_command_specific_primary_report(
     assert captured.err.count(str(report_path)) == 1
     rendered = report_path.read_text(encoding="utf-8")
     assert_report_layout(rendered)
+    assert "検証範囲を特定できません" in report_section(rendered, "検証範囲")
     information = report_section(rendered, "実行情報")
     metadata = report_metadata(rendered)
     assert isinstance(metadata, dict)

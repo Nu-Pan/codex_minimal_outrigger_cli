@@ -1725,6 +1725,9 @@ def test_session_join_resumes_post_join_after_partial_completion(
 
     assert result.exit_code == 0, result.output
     assert session_preprocess == [root]
+    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    assert "準備済みの成果の一致を確認" in checks
+    assert "doctor の検査" not in checks
     assert current_branch(root) == home
     assert run_git(root, "rev-parse", "HEAD").stdout.strip() == imported
     assert json.loads(state_file.read_text())["session"]["state"] == "joined"
@@ -1899,6 +1902,7 @@ def test_session_join_rejects_unconfirmed_import(
         report = terminal_primary_report(result).read_text()
         metadata = report_metadata(report)
         assert metadata["merge_status"] == "not_confirmed"
+        assert "取り込みの成立を確認できません" in report_section(report, "検証範囲")
         assert (
             metadata["imported_home_commit"] is metadata["imported_home_tree"] is None
         )
