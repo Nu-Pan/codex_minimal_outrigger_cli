@@ -260,29 +260,33 @@ def test_saved_config_rejects_missing_call_without_doctor_completion(
 
 
 @pytest.mark.parametrize(
-    "kind",
+    ("kind", "original_kind"),
     [
-        "build_decision_apply_realization_request",
-        "build_realization_refactor_request",
-        "build_feedback_issue_remediation_request",
-        "build_run_join_conflict_resolution_request",
-        "build_decision_plan_request",
-        "custom_call",
+        ("build_decision_apply_realization_request", "realization_edit"),
+        ("build_realization_refactor_request", "realization_edit"),
+        ("build_feedback_issue_remediation_request", "realization_edit"),
+        (
+            "build_run_join_conflict_resolution_request",
+            "build_merge_conflict_resolution_request",
+        ),
+        (
+            "build_session_join_conflict_resolution_request",
+            "build_merge_conflict_resolution_request",
+        ),
+        ("build_decision_apply_spec_request", "spec_edit"),
+        ("build_decision_plan_request", "build_decision_assist_request"),
+        ("custom_call", "realization_edit"),
     ],
 )
 @pytest.mark.parametrize(
     "replace_original", [False, True], ids=["extra", "replacement"]
 )
 def test_saved_config_rejects_unrecognized_call_keys(
-    tmp_path, config_data, kind, replace_original
+    tmp_path, config_data, kind, original_kind, replace_original
 ):
     """builder 別 entry と未知の種別を、追加・共有設定の代用のどちらでも拒否する。"""
+    # 代用を試す場合は、該当する作業が実際に使う設定を取り除く。
     calls = config_data["codex"]["agent_calls"]
-    original_kind = (
-        "build_decision_assist_request"
-        if kind == "build_decision_plan_request"
-        else "realization_edit"
-    )
     calls[kind] = dict(calls[original_kind])
     if replace_original:
         del calls[original_kind]

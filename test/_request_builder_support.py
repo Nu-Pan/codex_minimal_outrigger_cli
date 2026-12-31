@@ -1,6 +1,16 @@
+import json
+from hashlib import sha256
 from pathlib import Path
 
+from _codex_support import codex_arg_value, codex_override_config
 from markdown_it import MarkdownIt
+from reference.request_builder.common.quota_probe import (
+    PROBE_RESPONSE,
+    build_quota_availability_probe_request,
+)
+
+from commons.runtime_config import write_config
+from config.cmoc_config import CodexCallConfig, CodexModelProviderConfig
 
 
 def prompt_outside_fences(prompt: str) -> str:
@@ -49,4 +59,87 @@ def reference_schema_path(*parts: str) -> Path:
         Path(__file__)
         .parents[1]
         .joinpath("reference", "src", "reference", "request_builder", *parts)
+    )
+
+
+def successful_answer(request):
+    """設定や指示を検査する Fake でも、各作業の出力検証を通す。"""
+    # 同じ設定で異なる出力を求める場合は、builder が指定した schema で回答例を選ぶ。
+    if request.agent_call_kind == build_quota_availability_probe_request.__name__:
+        return PROBE_RESPONSE
+    if request.structured_output_schema_path is None:
+        return "確認済み"
+    answers = {
+        "decision/apply/build_request.json": {
+            "status": "completed",
+            "report": "確認済み",
+        },
+        "realization/refactor/file_review_and_fix.json": {
+            "status": "completed",
+            "changed_paths": [],
+            "report": "変更不要",
+        },
+        "common/conflict_resolution.json": {"status": "resolved", "report": "統合済み"},
+        "common/primary_report_review.json": {
+            "result": {"status": "no_findings", "findings": []}
+        },
+        "feedback/report/normalize_issue.json": {"existing_issue_id": None},
+    }
+    relative = request.structured_output_schema_path.relative_to(
+        reference_schema_path()
+    )
+    return json.dumps(answers[relative.as_posix()])
+
+
+def assert_output_schema(argv, root, expected):
+    """Fake の起動時点で schema の指定回数・保存先・保存本文を照合する。"""
+    # 出力を要求しない call への指定や、同じ引数の二重指定も検出する。
+    assert argv.count("--output-schema") == (expected is not None)
+    if expected is not None:
+        path = Path(argv[argv.index("--output-schema") + 1])
+        assert path == root / ".cmoc/gu/schema" / f"{sha256(expected).hexdigest()}.json"
+        assert path.read_bytes() == expected
+
+
+def configure_join(root, config):
+    """両 join の共有設定だけを、ほかの作業と区別できる値にする。"""
+    # CLI からの読込を通すため、テスト用リポジトリの設定に保存する。
+    config.codex.model_providers["shared"] = CodexModelProviderConfig(
+        {"base_url": "https://shared.invalid/v1", "env_key": "SHARED_AUTH"}
+    )
+    config.codex.agent_calls["build_merge_conflict_resolution_request"] = (
+        CodexCallConfig("shared", "shared-model", "shared-effort")
+    )
+    write_config(root / ".cmoc/gt/config.json", config)
+
+
+def assert_join_call(call, root, source, target):
+    """競合解消の各回で、統合元・統合先と共有設定を Fake の入力で確かめる。"""
+    # 作業先は各 join で独立に確認し、そこへ両 commit を正しい向きで渡す。
+    prompt = call["prompt"]
+    assert f"- {{{{work-root}}}} = {call['cwd']}" in prompt
+    assert f"- {{{{source_commit}}}} = {source}" in prompt
+    assert f"- {{{{target_commit}}}} = {target}" in prompt
+    assert "# file access policy (join_conflict_resolution)" in prompt
+    assert (
+        "index を更新せず、作業結果を未コミットで残す"
+        in objective_sections(prompt)["scope"]
+    )
+
+    # 再検査に基づく依頼でも、同じ設定・tool・出力形式を使う。
+    argv = call["argv"]
+    assert codex_arg_value(argv, "--model") == "shared-model"
+    overrides = codex_override_config(argv)
+    assert overrides["model_provider"] == "shared"
+    assert overrides["model_reasoning_effort"] == "shared-effort"
+    assert overrides["model_providers"] == {
+        "shared": {"base_url": "https://shared.invalid/v1", "env_key": "SHARED_AUTH"}
+    }
+    assert {
+        name for name, server in overrides["mcp_servers"].items() if server["enabled"]
+    } == {"cmoc_document_search", "cmoc_feedback"}
+    assert_output_schema(
+        argv,
+        root,
+        reference_schema_path("common/conflict_resolution.json").read_bytes(),
     )

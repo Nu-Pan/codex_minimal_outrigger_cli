@@ -906,18 +906,18 @@ def run_codex_exec(
             returncode = poll.returncode
             outcome = classify_codex_call(poll.stdout, poll.returncode)
             if outcome == "succeeded":
-                # builder は固定 literal を指定しないため、短い非空応答を確認する。
+                # 今回の最終回答だけを、依頼文と共通の応答定義に照合する。
+                from reference.request_builder.common.quota_probe import PROBE_RESPONSE
+
                 try:
-                    response = probe_output.read_text(encoding="utf-8")
-                except FileNotFoundError, UnicodeError:
-                    response = ""
-                if not response.strip() or len(response) > 4096:
+                    response = probe_output.read_text(encoding="utf-8").strip()
+                except OSError, UnicodeError:
+                    response = None
+                if response != PROBE_RESPONSE:
                     outcome = "failed"
-            if outcome != "succeeded":
-                error = (
-                    codex_error_text(poll.stdout, poll.stderr)
-                    or "probe response unavailable"
-                )
+                    error = "probe response missing or invalid"
+            else:
+                error = codex_error_text(poll.stdout, poll.stderr) or "probe failed"
             check_recovery_interruption()
             return outcome
         except subprocess.TimeoutExpired as exc:

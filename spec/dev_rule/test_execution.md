@@ -23,7 +23,7 @@
 
 ## [SPC-000613] repository root と Python interpreter を決定する
 
-検査対象は現在の worktree とする [DEC-000102]。Python interpreter は、現在の worktree、同じリポジトリの main worktree の順に、構築済み環境から選択する。
+同じリポジトリの構築済み `.venv` を使い、その場所にかかわらず現在の worktree を検査する [DEC-000102]。Python interpreter は、現在の worktree、次いで main worktree の順に選ぶ。
 
 次の例では、検査対象の root を `cmoc_work_root`、main の root を `cmoc_main_root` に絶対パスで設定しておく。cmoc の呼び出しでは作業先の定義 [DEC-000020] による `{{work-root}}` と `{{repo-root}}` を使う。
 
@@ -261,7 +261,7 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 
 ## [SPC-000629] 完了を判定する
 
-fresh な完了ゲートの対象となる変更は、通常検証の全 command が成功し、明示指示による追加検証がある場合はその検証も成功した場合に限り完了とする。実経路統合テストを追加した場合は、実経路統合テスト [SPC-000637] が定める検証要件も満たす必要がある。
+必要な検証に未実施や失敗があれば、作業は未完了とする [DEC-000102]。最終変更後の完了ゲート [SPC-000625] では、通常検証の全 command と、明示された追加検証のすべてが成功した場合に限り完了とする。実経路統合テストを追加した場合は、実経路統合テスト [SPC-000637] が定める検証要件も満たす必要がある。
 
 - 明示指示がなく Real Codex CLI を使う test が実行対象外の場合、その未実行は通常検証や作業の未完了理由にしない。
 - 指示された追加検証に未実行、失敗、または環境不足による skip がある場合は、追加検証と作業を未完了とする。通常検証の成功で代替してはいけない。
@@ -282,7 +282,7 @@ fresh な完了ゲートの対象となる変更は、通常検証の全 command
 - 追加検証の実行有無と結果、親 sandbox 外での command 実行の承認状況、および実際の起動場所。実経路統合テストでは focused test と full pytest の結果を区別する
 - test 数、skip 数、および skip reason
 - model provider、quota、timeout など、出力から確認できた実行上の原因
-- 通常検証と追加検証それぞれが fresh に完了したか、および作業の完了判定。未完了ならその理由
+- 通常検証と追加検証それぞれが fresh に完了したか、および作業の完了判定。未完了ならその範囲と理由。環境の不足があれば、何が足りず、どの検証に影響したか
 
 明示指示がない場合、Real Codex CLI を使う test は「実行対象外（明示指示なし）」と報告し、実行成功や環境不足による skip と区別する。指示された追加検証は、成功、失敗、未実行、または環境不足による skip とその理由を報告する。Fake Codex CLI だけによる成功を、Real Codex CLI との互換性や実経路の検証済みという結果として報告してはいけない。
 

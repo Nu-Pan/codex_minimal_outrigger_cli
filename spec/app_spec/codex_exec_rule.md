@@ -58,8 +58,8 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 
 - Codex CLI に Structured Output を要求する場合は、必ず `--output-schema` を使うこと
 - `--output-schema` を使わずにプロンプト上だけで JSON 出力を要求するのは禁止
-- スキーマは、一度 `{{repo-root}}/.cmoc/gu/schema/{{hash}}.json` に保存して、これを Codex CLI に参照させること
-- `{{hash}}` は schema 本文の SHA256 ハッシュとする
+- 初回の起動前に、作業ごとの定義 [DEC-000022] が指定した schema の本文を `{{repo-root}}/.cmoc/gu/schema/{{hash}}.json` に保存する。`{{hash}}` はその本文の SHA256 ハッシュとする
+- 同じ agent call の初回と補正では、`--output-schema` にこの保存先を指定し、出力の機械的検証 [SPC-000043] にも同じ本文を使う [DEC-000128]。retry・回復待ち後の再開でも差し替えない
 - Structured Output の出力要件は、JSON Schema で説明できる限り schema だけで説明し、schema を正本とする。対象は次の事項とする
     - field の意味
     - 型
@@ -109,7 +109,7 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 - 最初の出力補正に入る直前に、agent call の開始前を基準とする作業成果物の差分を固定する。回復待ちを経て本来の作業を再開した場合も、その作業の完了分を含める。以後の補正とその再開で固定し直さない
 - Codex call ごとの prompt、log、および Structured Output schema の保存物は、本節でいう作業成果物の差分に含めない
 - 補正中は、固定した差分を変動させてはいけない。補正中に変動を検出した場合は、出力修正だけでは解消できない失敗として扱う。書き込む process の停止と差分の帰属を確認し、補正による変更だけを取り消す [DEC-000073]。既存の変更や並行した人間の編集を上書きせず、安全に戻せなければ残存差分と理由を示す
-- 補正 turn の cwd と Structured Output schema は、元の agent call と整合させる
+- 補正 turn の cwd は元の agent call と整合させる。schema は初回に保存した本文を使う規則 [SPC-000042] に従う
 
 ### [SPC-000046] 補正不能時の扱い
 

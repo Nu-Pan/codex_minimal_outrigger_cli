@@ -972,6 +972,49 @@ def test_concurrent_initial_handoffs_keep_process_sources(directory, monkeypatch
     assert len({source["codex_call_id"] for source in observed.values()}) == 2
 
 
+@pytest.mark.parametrize("outcome", ["failed", "cancelled"])
+def test_unsuccessful_initial_exec_blocks_transition_and_public_resume(
+    directory, monkeypatch, initial_request, outcome
+):
+    """初回の失敗・取消を通知し、成功情報や UUID が残っても対話を開かない。"""
+    # 初回成功後の起動失敗と同じ条件で、再開元の正式な終了記録まで作る。
+    stub_codex_overrides(monkeypatch)
+    write_config(directory / ".cmoc/gt/config.json", CmocConfig())
+    command = initial_command(initial_request)
+    notify = Mock()
+    monkeypatch.setattr(tui_module, "notify_terminal_result", notify)
+    monkeypatch.setattr(runtime_cli, "notify_terminal_result", notify)
+
+    def cancel(_call):
+        # UUID と成功の終端が届いた直後、初回 process の終了前に取り消す。
+        exec_module.current_recovery_cancellation().set()
+
+    initial = fake_initial(
+        monkeypatch,
+        returncode=7 if outcome == "failed" else 0,
+        on_call=cancel if outcome == "cancelled" else None,
+    )
+    dialogs = fake_tui(monkeypatch)
+    with pytest.raises(typer.Exit):
+        runtime_cli.run_cli_subcommand(
+            lambda: (
+                tui_module.run_codex_tui(
+                    initial_request, root=directory, config=CmocConfig()
+                ).returncode
+            ),
+            command_name=command,
+            doctor_preprocess=False,
+            tui_process=True,
+        )
+
+    # 初回完了通知も再開時の再送も許さない。
+    [source] = logs_dir(directory).glob("*.jsonl")
+    with pytest.raises(CmocError, match="再開条件を満たしません"):
+        tui_module.resume_codex_tui(source.stem, directory)
+    notify.assert_called_once_with(command, directory, outcome)
+    assert len(initial) == 1 and not dialogs
+
+
 @pytest.mark.parametrize(("builder", "command"), BUILDERS)
 @pytest.mark.parametrize("outcome", ["completed", "abnormal", "preparation", "spawn"])
 def test_public_resume_accepts_fixed_id_after_initial_success(

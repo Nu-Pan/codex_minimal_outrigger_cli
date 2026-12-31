@@ -127,6 +127,7 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
     )
     monkeypatch.setattr(runtime_codex_exec, "timestamp", lambda: next(timestamps))
     probe_prompt = quota_probe_prompt(root)
+    reply = f" \t{quota_probe.PROBE_RESPONSE}\n"
     call_records = script_codex_calls(
         monkeypatch,
         [
@@ -136,7 +137,7 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
                 '{"type": "error", "message": "Quota exceeded"}\n',
                 None,
             ),
-            (0, '{"type": "turn.completed"}\n', '{"probe": true}'),
+            (0, '{"type": "turn.completed"}\n', reply),
             (0, '{"type": "turn.completed"}\n', '{"ok": true}'),
         ],
     )
@@ -227,7 +228,7 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
     )
     assert Path(probe_logs[0]["prompt_log_path"]).read_text() == probe_prompt
     assert Path(probe_logs[0]["stderr_log_path"]).read_text() == ""
-    assert Path(probe_logs[0]["output_path"]).read_text() == '{"probe": true}'
+    assert Path(probe_logs[0]["output_path"]).read_text() == reply
     main_entries = [
         (path, log) for path, log in call_entries if log["purpose"] == "codex exec"
     ]
@@ -404,7 +405,7 @@ def test_run_codex_exec_reruns_after_quota_without_session_id(
         monkeypatch,
         [
             (1, '{"type":"error","message":"Quota exceeded"}\n', None),
-            (0, '{"type":"turn.completed"}\n', '{"probe": true}'),
+            (0, '{"type":"turn.completed"}\n', quota_probe.PROBE_RESPONSE),
             (0, '{"type":"turn.completed"}\n', '{"ok": true}'),
         ],
     )
@@ -506,7 +507,7 @@ def test_quota_probe_rejects_invalid_jsonl_with_zero_returncode_and_valid_output
         monkeypatch,
         [
             (1, '{"type":"error","message":"Quota exceeded"}\n', None),
-            (0, "not-json\n", '{"probe": true}'),
+            (0, "not-json\n", quota_probe.PROBE_RESPONSE),
         ],
     )
     logger = SubcommandLogger(root, "test")
@@ -592,7 +593,7 @@ def test_parallel_quota_calls_share_probe_result(
                 )
         output = Path(argv[argv.index("--output-last-message") + 1])
         output.write_text(
-            json.dumps({"probe": True} if kind == "probe" else {"ok": True})
+            quota_probe.PROBE_RESPONSE if kind == "probe" else json.dumps({"ok": True})
         )
         return subprocess.CompletedProcess(argv, 0, '{"type":"turn.completed"}\n', "")
 
