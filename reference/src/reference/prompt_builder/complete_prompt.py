@@ -85,7 +85,6 @@ def build_complete_prompt(
     include_routing_policy: bool = False,
     include_editor_input_handoff_policy: bool = False,
     include_realization_feedback_criteria: bool = False,
-    enable_document_search_mcp: bool = False,
     enable_feedback_reporting: bool = False,
 ) -> list[SDHeader | SDTagBlock]:
     """冒頭で作業の背景、依頼、期待する状態を伝え、必要な規定と入力を続ける。
@@ -113,7 +112,6 @@ def build_complete_prompt(
         include_routing_policy: 関連する原文の検索・確認方法を含めるか。
         include_editor_input_handoff_policy: 依頼の引き渡しに関する文面を含めるか。
         include_realization_feedback_criteria: 報告規定に実装作業での追加条件を含めるか。
-        enable_document_search_mcp: 文書検索 MCP の提供状態。検索方法の選択に使う。
         enable_feedback_reporting: reporter の提供状態。有効なときだけ報告規定を含める。
 
     Returns:
@@ -173,12 +171,7 @@ def build_complete_prompt(
     )
     _append(fundamental_policy_prompt, build_fundamental_policy())
     if include_routing_policy:
-        _append(
-            fundamental_policy_prompt,
-            build_routing_policy(
-                enable_document_search_mcp=enable_document_search_mcp,
-            ),
-        )
+        _append(fundamental_policy_prompt, build_routing_policy())
     if include_cmoc_basic_instruction:
         _append(
             fundamental_policy_prompt,

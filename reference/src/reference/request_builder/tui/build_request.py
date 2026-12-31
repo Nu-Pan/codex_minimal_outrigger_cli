@@ -77,7 +77,6 @@ def build_tui_request(
             include_routing_policy=True,
             include_editor_input_handoff_policy=True,
             include_realization_feedback_criteria=True,
-            enable_document_search_mcp=True,
             enable_feedback_reporting=True,
         )
         prompt = render_sd_node_as_markdown(*complete_prompt)
@@ -90,6 +89,5 @@ def build_tui_request(
         structured_output_schema_path=None,
         agent_call_cwd=path_context.agent_call_cwd,
         enable_editor_input_handoff_mcp=True,
-        enable_document_search_mcp=True,
         tui_resume_session_id=None if resume is None else resume.codex_session_id,
     )

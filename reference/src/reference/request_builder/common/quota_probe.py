@@ -36,6 +36,4 @@ def build_quota_availability_probe_request(
         prompt=render_sd_node_as_markdown(*prompt),
         structured_output_schema_path=None,
         agent_call_cwd=path_context.agent_call_cwd,
-        # NOTE 短い応答による可用性確認には文書検索を使わない。
-        enable_document_search_mcp=False,
     )

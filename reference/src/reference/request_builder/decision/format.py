@@ -23,7 +23,7 @@ def build_decision_format_request(agent_call_cwd: Path) -> AgentCallParameter:
     # 形式修正は apply の隔離された作業先だけで行う。
     path_context = AgentCallPathContext.for_worktree_root(agent_call_cwd, kind="linked")
 
-    # decision 全体の検査が必要なので、差分や文書検索による対象の絞り込みはしない。
+    # decision 全体を検査するため、差分や検索結果で対象を絞り込まない。
     file_access_mode = FileAccessMode.DECISION_WRITE
     validation_tool = f"{VALIDATION_MCP_SERVER}.{VALIDATION_TOOL_NAME}"
     complete_prompt = build_complete_prompt(

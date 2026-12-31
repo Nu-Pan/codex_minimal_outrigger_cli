@@ -94,7 +94,6 @@ def build_merge_conflict_resolution_request(
         include_realization_policy=True,
         include_routing_policy=True,
         include_realization_feedback_criteria=True,
-        enable_document_search_mcp=True,
         enable_feedback_reporting=True,
     )
     return AgentCallParameter(
@@ -103,5 +102,4 @@ def build_merge_conflict_resolution_request(
         prompt=render_sd_node_as_markdown(*prompt),
         structured_output_schema_path=Path(__file__).with_suffix(".json"),
         agent_call_cwd=path_context.agent_call_cwd,
-        enable_document_search_mcp=True,
     )

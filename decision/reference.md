@@ -4,15 +4,16 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 
 ## [DEC-000020] 作業先・設定・呼び出しの共通部分
 
+ベクトル検索の廃止 [DEC-000012] に伴い、検索設定と文書検索 MCP の有効化指定を委任から外す。`config.json` 直下の旧キー `document_search` は新規作成・補完しない。既存の値は無視してそのまま残し、このキーの有無や値を起動条件にしない。
+
 - **worktree の照合と各 root の導出**　[path_model.py](../reference/src/reference/other/path_model.py)\
   `AgentCallPathContext`、`RootPathPlaceHolder`\
   `resolve_work_root`、`resolve_repo_root`\
   `resolve_run_root`、`resolve_cmoc_root`
 
-- **設定の構造・キー・既定値と検索設定の制約**　[cmoc_config.py](../reference/src/reference/other/cmoc_config.py)\
+- **設定の構造・キー・既定値**　[cmoc_config.py](../reference/src/reference/other/cmoc_config.py)\
   `CmocConfig`、`CmocConfigCodex`\
-  `CodexCallConfig`、`CodexModelProviderConfig`\
-  `DocumentSearchConfig`
+  `CodexCallConfig`、`CodexModelProviderConfig`
 
 - **呼び出し引数、アクセスモード、MCP の提供指定、再開入力**　[request_builder/basic.py](../reference/src/reference/request_builder/basic.py)\
   `AgentCallParameter`、`FileAccessMode`、`TuiResumeTarget`
@@ -117,23 +118,14 @@ apply の両段階、両 join の競合解消、feedback の同一性判定、re
 - **回復確認**　[quota_probe.py](../reference/src/reference/request_builder/common/quota_probe.py)\
   `build_quota_availability_probe_request`、応答として求める文字列 `PROBE_RESPONSE`
 
-## [DEC-000023] MCP tool と検索モデル
+## [DEC-000023] MCP tool の定義
+
+ベクトル検索の廃止 [DEC-000012] に伴い、文書検索 tool の公開定義、候補数の範囲、埋め込みモデルと入力条件の委任を解除する。
 
 - **decision の検査規則と検証 tool の公開定義**　[decision_validation.py](../reference/src/reference/mcp/decision_validation.py)\
   `VALIDATION_MCP_SERVER`、`VALIDATION_TOOL_NAME`\
   `VALIDATION_TOOL_DESCRIPTION`、`VALIDATION_TOOL_ANNOTATIONS`\
   `VALIDATION_TOOL_INPUT_SCHEMA`、`VALIDATION_TOOL_OUTPUT_SCHEMA`
-
-- **文書検索 tool の公開定義**　[document_search.py](../reference/src/reference/mcp/document_search.py)\
-  `SEARCH_MCP_SERVER`、`SEARCH_TOOL_NAME`\
-  `SearchErrorCode`、`build_search_tool_description`\
-  `SEARCH_TOOL_INPUT_SCHEMA`、`SEARCH_TOOL_OUTPUT_SCHEMA`
-
-- **検索設定 `candidate_count` と検索引数 `limit` に共通する候補数の範囲**　[document_search.py](../reference/src/reference/mcp/document_search.py)\
-  `SEARCH_CANDIDATE_COUNT_MIN`、`SEARCH_CANDIDATE_COUNT_MAX`
-
-- **埋め込みモデルと文書・検索文の入力条件**　[document_search.py](../reference/src/reference/mcp/document_search.py)\
-  `EMBEDDING_MODEL`、`EMBEDDING_QUERY_TEMPLATE` とその直前のコメント
 
 - **handoff ガイドの生成**　[guide.py](../reference/src/reference/mcp/editor_input_handoff/guide.py)\
   `build_editor_input_handoff_guide`

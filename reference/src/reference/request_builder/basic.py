@@ -70,10 +70,6 @@ class AgentCallParameter:
     # cmoc_editor_input MCP server を呼び出し単位で有効化する
     enable_editor_input_handoff_mcp: bool = False
 
-    # cmoc_document_search MCP server を呼び出し単位で有効化する。
-    # 完全 prompt を構築する場合も同じ有効化状態を渡す。
-    enable_document_search_mcp: bool = False
-
     # assist の初回・対話・再開と apply の形式修正で decision の検証 MCP を提供する。
     enable_decision_validation_mcp: bool = False
 

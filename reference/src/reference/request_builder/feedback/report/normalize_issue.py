@@ -78,7 +78,6 @@ def build_feedback_issue_normalization_request(
         include_cmoc_basic_instruction=True,
         include_document_reading_policy=True,
         include_routing_policy=True,
-        enable_document_search_mcp=True,
         enable_feedback_reporting=enable_feedback_reporting,
     )
     return AgentCallParameter(
@@ -87,6 +86,5 @@ def build_feedback_issue_normalization_request(
         prompt=render_sd_node_as_markdown(*prompt),
         structured_output_schema_path=Path(__file__).with_suffix(".json"),
         agent_call_cwd=path_context.agent_call_cwd,
-        enable_document_search_mcp=True,
         enable_feedback_reporting=enable_feedback_reporting,
     )

@@ -82,6 +82,5 @@ def build_primary_report_review_request(
         prompt=render_sd_node_as_markdown(*prompt),
         structured_output_schema_path=Path(__file__).with_suffix(".json"),
         agent_call_cwd=path_context.agent_call_cwd,
-        enable_document_search_mcp=False,
         enable_feedback_reporting=enable_feedback_reporting,
     )

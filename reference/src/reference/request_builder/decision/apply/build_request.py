@@ -153,7 +153,6 @@ def _build_decision_apply_request_impl(
         include_realization_policy=include_realization_policy,
         include_routing_policy=True,
         include_realization_feedback_criteria=include_realization_policy,
-        enable_document_search_mcp=True,
         enable_feedback_reporting=True,
     )
     return AgentCallParameter(
@@ -162,5 +161,4 @@ def _build_decision_apply_request_impl(
         prompt=render_sd_node_as_markdown(*complete_prompt),
         structured_output_schema_path=Path(__file__).with_suffix(".json"),
         agent_call_cwd=path_context.agent_call_cwd,
-        enable_document_search_mcp=True,
     )

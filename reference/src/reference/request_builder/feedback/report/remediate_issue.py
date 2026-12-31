@@ -19,7 +19,7 @@ def build_feedback_issue_remediation_request(
         run_worktree: feedback report の編集 run の作業先。
 
     Returns:
-        修正用 MCP と文書検索を有効にし、新規報告を無効にした呼び出し要求。
+        修正用 MCP を有効にし、新規報告を無効にした呼び出し要求。
     """
     # 対象と根拠は起動側が修正用 MCP の接続に結び付ける。
     path_context = AgentCallPathContext.for_worktree_root(run_worktree, kind="linked")
@@ -141,7 +141,6 @@ def build_feedback_issue_remediation_request(
         include_spec_policy=True,
         include_realization_policy=True,
         include_routing_policy=True,
-        enable_document_search_mcp=True,
         enable_feedback_reporting=False,
     )
 
@@ -152,7 +151,6 @@ def build_feedback_issue_remediation_request(
         prompt=render_sd_node_as_markdown(*prompt),
         structured_output_schema_path=None,
         agent_call_cwd=path_context.agent_call_cwd,
-        enable_document_search_mcp=True,
         enable_feedback_reporting=False,
         enable_feedback_remediation_mcp=True,
     )
