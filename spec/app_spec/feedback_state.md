@@ -129,7 +129,7 @@ active state に残っていない過去の agent issue と、後日の observat
 
 ### [SPC-000232] 案件 ID と状態遷移
 
-案件 ID は、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251] に従う。1 件の案件を 1 つの issue identity に対応付け、同じ identity の未終了案件は repository 内で高々 1 件とする [DEC-000089]。
+案件 ID は、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251] に従う。1 件の案件を 1 つの issue identity に対応付け、同じ identity の未終了案件は repository 内で高々 1 件とする。
 
 report cut の採用結果を publication するときの遷移を次に示す。
 
@@ -220,13 +220,13 @@ issue remediation checkpoint は、少なくとも次の情報を hash で結び
 - spec・realization の net 差分と `changed_paths` の照合 [SPC-000389]、および変更禁止対象の検査結果 [SPC-000390]
 - agent の検証結果と issue commit ID。差分がない場合は commit を作らなかったこと
 
-不適合な出力や補正途中の結果、未提出の案、拒否された提出、受け付けた作業失敗の報告 [DEC-000119]、失敗した agent call、差分検査失敗、commit 失敗、rollback 前の差分は正式な判定の checkpoint に含めず、診断情報として分ける。作業失敗の理由・検証記録と処理の失敗は、続行不能な失敗の規則 [SPC-000402] に従って残す。
+不適合な出力や補正途中の結果、未提出の案、拒否された提出、受け付けた作業失敗の報告、失敗した agent call、差分検査失敗、commit 失敗、rollback 前の差分は正式な判定の checkpoint に含めず、診断情報として分ける。作業失敗の理由・検証記録と処理の失敗は、続行不能な失敗の規則 [SPC-000402] に従って残す。
 
 正式な remediation checkpoint は論理 agent call ごとに高々 1 件とする。呼び出し回数の扱い [SPC-000386] に従い、再検査・提出の再送・retry・再開で増やさない。同じ run と同じ issue identity の再確認結果は、新しい checkpoint として追加する。
 
 ### [SPC-000241] report cut
 
-report cut は、wave loop が自然完了した後に一度だけ封印する [DEC-000090]。intake に単一の可変 report cut を使用してはならない。
+report cut は、wave loop が自然完了した後に一度だけ封印する。intake に単一の可変 report cut を使用してはならない。
 
 report cut は、少なくとも次の入力を固定する。
 

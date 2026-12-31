@@ -18,7 +18,7 @@ def build_file_access_policy(
 
     NOTE
         保護対象は [DEC-000010]、作業ごとの読み書きの上限は [DEC-000006]、
-        例外の範囲は [DEC-000093]、MCP tool の読み書きは [DEC-000007] を参照。
+        例外の範囲は [SPC-000021]、MCP tool の読み書きは [DEC-000007] を参照。
         sandbox の設定は non-goal である。
     """
     # mode 別の禁止事項

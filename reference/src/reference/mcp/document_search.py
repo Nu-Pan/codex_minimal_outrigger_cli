@@ -80,7 +80,7 @@ def build_search_tool_description(work_root: Path) -> str:
         cmoc 動的構築プロンプトではない。
 
     NOTE
-        検索機能の概要は [DEC-000012]、検索結果と失敗の扱いは [DEC-000070] を参照。
+        検索機能の概要は [DEC-000012]、検索結果と失敗の扱いは [SPC-000150] を参照。
     """
     # 引数・結果の構造や値の意味は入出力 schema に置き、ここでは検索機能の概要を伝える。
     return "decision, reference, spec を意味検索し、候補の位置情報と類似度を返す。"

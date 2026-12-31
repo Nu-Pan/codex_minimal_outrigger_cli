@@ -2,7 +2,7 @@
 
 ## [SPC-000513] 呼び出し方法
 
-- `{{cmoc-root}}/bin` を環境変数 `PATH` に追加し、`cmoc` コマンドで呼び出す [DEC-000079]。目的に応じてサブコマンドを選び [DEC-000033]、依頼を入力する操作と、保存済みの変更や記録を使う操作を区別する [DEC-000048]。
+- `{{cmoc-root}}/bin` を環境変数 `PATH` に追加し、`cmoc` コマンドで呼び出す。目的に応じてサブコマンドを選び [DEC-000033]、依頼を入力する操作と、保存済みの変更や記録を使う操作を区別する [DEC-000048]。
 
 ## [SPC-000514] 準備・修復と索引更新
 
@@ -10,7 +10,7 @@
 
 ## [SPC-000515] 想定 workflow
 
-以下では main worktree で session を開始し、同じ場所で提案・編集内容と成果を確認する [DEC-000043]。`cmoc decision assist` と `cmoc tui` の新規起動先は、別の worktree から呼び出しても main worktree となる [DEC-000124]。
+以下では main worktree で session を開始し、同じ場所で提案・編集内容と成果を確認する [DEC-000043]。`cmoc decision assist` と `cmoc tui` の新規起動先は、別の worktree から呼び出しても main worktree となる [SPC-000076]。
 
 1. 人間が作業対象の `{{local-branch}}` へ移動する。
 2. 人間が `cmoc session fork` で作業を始める [DEC-000035]。
@@ -19,9 +19,9 @@
 3. 人間が決定と成果を照らし合わせ、必要に応じて次の作業を繰り返す [DEC-000025]。
     - 人間の判断が必要なときは、エージェントの推奨案 [SPC-000649] で実現できることと主な影響を確かめ、採否を決める。意図を尋ねられた場合は、案を選ぶために必要な点を伝える。
     - 必要に応じて `cmoc decision assist` で、人間が固定した要求と、エージェントが spec で補った仕様を区別して編集案を検討する。相談だけで終えても、最初から、または相談の途中から編集を任せてもよい [DEC-000002]。人間が直接編集することもできる。
-    - 今後も守りたい条件を decision に残し、必要なら reference に詳細を委ねる [DEC-000031]。人間は元からの変更と assist による編集 [DEC-000121] を区別して差分を確かめ、関連する参照の修正も含めて採用分を `{{cmoc-session-branch}}` 上で `git commit` する。次の編集 run や session 終了の前に未コミットの変更を整理する [DEC-000008]。
+    - 今後も守りたい条件を decision に残し、必要なら reference に詳細を委ねる [DEC-000031]。人間は元からの変更と assist による編集 [SPC-000329] を区別して差分を確かめ、関連する参照の修正も含めて採用分を `{{cmoc-session-branch}}` 上で `git commit` する。次の編集 run や session 終了の前に未コミットの変更を整理する [DEC-000008]。
     - 要求の変更を反映するときは `cmoc decision apply` を実行する。差分の影響が及ぶ範囲で spec を見直し、同期後の spec に realization を追従させる。人間は報告と session branch へ自動で取り込まれた成果を確認する。変更を破棄した場合は必要に応じて相談に戻る。
-    - 要求を変えずにエージェントが補った仕様を見直す場合は、`cmoc tui` で個別に依頼できる [DEC-000038]。人間が変更を確かめ、採用する成果を session branch で commit する [DEC-000043]。その都度 decision を追加する必要はない [DEC-000082]。spec だけを変更した場合も、同じ session で `cmoc decision apply` を実行すれば、実装追従の比較にその変更が含まれる [SPC-000314]。
+    - 要求を変えずにエージェントが補った仕様を見直す場合は、`cmoc tui` で個別に依頼できる [DEC-000038]。人間が変更を確かめ、採用する成果を session branch で commit する [DEC-000043]。その都度 decision を追加する必要はない [SPC-000270]。spec だけを変更した場合も、同じ session で `cmoc decision apply` を実行すれば、実装追従の比較にその変更が含まれる [SPC-000314]。
     - 現行の仕様と実際の動作に違いがあれば、`cmoc tui` に調査や修正を依頼できる。採用する修正は人間が session branch で commit する。assist では実装を調べず [SPC-000329]、apply では今回の差分と無関係な修正を扱わない [SPC-000272]。
 4. 成果を確認した後、必要に応じて改善を進める [DEC-000044]。仕様への適合と必要な回帰検出能力を保ち、テストと実装のムダを網羅的に削減する。
     1. 人間が `cmoc realization refactor` を呼び出す。
@@ -31,7 +31,7 @@
 5. 必要に応じて、人間が `cmoc feedback report` を呼び出す。
     - session worktree と staging area は clean にする。
     - cmoc は run 上で spec・realization の安全な修正を issue ごとに commit し、処理中の新しい issue も intake wave で可能な限り処理する。
-    - 自然完了では、自動 join 後の session で全判定の根拠が有効なことを確かめてから最新状態と publication report を確定する [DEC-000065]。競合がなくても、判定の前提が変わり有効性を確認できなければ、修正を取り込んだまま一覧の公開と入力の消費を保留する。再確認待ち [SPC-000395] では新しい `cmoc feedback report` で確認し直す。
+    - 自然完了では、自動 join 後の session で全判定の根拠が有効なことを確かめてから最新状態と publication report を確定する [SPC-000396]。競合がなくても、判定の前提が変わり有効性を確認できなければ、修正を取り込んだまま一覧の公開と入力の消費を保留する。再確認待ち [SPC-000395] では新しい `cmoc feedback report` で確認し直す。
     - 今回の primary report には最終 state と cleanup の結果も載せる。現在の案件一覧には `human_required` と `inconclusive` を区別して示し、過去の経緯は history から確認する。
     - `Ctrl+C` による正常中断では、実行中の処理を停止・整合化し、確定済み issue commit を成果として自動 join する。publication は行わず、保持した observation と最新の active record を次回 report で再確認する。
     - 公開した結果に `inconclusive` があれば要約は `incomplete` となるが、案件 ID と判定根拠は active に保存される。以後の確認・操作には最新状態の案件 ID を使う。
@@ -59,7 +59,7 @@ cmoc が中断・失敗からの復旧を支援するのは、各機能で定め
 | session への取り込み後に未完了の後処理だけを再開する | feedback の自然完了時に自動 join が成立した場合は `cmoc feedback report` [SPC-000399]、それ以外は `cmoc run join` を使う。 |
 | session から分岐元への取り込みを再試行する、または成立後の後処理だけを再開する | 同じ worktree で `cmoc session join` を使う。 |
 
-失敗した apply の途中成果を取り込んだ場合も、次の apply で未反映分を確認する [DEC-000132]。
+失敗した apply の途中成果を取り込んだ場合も、次の apply で未反映分を確認する [DEC-000005]。
 
 cmoc は primary report と端末で、現在の状態に応じて実際に選べる操作だけを案内する。そのままでは同じ理由で止まると分かっている場合、join の再実行を案内しない。先に解消できる原因があればその対処を、安全に復旧できる手順がなければ人間が Codex CLI を直接起動して対処する旨を示す。他のコマンドが未完了の join を検出したときも同じ基準を使う。
 

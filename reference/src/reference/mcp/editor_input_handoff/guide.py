@@ -20,8 +20,8 @@ def build_editor_input_handoff_guide(complete_prompt_skeleton: str) -> str:
         handoff ガイドファイルへ保存する Markdown 文面。
 
     NOTE:
-        handoff ガイドの管理は [DEC-000096]、
-        ガイドに載せるプロンプトの雛形は [DEC-000125] を参照。
+        handoff ガイドの管理は [SPC-000176]、
+        ガイドに載せるプロンプトの雛形は [SPC-000281] を参照。
     """
     # 依頼作成の案内と受信先の雛形を、参照用の文書としてまとめる。
     guide: list[SDHeader | SDTagBlock] = [

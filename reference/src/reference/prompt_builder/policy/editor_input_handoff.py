@@ -10,7 +10,7 @@ def build_editor_input_handoff_policy() -> tuple[PlaceholderMap, SDHeader]:
 
     NOTE
         引き渡しの条件と手順は [DEC-000013]、エージェントへの指示は [DEC-000021]、
-        MCP による本文の生成は [DEC-000023]、上書きと受け手の権限は [DEC-000137] を参照。
+        MCP による本文の生成は [DEC-000023]、上書きは [SPC-000179]、受け手の読み取り権限は [SPC-000185] を参照。
     """
     # 受信先のガイド確認から項目別の送信までの手順と、成果責務を伝える。
     return (

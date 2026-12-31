@@ -18,7 +18,7 @@ cmoc からの Codex CLI 呼び出しは、原則として `codex exec` で行�
 | agent call | 1 個の `AgentCallParameter` を入力とする論理的な実行。初回実行、Structured Output の補正、retry、および回復待ち後の再開を合わせて 1 回と数える。回復確認 probe は別の agent call とする。 | 呼び出し種別を表す安定した低カーディナリティの `agent_call_kind` と、一意な agent call ID |
 | Codex call | 初回実行、補正、retry、回復待ち後の再開、および probe を含む個々の Codex CLI 呼び出し。 | 各 CLI 呼び出し、および TUI process ごとに一意な Codex call ID |
 
-`AgentCallParameter` を構築する builder の関数名は、用途を中心とした `build_<用途>_request` とする。設定取得には、関数名との一致にかかわらず、作業ごとの builder [DEC-000022] が返す `agent_call_kind` を使う [DEC-000094]。
+`AgentCallParameter` を構築する builder の関数名は、用途を中心とした `build_<用途>_request` とする。設定取得には、関数名との一致にかかわらず、作業ごとの builder [DEC-000022] が返す `agent_call_kind` を使う [SPC-000067]。
 
 ログ・feedback の分類にも同じ `agent_call_kind` を使う。複数の builder が同じ種別を使う場合も、各実行は agent call ID で区別する。共有対象と設定取得の規則は、呼び出しごとの直接設定 [SPC-000067] に従う。
 
@@ -44,7 +44,7 @@ agent call の path context は、その call に設定する cwd を起点に�
 | `work_root` | `agent_call_cwd` を含む最寄りの Git worktree root |
 | `repo_root` | `work_root` が属する Git repository の main worktree root |
 
-`AgentCallParameter.agent_call_cwd` は絶対パスを必須とする [DEC-000124]。相対パスは解決前に拒否し、cmoc process の cwd から補完しない。`work_root` と `repo_root` は、linked worktree、submodule、および separate git directory を含め、Git が保持する repository metadata から導出する。名前が `.git` であるだけの通常の file または directory を、Git repository metadata として扱ってはならない。
+`AgentCallParameter.agent_call_cwd` は絶対パスを必須とする。相対パスは解決前に拒否し、cmoc process の cwd から補完しない。`work_root` と `repo_root` は、linked worktree、submodule、および separate git directory を含め、Git が保持する repository metadata から導出する。名前が `.git` であるだけの通常の file または directory を、Git repository metadata として扱ってはならない。
 
 各 root の導出、placeholder の受け渡しと完全 prompt への組み込みは、作業先と呼び出しの共通部分 [DEC-000020] に従う。
 
@@ -108,7 +108,7 @@ cmoc は、`AgentCallParameter`、`CmocConfig` などから決まる呼び出し
 
 ### [SPC-000013] Codex CLI sandbox
 
-すべての Codex CLI 呼び出しで、専用引数 `--sandbox` を明示する。`AgentCallParameter` を使う呼び出しでは、すべての有効な file access mode [DEC-000020] に `workspace-write` を使う [DEC-000072]。未知の mode は起動前に拒否する。`AgentCallParameter` を使用しない動作確認用の呼び出しでは `--sandbox read-only` を使う [DEC-000131]。
+すべての Codex CLI 呼び出しで、専用引数 `--sandbox` を明示する。`AgentCallParameter` を使う呼び出しでは、すべての有効な file access mode [DEC-000020] に `workspace-write` を使う。未知の mode は起動前に拒否する。`AgentCallParameter` を使用しない動作確認用の呼び出しでは `--sandbox read-only` を使う。
 
 `AgentCallParameter.file_access_mode` は、プロンプトで指示するファイルアクセス制限 [SPC-000017] を選ぶ。`READONLY` でも一時作業領域への書き込みを許容する。OS sandbox でリポジトリ全体への書き込みを禁止することは目的としない。
 
@@ -152,13 +152,13 @@ sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_m
 
 #### [SPC-000018] 一時作業領域
 
-読み取り専用の作業を含め、`/tmp` と `$TMPDIR` を一時作業に使える。作業先がその下にある場合も、保護対象と区分別の制限は維持する [DEC-000093]。
+読み取り専用の作業を含め、`/tmp` と `$TMPDIR` を一時作業に使える。作業先がその下にある場合も、保護対象と区分別の制限は維持する。
 
 一時作業領域を、禁止・制限事項の迂回に使ってはならない。
 
 #### [SPC-000019] 読み取りの範囲
 
-agent が直接読む場合、`{{work-root}}` ツリー外であることだけを理由に読み取りを禁止しない [DEC-000093]。外部ログ、設定、ライブラリ、Git metadata も読める。対象リポジトリのファイルは、別の worktree や Git の履歴・差分を含め、取得経路を問わず参照先のツリー上での区分に従って読み取り可否を判定する [DEC-000006]。
+agent が直接読む場合、`{{work-root}}` ツリー外であることだけを理由に読み取りを禁止しない。外部ログ、設定、ライブラリ、Git metadata も読める。対象リポジトリのファイルは、別の worktree や Git の履歴・差分を含め、取得経路を問わず参照先のツリー上での区分に従って読み取り可否を判定する [DEC-000006]。
 
 共通制限と mode 別の制限 [SPC-000017] で読み取りを禁じたファイルは、判断材料に使う意図がなくても閲覧しない。外部の読み取りによって、workload 固有の閲覧・判断材料の制限、追従対象 revision、作業範囲や編集対象を変えない。MCP tool 自身の読み取りは、読み書きの責任分界 [SPC-000021] に従う。
 
@@ -226,15 +226,15 @@ cmoc の管理データは `.cmoc/gt` または `.cmoc/gu` 配下に配置する
 
 cmoc は作業の段階と入力に合わせて初期プロンプトを組み立てる [DEC-000046]。呼び出しごとの指示と権限 [DEC-000049] は同じ作業先・対象・段階に対応させる。
 
-指示文の要件 [DEC-000011] は、動的入力や各 policy を組み込んだ最終 prompt で確認する [DEC-000140]。cmoc がエージェント向けに用意する指示文では、次のように文体と呼び分けをそろえる。
+指示文の要件 [DEC-000011] は、動的入力や各 policy を組み込んだ最終 prompt で確認する。cmoc がエージェント向けに用意する指示文では、次のように文体と呼び分けをそろえる。
 
-- 日本語は、依頼の背景、規定の補足、入力欄の説明も含めて常体で書く。この指定は、人間向けの入力案内 [SPC-000281] やエージェントの回答 [DEC-000130] の文体には及ばない。
+- 日本語は、依頼の背景、規定の補足、入力欄の説明も含めて常体で書く。この指定は、人間向けの入力案内 [SPC-000281] やエージェントの回答の文体には及ばない。
 - 文脈から受け手の動作と分かるときは主語を省く。受け手を明示するときは「あなた」、強調するときは「あなた自身」を使う。
 - エージェント一般は「エージェント」と呼ぶ。別のエージェントは「他のエージェント」と呼ぶか、役割や担当作業で区別する。例えば feedback の同一性判定 [SPC-000384] では、問題を報告したエージェントと今回の判定を行う受け手を区別する。
 
 文体や呼び分けをそろえるために、ユーザーの入力や引用を書き換えない。handoff ガイド [SPC-000176] と引き渡す本文 [SPC-000181] の生成時は、記入方法や本文の読み方を説明する文に上記の原則を適用し、送り元の自由記述は入力として保つ。Structured Output の補正 [SPC-000044] でも、再提出を求める指示と検証エラーに引用する値を区別する。
 
-spec の見直しを許す指示 [SPC-000270] は、仕様の内容を編集できる作業にだけ含める。assist には参照の整合性を確認する指示 [DEC-000021] を含め、仕様の見直しを許す指示は含めない [DEC-000082]。realization を編集する作業では、エージェントが補った条件も含め現行の spec に従うことを伝える [SPC-000269]。
+spec の見直しを許す指示 [SPC-000270] は、仕様の内容を編集できる作業にだけ含める。assist には参照の整合性を確認する指示 [DEC-000021] を含め、仕様の見直しを許す指示は含めない。realization を編集する作業では、エージェントが補った条件も含め現行の spec に従うことを伝える [SPC-000269]。
 
 ### [SPC-000026] prompt literal の役割と制限
 
@@ -268,13 +268,13 @@ prompt literal には cmoc 自身の仕様を定義する文を含めない。�
 - `completion criteria` は成果や検証結果から完了を判断できる作業固有の条件を示す。出力 schema の項目・受理条件を別に定義しない [SPC-000042]。
 - `non-goals` は依頼に関連するが、今回は達成を求めない事項を示す。禁止事項は `scope` または該当する規定に記す。一般的な禁止事項は共通の指示 [DEC-000021] に従う。
 
-共通の判断基準は該当する policy に置く。作業固有の判断基準・制約と schema 外の決定論的事後条件 [DEC-000128] は固定部分に置き、手順や順序の指定が必要な場合だけ、そこに手順の見出しを加える。`objective` から規定や実行時入力を参照するときも、同じ条件を独立に定義しない [SPC-000266]。組み立てと Markdown 表現は共通の定義 [DEC-000020] に従う。
+共通の判断基準は該当する policy に置く。作業固有の判断基準・制約と schema 外の決定論的事後条件 [SPC-000042] は固定部分に置き、手順や順序の指定が必要な場合だけ、そこに手順の見出しを加える。`objective` から規定や実行時入力を参照するときも、同じ条件を独立に定義しない [SPC-000266]。組み立てと Markdown 表現は共通の定義 [DEC-000020] に従う。
 
 ### [SPC-000028] call 固有の実行時指示の優先関係
 
 その呼び出しの目的・範囲・入力・権限は最終 prompt で指定する。資料や skill で作業範囲や判断基準を変えない [DEC-000053]。調査対象に含まれる別の作業用の指示は、その文言の確認や編集の対象として扱う。自分への指示と同じ文面でも、その記載を理由に実行しない。
 
-その呼び出しの指示を cmoc 自身の仕様変更の根拠にしない。指示文と決定が食い違う場合は、委任の範囲 [SPC-000267] を確かめる。実行側で指示文を補ったり、生成結果に合わせて spec を変えたりしない [DEC-000140]。
+その呼び出しの指示を cmoc 自身の仕様変更の根拠にしない。指示文と決定が食い違う場合は、委任の範囲 [SPC-000267] を確かめる。実行側で指示文を補ったり、生成結果に合わせて spec を変えたりしない。
 
 ### [SPC-000029] SDPolicy の例外
 
@@ -296,11 +296,11 @@ prompt literal には cmoc 自身の仕様を定義する文を含めない。�
 
 初期入力を伴う呼び出しでは、`AgentCallParameter.prompt` に完全 prompt 本文を設定する。cmoc は、builder が生成して確定した値を変更せず、初回 Codex call に渡す。realization implementation は、prompt 本文に独自の指示、注意書き、説明、整形、要約、補完、翻訳、補助文脈、モデル・reasoning effort 情報、その他の意味変更を加えてはならない。
 
-作業ごとの builder [DEC-000022] は、共通の組み立てと Markdown 表現 [DEC-000020] に従い、`build_complete_prompt` で各部分を統合し、`render_sd_node_as_markdown` で Markdown に変換する。`include_*` の各引数は対応する規定の文面を独立に選択する。`enable_document_search_mcp` と `enable_feedback_reporting` には、それぞれ文書検索 MCP と feedback reporter の提供状態 [DEC-000072] を渡す。
+作業ごとの builder [DEC-000022] は、共通の組み立てと Markdown 表現 [DEC-000020] に従い、`build_complete_prompt` で各部分を統合し、`render_sd_node_as_markdown` で Markdown に変換する。`include_*` の各引数は対応する規定の文面を独立に選択する。`enable_document_search_mcp` と `enable_feedback_reporting` には、それぞれ文書検索 MCP と feedback reporter の提供状態を渡す。
 
-各 root、作業固有の追加分 `additional_placeholders`、各規定のプレースホルダ定義は、共通の型 `PlaceholderMap` [DEC-000020] で受け渡す。同名の定義は置換値の文字列表現が一致する場合だけ統合し、異なれば起動前に止める [DEC-000124]。
+各 root、作業固有の追加分 `additional_placeholders`、各規定のプレースホルダ定義は、共通の型 `PlaceholderMap` [DEC-000020] で受け渡す。同名の定義は置換値の文字列表現が一致する場合だけ統合し、異なれば起動前に止める。
 
-作業先と入力を組み込んだ最終 prompt [DEC-000140] で、次の順序と参照先を確認する。
+作業先と入力を組み込んだ最終 prompt で、次の順序と参照先を確認する。
 
 1. 先頭に依頼を示す `objective` [SPC-000027] があり、「この依頼に適用する規定」から、その依頼と直後の基礎規定 `fundamental_policy` の両方を参照できる。
 2. 基礎規定の順序は、feedback の報告 [SPC-000210]、依頼の引き渡し [SPC-000033]、ファイルアクセス制限 [SPC-000020]、作業の基本規定、検索と原文の確認 [SPC-000150]、文書の分類・読み方・参照形式 [SPC-000650] とする。ファイルアクセス制限と作業の基本規定は必ず含め、ほかは選択したものだけを置く。
@@ -363,8 +363,8 @@ prompt の確定前後に行う処理は、次のように区別する。
 作業ごとの builder [DEC-000022] が選ぶ `AgentCallParameter.enable_feedback_remediation_mcp` [DEC-000020] は既定で `False` とし、issue の修正・再確認 [SPC-000387] だけで有効にする。新しい observation の報告 [SPC-000032] とは独立した指定である。`realization_edit` の設定の共有や、同じ `feedback report` 内の処理であることを理由に他の call へ提供しない。
 
 - 起動管理側は、修正用 MCP の公開定義 [DEC-000023] にある `reference/src/reference/mcp/feedback/remediation.py` の `REMEDIATION_MCP_SERVER`、`RemediationTool`、`build_remediation_tools` を直接使う。`cmoc_feedback_remediation` の `tools/list` に同関数が返す 6 操作だけを公開し、説明・引数の検査・結果の意味をこの定義に合わせる。prompt の操作名と同じ定義を使う。
-- Codex process ごとに起動引数で設定を上書きし [SPC-000011]、有効な場合だけ専用のローカル stdio MCP を接続する。同名の外部設定による接続先・作業先・公開 tool の差し替えや、無効な call での提供を防ぐ [DEC-000072]。読み書きの責任分界 [SPC-000021] を保つ。
-- cmoc は論理 agent call [SPC-000003] に担当 issue、判定用の固定入力、run worktree と差分の起点を結び付ける [DEC-000141]。接続には起動管理側からその対応を渡し、tool 引数や agent の申告で切り替えさせない。対象を特定できない接続には照会・検査・提出を許さない。
+- Codex process ごとに起動引数で設定を上書きし [SPC-000011]、有効な場合だけ専用のローカル stdio MCP を接続する。同名の外部設定による接続先・作業先・公開 tool の差し替えや、無効な call での提供を防ぐ。読み書きの責任分界 [SPC-000021] を保つ。
+- cmoc は論理 agent call [SPC-000003] に担当 issue、判定用の固定入力、run worktree と差分の起点を結び付ける。接続には起動管理側からその対応を渡し、tool 引数や agent の申告で切り替えさせない。対象を特定できない接続には照会・検査・提出を許さない。
 - 各 process の終了時にその接続の受付を止め、処理中の提出の受付有無を確定して接続を閉じる。retry・回復後の再開では新しい接続から同じ論理 call の入力・検査済みの案・受付記録 [SPC-000646] を使う。終了した接続からの操作や別の論理 call への引継ぎは許さない。
 
 ## [SPC-000033] editor input handoff MCP
@@ -381,14 +381,14 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 
 ## [SPC-000411] decision の形式検証 MCP
 
-作業ごとの builder [DEC-000022] が `AgentCallParameter.enable_decision_validation_mcp` [DEC-000020] を有効にするのは次の二つの用途に限る。起動管理側は検証 tool の公開定義 [DEC-000023] に従い、検証を有効にした各 Codex process に local stdio MCP で `cmoc_decision_validation.validate` を提供する。同名の外部設定や tool の入力で検証先を変更させず、無効な呼び出しでは外部設定による提供も防ぐ [DEC-000072]。
+作業ごとの builder [DEC-000022] が `AgentCallParameter.enable_decision_validation_mcp` [DEC-000020] を有効にするのは次の二つの用途に限る。起動管理側は検証 tool の公開定義 [DEC-000023] に従い、検証を有効にした各 Codex process に local stdio MCP で `cmoc_decision_validation.validate` を提供する。同名の外部設定や tool の入力で検証先を変更させず、無効な呼び出しでは外部設定による提供も防ぐ。
 
 検証 MCP は固定した作業先に保存された最新の decision 全体を読み、ファイルを変更しない。項目の ID と表題中の参照 [DEC-000001] を区別し、ID を正規化して異なる表記を一致させない。表題の参照切れと項目 ID の重複はどちらも違反とする。検証 MCP は spec を読まず、SPC 参照や外部リンクを検査しない。形式の合格だけでは決定内容の妥当性や参照意図の保存を保証できない。
 
-- **assist の初回 exec・自動移行先の対話・後日の再開**　いずれも対話と同じ main worktree に固定する。decision を編集したら、エージェントは最後の保存後に検証し、結果と残った問題を示す。依頼外の違反は修正せず報告し、検証できなければ理由を示す [DEC-000121]。参照の意図や spec に関わる参照は原文で確かめる [SPC-000329]。cmoc は検証合格を初回処理の成功、対話への移行・継続・再開の条件にしない。
+- **assist の初回 exec・自動移行先の対話・後日の再開**　いずれも対話と同じ main worktree に固定する。decision を編集したら、エージェントは最後の保存後に検証し、結果と残った問題を示す。依頼外の違反は修正せず報告し、検証できなければ理由を示す。参照の意図や spec に関わる参照は原文で確かめる [SPC-000329]。cmoc は検証合格を初回処理の成功、対話への移行・継続・再開の条件にしない。
 - **apply の形式検証・修正**　回復後も同じ run worktree に固定する。エージェントは最初に検証し、検査が正常に終了して違反が報告された場合に限って修正を行う。決定内容や参照先の推測を要する箇所は変更せず、場所と理由を報告する。修正したら最後の保存後に再検証する。cmoc はこの呼び出しに属する最後の結果を検証対象全体のパスと内容に対応付け、保存済みの最終状態と一致し、出力 schema に適合し、`status == "ok"` かつ `problems == []` の場合だけ spec 同期へ進む [DEC-000003]。
     - 未実行、通信・検査の失敗、違反の残存、検証後の追加・削除・変更、結果と対象の対応が不明な場合はいずれも未完了とする。assist を含む別の呼び出しの結果、以前の合格、CLI の正常終了やエージェントの申告で代用しない。
-    - 未完了の理由と判明した問題箇所を記録して人間に示す。失敗した単位の取り消し規則 [DEC-000132] に従う。
+    - 未完了の理由と判明した問題箇所を記録して人間に示す。失敗した単位の取り消し規則 [SPC-000343] に従う。
 
 ## [SPC-000034] 文書検索 MCP
 
@@ -408,6 +408,6 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 ## [SPC-000035] Codex CLI 呼び出し情報の保存
 
 - Codex CLI 呼び出しに関する情報は `{{repo-root}}/.cmoc/gu/log/codex/{{execution-id}}/{{codex-call-id}}_call.json` に保存すること
-- 呼び出し記録から、親の実行 ID、agent call ID、個々の Codex call ID と、Codex が発行した会話 ID [SPC-000004] の対応をたどれるようにする [DEC-000099]。非対話 call で取得した会話 ID [SPC-000040] と、再開先に指定した ID を区別する。対話への移行と公開 resume では、TUI 再開のための実行記録 [SPC-000121] に従う
-- プロセスの生成に失敗した場合も、確保した ID に失敗段階・原因・取得済みの記録を対応付ける [DEC-000099]。実際には得ていない戻り値・会話 ID・出力を補わない
+- 呼び出し記録から、親の実行 ID、agent call ID、個々の Codex call ID と、Codex が発行した会話 ID [SPC-000004] の対応をたどれるようにする。非対話 call で取得した会話 ID [SPC-000040] と、再開先に指定した ID を区別する。対話への移行と公開 resume では、TUI 再開のための実行記録 [SPC-000121] に従う
+- プロセスの生成に失敗した場合も、確保した ID に失敗段階・原因・取得済みの記録を対応付ける。実際には得ていない戻り値・会話 ID・出力を補わない
 - 後続の Codex call は、先行する Codex call の log または出力を上書きしてはならない

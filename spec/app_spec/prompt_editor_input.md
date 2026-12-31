@@ -4,13 +4,13 @@
 
 本書は、オリジナルプロンプトを受け取る本文ファイル（editor input file）の lifecycle を定める。editor input file は依頼本文を受け取るために使い、人間向けの案内を入力に混入させない。
 
-editor の待機中は、人間の直接入力に加え、依頼の引き渡し [SPC-000168] による editor input file 全体の上書きも受け付ける。宛先と編集中の入力の保護 [DEC-000096] は、直接入力と引き渡しを併用するときも適用する。どちらの入力も、エディタ入力の確定手順 [SPC-000285] に従って保存・確定する。
+editor の待機中は、人間の直接入力に加え、依頼の引き渡し [SPC-000168] による editor input file 全体の上書きも受け付ける。宛先の管理 [SPC-000175] と編集中の入力の保護 [SPC-000179] は、直接入力と引き渡しを併用するときも適用する。どちらの入力も、エディタ入力の確定手順 [SPC-000285] に従って保存・確定する。
 
 ## [SPC-000281] 構築定義の参照
 
 - 人間が直接記入する場合に向けた console 案内は、入力する内容を示す、長くても数行程度の簡単な説明とする。文面の生成には入力案内 [DEC-000020] の `build_prompt_editor_input_console_guidance` を使う。
 - 依頼の引き渡しには、宛先の管理 [SPC-000175]、ガイドの生成と保持 [SPC-000176]、取得と上書きの MCP [SPC-000177]、失敗時を含む agent の責務 [SPC-000182] を適用する。
-- 完全 prompt skeleton と入力確定後の完全 prompt は、同じ builder [DEC-000022] で構築する。`cmoc tui` では `build_tui_request`、`cmoc decision assist` では `build_decision_assist_request` を使う [DEC-000125]。確定した依頼を初回 exec に渡す [DEC-000075]。
+- 完全 prompt skeleton と入力確定後の完全 prompt は、同じ builder [DEC-000022] で構築する。`cmoc tui` では `build_tui_request`、`cmoc decision assist` では `build_decision_assist_request` を使う。確定した依頼を初回 exec に渡す。
 - 生成済み editor input、handoff ガイド、および skeleton は実行時生成物であり、editor lifecycle または prompt 文面の正本ではない。
 
 skeleton 構築時と実行時のパラメータについて、全 field の比較は行わない。exec 専用の prompt 一致検査も行わない。
@@ -39,13 +39,13 @@ editor input 1 回につき、`{{repo-root}}/.cmoc/gu/log/editor_input/{{executi
 - エディタの起動前に、人間向けの console 案内を stderr に表示する。出力先の責務 [SPC-000093] と TUI への通知境界 [SPC-000122] に従う。
 - `code` で起動する場合は、必ず `--wait` を付ける。
 - エディタの編集対象は、editor input file とする。
-- 正常終了を確認できた場合だけ、待機を終えた本文を入力確定の対象にする [DEC-000074]。
+- 正常終了を確認できた場合だけ、待機を終えた本文を入力確定の対象にする。
 
 ## [SPC-000285] editor input の確定手順
 
 1. cmoc は、所定の入力ディレクトリ内に実行 ID ごとの本文ファイル [SPC-000282] を空で新規作成する。入力ディレクトリや作成先が symlink ならたどらない。同名のファイル・ディレクトリ・リンクとの衝突時は、並行作成の場合も既存物を保ち、宛先を登録せずに停止する。
 2. cmoc は、受信先の agent call に対応する完全 prompt skeleton から handoff ガイドを生成し、共通の handoff target lifecycle を適用する。
-3. cmoc は、エディタの選択 [SPC-000283] と起動 [SPC-000284] に従って本文ファイルを開き、そのファイルの編集終了を待つ [DEC-000096]。
+3. cmoc は、エディタの選択 [SPC-000283] と起動 [SPC-000284] に従って本文ファイルを開き、そのファイルの編集終了を待つ。
 4. cmoc は起動失敗・異常終了・待機の取消を含め、受付停止から宛先の無効化とガイドの削除までを行う [SPC-000175]。正常終了と後始末の完了を確認できなければ、handoff による上書きが成功していても手順 5 以降に進まず、入力を残す。
 5. cmoc は最終読み取り時に editor input file を検証する。次の条件を満たさない対象は、読み取り・上書きをせず、入力として受け付けない。
     - 対象 path が `{{repo-root}}/.cmoc/gu/log/editor_input` ディレクトリ内に収まる。

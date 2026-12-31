@@ -117,11 +117,11 @@ active な編集 run の workload [SPC-000338] を表し、join と abandon は�
 
 ### [SPC-000309] `run.fork_commit`
 
-active run の分岐元 [SPC-000550] を保持する。形式修正・spec 同期で比較の終点が進んでも、join の準備や再試行を行っても、同じ run では変えない [DEC-000058]。
+active run の分岐元 [SPC-000550] を保持する。形式修正・spec 同期で比較の終点が進んでも、join の準備や再試行を行っても、同じ run では変えない。
 
 ## [SPC-000310] 状態遷移
 
-- workload が新しい編集 run を成立させると、`ready` から `running` へ遷移する [DEC-000134]。run 成立前の中断・失敗では新しい run state を作らない。
+- workload が新しい編集 run を成立させると、`ready` から `running` へ遷移する。run 成立前の中断・失敗では新しい run state を作らない。
 - 本命処理の成果確定、または正常なユーザー中断の停止・整合化を終えると `joinable` へ遷移し、同じ invocation 内で自動 join する。
 - 正常な自動 join では、run 側の準備、session への取り込み、post-join、および workload 固有の確定処理が終わるまで `joinable` と active run 情報を保持する。feedback の自然完了では publication と入力・work artifact の cleanup も含む。`error` からの復旧では、過去の本命処理を正常終了扱いに戻さず、join 開始時の state を `joinable` へ読み替えない。
 - 結果と report を保存した後に `ready` へ遷移し、`kind`、`branch`、`fork_commit` を `null` に初期化する。その後の隔離資源 cleanup と最終記録の順序は、run の取り込みと後処理 [SPC-000350] に従う。明示 join と workload 固有 recovery もこの境界を使用する。

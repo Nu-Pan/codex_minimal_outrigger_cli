@@ -8,7 +8,7 @@
 
 ## [SPC-000601] 基本環境
 
-- Windows 11 上の WSL2 Ubuntu 26.04 LTS [DEC-000080]
+- Windows 11 上の WSL2 Ubuntu 26.04 LTS
 - VS Code (with Remote Development Extension)
 - `{{work-root}}/codex_minimal_outrigger_cli.code-workspace` を VS Code で開いた環境
 - Microsoft の Python 拡張 (`ms-python.python`) を WSL 側にインストールし、有効にした環境
@@ -30,7 +30,7 @@
 
 ## [SPC-000604] Python 実行環境
 
-cmoc 自身の開発環境 [DEC-000080] に従い、実行・開発・検証に使う Python は、基本環境 [SPC-000601] の Ubuntu 標準の 3.14 系に固定する。パッチバージョンの更新は許容する。
+実行・開発・検証に使う Python は、基本環境 [SPC-000601] の Ubuntu 標準の 3.14 系に固定する。パッチバージョンの更新は許容する。
 
 - システムワイドの `python3` の直接使用は原則禁止（例外として venv 作成時のみ使用可）
 - 環境を構築する `{{work-root}}` は cmoc 自身を開発する worktree とし、その直下にプロジェクト仮想環境 `.venv` を置く。起動した cmoc の配置先からは決めない

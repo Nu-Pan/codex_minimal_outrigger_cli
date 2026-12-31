@@ -24,15 +24,15 @@ run の隔離資源と一般 lifecycle は、run の作業隔離 [SPC-000286] �
 
 ## [SPC-000339] 公開コマンド名
 
-決定の相談・編集には `cmoc decision assist` [DEC-000002]、反映には `cmoc decision apply` [DEC-000004]、実装とテストの改善には `cmoc realization refactor` [DEC-000015] を公開する。このうち assist は編集 run を作らない [DEC-000121]。編集 run を開始するだけのコマンドは設けない [DEC-000129]。廃止したコマンド名を alias として受け付けず、help、自動補完、report、console、およびログには公開コマンド名を使う [DEC-000079]。
+決定の相談・編集には `cmoc decision assist` [DEC-000002]、反映には `cmoc decision apply` [DEC-000004]、実装とテストの改善には `cmoc realization refactor` [DEC-000015] を公開する。このうち assist は編集 run を作らない [SPC-000322]。編集 run を開始するだけのコマンドは設けない。廃止したコマンド名を alias として受け付けず、help、自動補完、report、console、およびログには公開コマンド名を使う。
 
-run の分岐を表す fork、`run.fork_commit`、各 commit の名称 [SPC-000547]、および作業ごとの builder・agent call 種別 [DEC-000022] と設定キー [DEC-000094] は、公開 CLI の階層とは区別する。
+run の分岐を表す fork、`run.fork_commit`、各 commit の名称 [SPC-000547]、および作業ごとの builder・agent call 種別 [DEC-000022] と設定キー [SPC-000067] は、公開 CLI の階層とは区別する。
 
 ## [SPC-000340] 同時実行の境界
 
 1 session に active な編集 run は高々 1 つとする。active run の state field は、run の状態項目 [SPC-000305] を正本とする。
 
-`run.state` が `running`、`joinable`、または `error` の間は、新しい editing run を開始しない。`ready` の検査から `running` の保存または開始失敗時の回収までの間も、同じ session で別の run 開始や session 終了を並行して進めない [DEC-000083]。事前に読んだ `ready` を使い回さず、開始できる時点で共通事前条件 [SPC-000341] を確かめる。
+`run.state` が `running`、`joinable`、または `error` の間は、新しい editing run を開始しない。`ready` の検査から `running` の保存または開始失敗時の回収までの間も、同じ session で別の run 開始や session 終了を並行して進めない。事前に読んだ `ready` を使い回さず、開始できる時点で共通事前条件 [SPC-000341] を確かめる。
 
 `joinable` の run は、同じ invocation の自動 join と後処理でも active なままとする。自動・明示 join、abandon または workload 固有 recovery の開始から終了処理を終えるまでは、同じ session の別の run 開始・join・abandon・recovery、および session join・abandon を重ねて開始しない。cleanup に先立つ `ready` への遷移だけで、この実行中の処理との重複を許可しない。`ready` 初期化後に停止した invocation の未完了処理は、run の join 失敗と復旧 [SPC-000355] に従って識別し、新しい run の開始や session の終了に先立って扱いを確定する。
 
@@ -48,7 +48,7 @@ session 側の worktree と staging area の両方を確認する [SPC-000298]�
 
 `{{run-id}}` は、隔離して作業する 1 つの編集 run を識別する。書式と採番は、共通 ID の書式 [SPC-000249]、種類別のプレフィックス [SPC-000250]、採番と順序保証 [SPC-000251] に従う。同じ run の作業、workload が許可する再開、join、および abandon では、発行済みの run ID を保持する。
 
-workload は、write 権限を持つ最初の本命 agent call の開始前に次の準備を完了する [DEC-000134]。`decision apply` では形式検証・修正 [DEC-000003] の開始前に済ませる。
+workload は、write 権限を持つ最初の本命 agent call の開始前に次の準備を完了する。`decision apply` では形式検証・修正 [DEC-000003] の開始前に済ませる。
 
 1. 新しい編集 run の run ID を発行する。
 2. run の branch [SPC-000289]、run の worktree [SPC-000290] に従って、`{{cmoc-run-fork-commit}}`、`{{cmoc-run-branch}}`、および `{{cmoc-run-worktree}}` を確定し、作成した worktree の初回利用に必要な配置先の準備を完了する。
@@ -61,7 +61,7 @@ workload は、write 権限を持つ最初の本命 agent call の開始前に�
 ## [SPC-000343] 編集責務と想定内差分
 
 - agent が編集してよい file と cmoc が機械的に更新してよい file は、workload 固有仕様で定義する。
-- 確定する処理単位ごとに、開始時と確定前の両方で差分の区分を調べる。削除は旧パス、追加は新パス、移動は両方で検査する。編集を許された差分と cmoc 自身の管理更新を分けて検査し [DEC-000059]、その単位の成果だけを `{{cmoc-run-branch}}` に commit する。
+- 確定する処理単位ごとに、開始時と確定前の両方で差分の区分を調べる。削除は旧パス、追加は新パス、移動は両方で検査する。編集を許された差分と cmoc 自身の管理更新を分けて検査し、その単位の成果だけを `{{cmoc-run-branch}}` に commit する。
 - run worktree に未確定差分を残したまま、次の処理単位、join、publication、または cleanup へ進んではならない。
 - ユーザー中断を正常系として扱う workload は、個別仕様が定める commit または rollback を終えてから `run.state` を `joinable` にする。realization refactor の停止と確定の境界は、refactor の不可分な確定区間 [SPC-000444]、refactor のユーザー中断 [SPC-000446] に従う。
 - 続行不能な失敗では、成立済みの run を `error` にする。失敗した単位を確定せず、先に確定した成果を保つ。書き込み得るプロセスの停止と変更の帰属を確認して、その単位の未確定差分だけを戻す。安全に戻せなければ作業先を保ち、取り込みを止める。
@@ -90,14 +90,14 @@ run 成立前に終了した場合は、共通開始処理 [SPC-000342] と個�
 - 現在の branch が `{{cmoc-session-branch}}` または active な `{{cmoc-run-branch}}` のいずれかである。
 - 対応する `session.state` は、`session.state` の定義 [SPC-000301] が定める `active` である。
 
-手動の join・abandon では、どちらの branch から実行しても同じ session と run を特定する [DEC-000083]。現在の branch 名の session ID から状態ファイル [SPC-000293] を選び、保存された `run.branch` [SPC-000308] の session ID と照合する。run branch から実行した場合は branch 名全体も一致することを確認する。`ready` への初期化後に停止した join では、先に join の復旧手順 [SPC-000355] に従って未完了処理の有無と状態の復元の要否を確認する。
+手動の join・abandon では、どちらの branch から実行しても同じ session と run を特定する。現在の branch 名の session ID から状態ファイル [SPC-000293] を選び、保存された `run.branch` [SPC-000308] の session ID と照合する。run branch から実行した場合は branch 名全体も一致することを確認する。`ready` への初期化後に停止した join では、先に join の復旧手順 [SPC-000355] に従って未完了処理の有無と状態の復元の要否を確認する。
 
 ## [SPC-000346] `cmoc run join`
 
 ### [SPC-000347] active workload の解決と引数
 
 - join 対象の workload と branch は session state の `run.kind` と `run.branch` から解決する。
-- 位置引数やサブコマンド固有の option は受け取らない。廃止した `--force-resolve` [DEC-000059] は不明な option として join 開始前に拒否し、help・自動補完 [SPC-000000]・復旧案内に出さない。
+- 位置引数やサブコマンド固有の option は受け取らない。廃止した `--force-resolve` は不明な option として join 開始前に拒否し、help・自動補完 [SPC-000000]・復旧案内に出さない。
 
 ### [SPC-000348] 事前条件
 
@@ -114,9 +114,9 @@ workload または join の停止失敗後は、書き込み得る process の�
 
 ### [SPC-000349] 差分検査
 
-- 自動・明示 join ともに、`run.fork_commit`（`{{cmoc-run-fork-commit}}`）から、run の取り込みと後処理 [SPC-000350] が定める統合前 run HEAD までを検査する [DEC-000059]。active workload の想定内差分だけを許可する。
+- 自動・明示 join ともに、`run.fork_commit`（`{{cmoc-run-fork-commit}}`）から、run の取り込みと後処理 [SPC-000350] が定める統合前 run HEAD までを検査する。active workload の想定内差分だけを許可する。
 - 想定外差分があれば、該当パスごとにどの変更がなぜ許されないかを報告し、session の統合に進まずエラー終了する。想定外差分を含む run の確定済み成果をそのまま保持する。差分を取り消して続行する手段は設けない。すでに加えた準備変更の扱いは、失敗時の復旧 [SPC-000258] に従う。
-- run 開始後の session branch の commit 済み変更は、decision・reference・spec・realization の区分で制限せず統合対象とする [DEC-000127]。session 由来の変更を workload の想定外差分として拒否・revert してはいけない。
+- run 開始後の session branch の commit 済み変更は、decision・reference・spec・realization の区分で制限せず統合対象とする。session 由来の変更を workload の想定外差分として拒否・revert してはいけない。
 
 この検査は元の workload の成果物に対する検査である。再試行でも保存した統合前 run HEAD を用い、session の統合、競合解消、または refactor state 同期を含む準備後の HEAD を終点にしない。取り込み済みの復旧では、この検査を再適用しない。
 
@@ -196,7 +196,7 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 
 ### [SPC-000357] 使用済み branch と worktree の cleanup
 
-次の条件をすべて確認できた場合だけ、`{{cmoc-run-branch}}` と `{{cmoc-run-worktree}}` を削除してよい [DEC-000085]。
+次の条件をすべて確認できた場合だけ、`{{cmoc-run-branch}}` と `{{cmoc-run-worktree}}` を削除してよい。
 
 - `run.state` が `ready` である。
 - 残存資源の帰属 [SPC-000290] を確認できる。
@@ -228,9 +228,9 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 - session branch、その commit、session home branch、保存済み report、session state file 自体を破棄してはいけない。
 - `run.state` が `running` の場合は対象を照合して対応する process を停止し、停止を確認してから cleanup する [SPC-000506]。停止失敗後の run も、`error` であることを理由に停止確認を省略しない。realization refactor 固有の停止確認は、refactor のエラー処理 [SPC-000447] に従う。
 - 停止確認後、破棄に入る前に、対象が同じ run で未取り込みのままであること [DEC-000042] と破棄の事前条件 [SPC-000360] を再確認する。途中で自動 join に移った場合は破棄しない。
-- 削除対象の外から、対象を再確認して run worktree、run branch の順で取り除く [DEC-000105]。未 merge の成果や対象 run の未確定差分は破棄してよい。
+- 削除対象の外から、対象を再確認して run worktree、run branch の順で取り除く。未 merge の成果や対象 run の未確定差分は破棄してよい。
 - cleanup 後に `run.state` を `ready` にして active run 情報を初期化する。
-- 破棄作業そのものに agent call を使わない。primary report の重要事項確認 [DEC-000077] は共通規則に従う。
+- 破棄作業そのものに agent call を使わない。primary report の重要事項確認 [SPC-000104] は共通規則に従う。
 - 対象 run の資源がすでに削除済みと確認できた場合は warning を記録し、再作成せずに残りの cleanup を進めてよい。帰属を確認できない資源は削除しない [SPC-000290]。cleanup または `ready` への初期化に失敗したらエラー終了し、復旧に必要な記録を残す。
 
 active workload が `feedback_report` の場合は、abandon する commit に依存する `fixed` result を publication 可能な state から除外する。raw observation と直前の current pointer を保持し、破棄済み修正を適用済みとして扱ってはならない。
@@ -241,7 +241,7 @@ active workload が `feedback_report` の場合は、abandon する commit に�
 
 ### [SPC-000363] 共通内容
 
-workload、明示 join、および abandon の report から、run kind、branch、worktree、fork commit、実行前後の state、warning、および cleanup 結果を判別可能にする。同じ commit の記載をまとめても、apply の各段階で比較した始点・終点と分岐元の対応 [DEC-000118] を保つ。
+workload、明示 join、および abandon の report から、run kind、branch、worktree、fork commit、実行前後の state、warning、および cleanup 結果を判別可能にする。同じ commit の記載をまとめても、apply の各段階で比較した始点・終点と分岐元の対応 [SPC-000319] を保つ。
 
 ### [SPC-000364] join の共通記録
 

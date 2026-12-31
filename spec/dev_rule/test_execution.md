@@ -23,7 +23,7 @@
 
 ## [SPC-000613] repository root と Python interpreter を決定する
 
-同じリポジトリの構築済み `.venv` を使い、その場所にかかわらず現在の worktree を検査する [DEC-000102]。Python interpreter は、現在の worktree、次いで main worktree の順に選ぶ。
+同じリポジトリの構築済み `.venv` を使い、その場所にかかわらず現在の worktree を検査する。Python interpreter は、現在の worktree、次いで main worktree の順に選ぶ。
 
 次の例では、検査対象の root を `cmoc_work_root`、main の root を `cmoc_main_root` に絶対パスで設定しておく。cmoc の呼び出しでは作業先の定義 [DEC-000020] による `{{work-root}}` と `{{repo-root}}` を使う。
 
@@ -137,7 +137,7 @@ pytest とテスト配置の根拠は、テストの基本規則 [SPC-000635]、
 
 ### [SPC-000620] pytest 連携と環境変数を設定する
 
-既存ワークスペースに Python 拡張の pytest 連携を設定し、通常検証の対象を CLI と揃える [DEC-000081]。次は `real_path_integration` marker で追加検証を分離できる場合の設定例である。
+既存ワークスペースに Python 拡張の pytest 連携を設定し、通常検証の対象を CLI と揃える。次は `real_path_integration` marker で追加検証を分離できる場合の設定例である。
 
 ```json
 {
@@ -190,7 +190,7 @@ pytest 設定などの変更後の品質検査は、最終変更後の検査 [SP
 
 設定例の記載だけで、設定の反映、VS Code 上の動作確認、またはテスト実行を完了扱いにしない。
 
-VS Code の機能については、Microsoft の [Python testing](https://code.visualstudio.com/docs/python/testing)、[Python settings reference](https://code.visualstudio.com/docs/python/settings-reference)、[Python environments](https://code.visualstudio.com/docs/python/environments) を技術参考とする。cmoc の検証は、decision の要求 [DEC-000081] と本書を含む現行の spec に従う。
+VS Code の機能については、Microsoft の [Python testing](https://code.visualstudio.com/docs/python/testing)、[Python settings reference](https://code.visualstudio.com/docs/python/settings-reference)、[Python environments](https://code.visualstudio.com/docs/python/environments) を技術参考とする。cmoc の検証は、decision の要求 [DEC-000018] と本書を含む現行の spec に従う。
 
 ## [SPC-000624] 変更中の検査を実行する
 
@@ -211,7 +211,7 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 
 `src`、`reference/src`、`test` の Python code、Ruff・mypy・pytest の設定、または開発依存関係を変更した場合は、最後の変更後に次の通常検証の全 command を現在の worktree で fresh に実行する。
 
-cmoc 自身への apply では、追従対象の差分 [SPC-000314] に含まれる `reference/src` の Python コードの変更も数える。realization の追加修正の有無にかかわらず、追従段階で実行する [DEC-000081]。
+cmoc 自身への apply では、追従対象の差分 [SPC-000314] に含まれる `reference/src` の Python コードの変更も数える。realization の追加修正の有無にかかわらず、追従段階で実行する。
 
 ```bash
 "$cmoc_python" -m ruff check src reference/src test
@@ -261,7 +261,7 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 
 ## [SPC-000629] 完了を判定する
 
-必要な検証に未実施や失敗があれば、作業は未完了とする [DEC-000102]。最終変更後の完了ゲート [SPC-000625] では、通常検証の全 command と、明示された追加検証のすべてが成功した場合に限り完了とする。実経路統合テストを追加した場合は、実経路統合テスト [SPC-000637] が定める検証要件も満たす必要がある。
+必要な検証に未実施や失敗があれば、作業は未完了とする。最終変更後の完了ゲート [SPC-000625] では、通常検証の全 command と、明示された追加検証のすべてが成功した場合に限り完了とする。実経路統合テストを追加した場合は、実経路統合テスト [SPC-000637] が定める検証要件も満たす必要がある。
 
 - 明示指示がなく Real Codex CLI を使う test が実行対象外の場合、その未実行は通常検証や作業の未完了理由にしない。
 - 指示された追加検証に未実行、失敗、または環境不足による skip がある場合は、追加検証と作業を未完了とする。通常検証の成功で代替してはいけない。

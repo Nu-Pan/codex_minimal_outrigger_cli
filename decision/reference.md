@@ -106,7 +106,7 @@ apply の両段階、両 join の競合解消、feedback の同一性判定、re
 
 - **feedback の修正**　[remediate_issue.py](../reference/src/reference/request_builder/feedback/report/remediate_issue.py)\
   `build_feedback_issue_remediation_request`\
-  判定と作業失敗の報告の形式・各項目の意味は [remediate_issue.json](../reference/src/reference/request_builder/feedback/report/remediate_issue.json) 全体に委ねる。この出力 schema は修正用 MCP [DEC-000141] の `validate_result` の入力に使う。Codex CLI の最終回答には指定しない。
+  判定と作業失敗の報告の形式・各項目の意味は [remediate_issue.json](../reference/src/reference/request_builder/feedback/report/remediate_issue.json) 全体に委ねる。この出力 schema は修正用 MCP [DEC-000023] の `validate_result` の入力に使う。Codex CLI の最終回答には指定しない。
 
 - **realization の調査と改善**　[file_review_and_fix.py](../reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py)（[出力 schema](../reference/src/reference/request_builder/realization/refactor/file_review_and_fix.json)）\
   `build_realization_refactor_request`

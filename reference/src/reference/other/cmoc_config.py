@@ -5,8 +5,8 @@
 - `CmocConfig` は `{{work-root}}/.cmoc/gt/config.json` として永続化される
 - `CmocConfig` を json にシリアライズする際、メンバーの順序は保持される
 - 検索設定の既定値と制約は [DEC-000020]、候補数の範囲は [DEC-000023] の委任先を参照
-- 設定の生成・検索設定の補完と保存済み設定の検証は [DEC-000067] に従う
-- 呼び出し種別ごとの Codex 設定の選択と検証は [DEC-000094] に従う
+- 設定の生成・検索設定の補完は [SPC-000139]、保存済み設定の検証は [SPC-000127] を参照
+- 呼び出し種別ごとの Codex 設定の選択と検証は [SPC-000067] を参照
 - `{{work-root}}/.cmoc/gt/config.json` は人間によって編集・調整される
 """
 
@@ -101,7 +101,7 @@ class CmocConfigCodex:
 
     # agent_call_kind --> 直接設定
     # NOTE
-    #   同じ呼び出し種別には一つの設定を使う [DEC-000094]。
+    #   同じ呼び出し種別には一つの設定を使う [SPC-000067]。
     #   定額の利用枠に余裕がある前提で、判断の精度を優先し、作業ごとに推論量を調整する。
     agent_calls: dict[str, CodexCallConfig] = field(
         default_factory=lambda: {
@@ -111,7 +111,7 @@ class CmocConfigCodex:
                 model="gpt-6.3-astra",
                 reasoning_effort="max",
             ),
-            # realization 追従・refactor・feedback の修正で共有する [DEC-000126]。
+            # realization 追従・refactor・feedback の修正で共有する [SPC-000067]。
             # 調査から検証までの精度と巡回の処理時間を考慮する。編集範囲は各リクエストで指定する。
             "realization_edit": CodexCallConfig(
                 model_provider="openai",

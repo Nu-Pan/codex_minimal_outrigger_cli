@@ -53,13 +53,13 @@ session 固有の入力には `build_session_join_conflict_resolution_request` [
 
 復旧を完了できない場合は `session.state=error` として残存状態と復旧情報を保持する。取り込みの成否や変更の帰属が不明な場合は、共通の停止条件 [SPC-000258] を適用する。
 
-home への取り込み成立後の失敗も `error` とし、確定した home commit を取り消さない。同じ worktree からの `cmoc session join` で復旧対象と未完了の後処理を特定できれば、session branch が削除済みでもその後処理だけを再開する [DEC-000135]。`joined` の保存後に停止した場合も、完了記録がなければ復旧対象とする。
+home への取り込み成立後の失敗も `error` とし、確定した home commit を取り消さない。同じ worktree からの `cmoc session join` で復旧対象と未完了の後処理を特定できれば、session branch が削除済みでもその後処理だけを再開する。`joined` の保存後に停止した場合も、完了記録がなければ復旧対象とする。
 
 未完了の join を通常の doctor、編集 run の開始、session fork、または session abandon で上書きしない。これらの操作で未完了の join を検出したときも、復旧の範囲と操作 [SPC-000516] に従って先に必要な対処を案内する。エラー分類とスタックトレースは、エラー処理の共通規則 [SPC-000188] に従い、停止理由と次の操作を terminal result に示す。重要事項確認の未完了は、確認結果と終了結果の分離 [SPC-000110] に従う。
 
 ## [SPC-000492] `{{cmoc-session-branch}}` 削除の条件
 
-- 残存する session branch が準備完了 HEAD を指し、その成果が home から到達可能であると確認できた場合に限り、`{{cmoc-session-branch}}` を削除する [DEC-000085]
+- 残存する session branch が準備完了 HEAD を指し、その成果が home から到達可能であると確認できた場合に限り、`{{cmoc-session-branch}}` を削除する
 - 削除の安全を確認できない場合は、`{{cmoc-session-branch}}` を削除せず、warning としてユーザーに通知する。共通の停止条件 [SPC-000258] に該当しなければ、削除を保留して残る後処理を続行する。
 
 ## [SPC-000493] primary report

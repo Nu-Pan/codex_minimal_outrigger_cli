@@ -63,7 +63,7 @@ def build_feedback_reporting_policy(
         include_realization_criteria: 観測元が実装作業を含み得るか。
 
     NOTE
-        reporter の提供範囲は [DEC-000072]、報告対象となる問題は [DEC-000014] を参照。
+        reporter の提供範囲は [SPC-000032]、報告対象となる問題は [DEC-000014] を参照。
         判定基準と報告手順の委任元は [DEC-000021]。
     """
     # 報告できる作業では判定基準と提出手順を一緒に伝える。

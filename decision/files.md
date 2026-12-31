@@ -6,7 +6,7 @@
 |---|---|---|---|
 | decision | `decision/**/*.md` | 人間が期待する状態と判断。あえて採用しなかった案とその理由も含む | 人間、assist・apply・join のエージェント |
 | reference | `reference/` 以下 | decision から参照する自由形式の資料・コード | 人間、assist・join のエージェント |
-| spec | `spec/**/*.md` | decision の要求を具体化し、必要に応じて見直す仕様 [DEC-000082] | エージェント |
+| spec | `spec/**/*.md` | decision の要求を具体化し、必要に応じて見直す仕様 | エージェント |
 | realization | 分類対象のうち上記以外 | decision の要求と現行の spec を満たす実装・テスト・補助ファイル | エージェント |
 
 分類の対象と除外条件は、作業先と保護対象 [DEC-000010] に従う。decision・reference は人間が管理する。エージェントによる編集は、`decision assist` で依頼された作業 [DEC-000002]、`decision apply` での decision の形式修正 [DEC-000003]、join での確定済み変更の統合 [DEC-000009] に限る。
@@ -33,7 +33,7 @@ join [DEC-000009] で、両側が独立に新設した別々の項目に同じ I
 
 # [DEC-000003] apply で決定内容を変えずに形式を修正する
 
-`cmoc decision apply` [DEC-000004] では、spec 同期前に run worktree で独立した非対話の呼び出しを使って形式検証・修正を行う。assist での確認結果 [DEC-000121] は流用しない。
+`cmoc decision apply` [DEC-000004] では、spec 同期前に run worktree で独立した非対話の呼び出しを使って形式検証・修正を行う。assist での確認結果は流用しない。
 
 エージェントは検証 MCP [DEC-000023] で decision 全体を検査する。決定内容・参照の意図・一意で形式が正しい既存 ID を保てる範囲でのみ、指摘された形式違反と関連する decision 内の参照を修正して再検証する。
 
