@@ -64,7 +64,9 @@ realization refactor の巡回・確定成果・比較可能なテスト時間�
 
 ## [SPC-000095] primary report
 
-primary report では処理の成否と目的の達成範囲を区別し [DEC-000029]、冒頭で依頼の目的、達成範囲、注意点と次に必要な操作を伝える [DEC-000017]。その invocation で確定した作業内容と終端結果を要約し、根拠となる詳細結果と実行記録を続ける。ユーザーが起動した最外側の非対話末端サブコマンドは、terminal result を確定する前に primary report を 1 件保存する。
+primary report では、依頼の目的、達成範囲、未完了事項、次に必要な操作を伝える [DEC-000017]。処理の成否と目的の達成範囲を区別し [DEC-000029]、その invocation で確定した作業内容と終端結果を要約する。要約とその根拠となる詳細結果・実行記録の配置は、共通掲載内容 [SPC-000097] に従う。
+
+ユーザーが起動した最外側の非対話末端サブコマンドは、terminal result を確定する前に primary report を 1 件保存する。
 
 feedback の immutable な publication artifact の掲載時点は、公開用の報告と終了時の記録 [SPC-000404] に従う。`cmoc feedback report` は、起動ごとの invocation report [SPC-000409] に従い最外側の終了結果を primary report に載せる。再開した実行の帰属は再開時の報告と実行記録 [SPC-000406] に従う。`cmoc feedback close` が publication report を primary report として使う場合の保存確認・掲載時点・保存後の記録先は、`feedback close` の報告と終了結果 [SPC-000375] を維持する。
 
