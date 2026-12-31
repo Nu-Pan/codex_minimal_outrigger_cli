@@ -22,7 +22,6 @@ from reference.mcp.decision_validation import (
     VALIDATION_MCP_SERVER,
     VALIDATION_TOOL_NAME,
 )
-from reference.mcp.document_search import SEARCH_MCP_SERVER, SEARCH_TOOL_NAME
 from reference.mcp.feedback.remediation import REMEDIATION_MCP_SERVER, RemediationTool
 from reference.request_builder.basic import FileAccessMode
 from reference.request_builder.common.primary_report_review import (
@@ -139,14 +138,13 @@ def assert_launch(call, config, parameter):
             selected.model_provider
         ].settings
     }
-    # 有効フラグだけでなく、同名の外部設定を上書きした後の tool 制限も照合する。
+    assert "cmoc_document_search" not in override["mcp_servers"]
     for name, enabled, tools in (
         (
             VALIDATION_MCP_SERVER,
             parameter.enable_decision_validation_mcp,
             [VALIDATION_TOOL_NAME],
         ),
-        (SEARCH_MCP_SERVER, parameter.enable_document_search_mcp, [SEARCH_TOOL_NAME]),
         (
             "cmoc_editor_input",
             parameter.enable_editor_input_handoff_mcp,

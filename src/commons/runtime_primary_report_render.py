@@ -107,12 +107,10 @@ def _report_summary(
         scope.append("サブコマンド固有の処理段階は未開始です。")
     if spec.template == "doctor":
         scope.append(f"doctor preprocess: {_stage_status(logger, classification)}")
-        scope.append(
-            f"検索索引の同期: {_field_status(fields.get('doctor_sync_status'))}"
-        )
         for name, label in (
-            ("material_validation", "検索用コンポーネントの検証"),
-            ("doctor_sync_status", "検索索引の同期"),
+            ("common_environment", "共通実行環境の検査"),
+            ("config_validation", "設定の検証"),
+            ("management_validation", "管理領域の検査"),
         ):
             status = _field_status(fields.get(name))
             if fields.get(name) is None or status in {
@@ -552,110 +550,27 @@ def _doctor_body(
     fields: dict[str, object],
 ) -> list[str]:
     """doctor preprocess の実行有無と結果を fallback report に残す。"""
-    additions = fields.get("config_additions")
-    added = additions if isinstance(additions, dict) else {}
-    added_lines = [
-        f"- document_search.{name}: `{_inline_text(value)}`"
-        for name, value in added.items()
-    ] or ["- 補完した項目: なし"]
+    # 設定の値や認証情報を載せず、確認した条件と各段階の結果を示す。
     return [
         "## doctor preprocess",
         f"- 検査と修復: `{_stage_status(logger, classification)}`",
         f"- 共通実行環境: `{_field_status(fields.get('common_environment'))}`",
-        f"- 管理領域と保存設定: `{_field_status(fields.get('management_validation'))}`",
-        "## 検索設定",
+        f"- 管理領域: `{_field_status(fields.get('management_validation'))}`",
+        f"- 管理ファイルの修復 commit: `{_field_status(fields.get('management_commit'))}`",
+        "## 設定ファイル",
         f"- 対象ファイル: `{_field_status(fields.get('config_path'))}`",
         f"- ファイル: `{_field_status(fields.get('config_generation'))}`",
-        *added_lines,
         f"- 検証: `{_field_status(fields.get('config_validation'))}`",
         f"- 保存: `{_field_status(fields.get('config_saved'))}`",
-        f"- 使用した設定条件: `{_inline_text(fields.get('search_config'))}`",
-        "## 検索用コンポーネント",
-        f"- 所有 cmoc-root: `{_field_status(fields.get('cmoc_root'))}`",
-        f"- 保存先: `{_field_status(fields.get('material_path'))}`",
-        f"- 固定 identity: `{_inline_text(fields.get('material_identity'))}`",
-        f"- 検証条件 identity: `{_field_status(fields.get('material_condition'))}`",
-        f"- 準備・再利用: `{_field_status(fields.get('material_status'))}`",
-        f"- モデル取得・再利用: `{_field_status(fields.get('material_models'))}`",
-        f"- 照合と実モデル検証: `{_field_status(fields.get('material_validation'))}`",
-        f"- 固定 identity・checksum: `{_field_status(fields.get('material_identity_check'))}`",
-        f"- runtime・native 互換: `{_field_status(fields.get('material_runtime_check'))}`",
-        f"- 文書 embedding: `{_field_status(fields.get('material_document_embedding'))}`",
-        f"- query embedding: `{_field_status(fields.get('material_query_embedding'))}`",
-        f"- 残存状態: `{_field_status(fields.get('material_remaining_state'))}`",
-        f"- 失敗理由: `{_field_status(fields.get('material_failure'))}`",
-        *_download_asset_lines(logger),
-        "## 検索索引の同期",
-        f"- 対象 work-root: `{_field_status(fields.get('doctor_sync_work_root'))}`",
-        f"- 診断ログ内の同期 ID: `{_field_status(fields.get('doctor_sync_id'))}`",
-        f"- 実行状態: `{_field_status(fields.get('doctor_sync_status'))}`",
-        f"- 索引 identity: `{_field_status(fields.get('doctor_index_identity'))}`",
-        f"- 同期結果: `{_inline_text(fields.get('doctor_sync_result'))}`",
-        f"- 逐次反映と再利用: `{_inline_text(fields.get('doctor_sync_progress'))}`",
-        f"- 失敗 code: `{_field_status(fields.get('doctor_sync_failure_code'))}`",
-        f"- 失敗理由: `{_field_status(fields.get('doctor_sync_failure_reason'))}`",
+        "- 検査条件: 設定の構造と型、呼び出し種別ごとの設定、provider 定義と参照の整合性。",
+        f"- 確認済みの呼び出し種別数: `{_field_status(fields.get('config_call_count'))}`",
+        f"- 確認済みの provider 数: `{_field_status(fields.get('config_provider_count'))}`",
         "## 保証範囲",
         f"- 対象 work-root: `{_field_status(fields.get('work_root'))}`",
-        "- 共通環境・設定・管理状態と共有検索用コンポーネントの検査時点での利用可能性、および検索索引の同期完了。任意入力の検索は対象外。",
+        "- 成功時は検査時点の共通実行環境・保存設定・管理状態と作業用ディレクトリの利用可能性を保証します。",
+        "- 個別コマンドの実行条件、provider の稼働・認証は確認対象外です。",
         *_standard_tail(classification, result, logger),
     ]
-
-
-def _download_asset_lines(logger: SubcommandLogger) -> list[str]:
-    # 逐次記録の最終 snapshot を集計し、未完了も実績と区別して表示する。
-    states: dict[str, dict[str, object]] = {}
-    components: list[dict[str, object]] = []
-    for event in logger.event_records():
-        if event.get("event") == "asset.state":
-            states[str(event["use_id"])] = event
-        elif event.get("event") == "asset.component_reused":
-            components.append(event)
-    lines = ["## ダウンロードアセット", f"- 診断記録: `{logger.path}`（`asset.*`）"]
-    for component in components:
-        lines.append(
-            f"- 準備済みコンポーネントの再利用: `{component['part']}` / `{component['path']}`。"
-            "取得キャッシュは確認不要・未確認。"
-        )
-    if not states:
-        lines.append(
-            "- 資材の取得・通信: 0。" if components else "- 資材準備: 未開始。"
-        )
-        return lines
-    sources: dict[str, int] = {}
-    reasons: dict[str, int] = {}
-    communications: dict[str, int] = {}
-    downloads = 0
-    published = 0
-    for event in states.values():
-        source = str(event.get("source", "未完了"))
-        sources[source] = sources.get(source, 0) + 1
-        reason = str(event.get("cache_status", "not_checked"))
-        reasons[reason] = reasons.get(reason, 0) + 1
-        count = event.get("download_count")
-        if isinstance(count, int):
-            downloads += count
-        attempts = event.get("communications")
-        if isinstance(attempts, list):
-            for attempt in attempts:
-                if isinstance(attempt, dict):
-                    status = str(attempt.get("status", "未確定"))
-                    communications[status] = communications.get(status, 0) + 1
-        published += event.get("publication") == "succeeded"
-        if event.get("status") != "completed":
-            lines.append(
-                f"- 未完了資材: `{event.get('asset_key')}` / `{event.get('status')}` / "
-                f"`{event.get('failure', '終端未確認')}`"
-            )
-    lines.extend(
-        [
-            f"- 資材の使用元: `{_inline_text(sources)}`",
-            f"- キャッシュの照合結果・不使用理由: `{_inline_text(reasons)}`",
-            f"- 資材取得の試行数: {downloads}（失敗・途中終了を含む）。",
-            f"- 取得通信の実績: `{_inline_text(communications)}`（空なら試行なし）。",
-            f"- 有効キャッシュの公開数: {published}。コンポーネントの動作検証は別に判定。",
-        ]
-    )
-    return lines
 
 
 def _session_fork_body(

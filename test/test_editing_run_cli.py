@@ -243,7 +243,7 @@ def apply_after_preprocess(
 @pytest.fixture
 def join_after_preprocess(ready_join_session, monkeypatch):
     """差分検査と復旧の検査は、修復済み session から join 本処理を実行する。"""
-    # doctor の修復・索引同期は test_doctor_cli.py、join との結合は
+    # doctor の修復は test_doctor_cli.py、join との結合は
     # test_decision_apply_fork_and_run_join_use_common_state と
     # test_run_join_from_run_worktree_* に残す。merge 後の state 同期は実行する。
     preprocess = Mock(return_value={})
@@ -261,7 +261,7 @@ def refactor_after_preprocess(
     monkeypatch,
 ):
     """開始・調査結果の確定・終了・復旧は、修復・同期済みの session から検査する。"""
-    # doctor の修復・索引同期・中断は test_doctor_cli.py、fork との結合は
+    # doctor の修復・中断は test_doctor_cli.py、fork との結合は
     # test_refactor_fork_commits_mixed_results_until_user_interruption に残す。
     # 管理 file は ready_join_session の初期 commit に揃え、前処理を重ねない。
     preprocess = Mock()
@@ -332,7 +332,7 @@ def ready_abandon_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[EditingRunContext]:
     """停止・cleanup の検査には、前処理後の active run を用意する。"""
-    # doctor の修復・索引同期は test_doctor_cli.py、abandon との実結合は
+    # doctor の修復は test_doctor_cli.py、abandon との実結合は
     # test_run_join_preserves_active_state_when_cleanup_fails に残す。
     # Git の資源解決・削除、state・tracking・report は製品の処理を通す。
     context = _prepare_run(
@@ -757,6 +757,7 @@ def test_refactor_change_summary_preserves_special_changed_paths(path, display):
         assert "\nfile renamed\n## reason\n" in rendered
 
 
+@pytest.mark.usefixtures("without_search_runtime")
 def test_decision_apply_automatically_joins_changes_and_noop(
     ready_content_session: tuple[Path, str, Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -786,6 +787,7 @@ def test_decision_apply_automatically_joins_changes_and_noop(
         worktree = parameter.agent_call_cwd
         if kwargs["purpose"] != "decision apply realization":
             return _apply_output(parameter)
+        assert not (worktree / ".cmoc/gu/document_search").exists()
         assert parameter is built[-1]
         assert "cwd" not in kwargs
         assert all((worktree / relative).is_dir() for relative in _WORK_DIRECTORIES)
@@ -801,11 +803,26 @@ def test_decision_apply_automatically_joins_changes_and_noop(
     monkeypatch.setattr(apply_module, "run_codex_exec", fake_apply)
     for index in range(2):
         if index:
+            # 共有キャッシュが残っていても run の開始・取り込み・削除に影響しない。
+            cache = root / ".cmoc/gu/document_search/cache"
+            cache.parent.mkdir()
+            cache.write_bytes(b"legacy cache")
             (root / "reference/spec.md").write_text("pending reference change\n")
             run_git(root, "add", "reference/spec.md")
             run_git(root, "commit", "-m", "pending reference change")
         result = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
         assert result.exit_code == 0, result.output
+        if index:
+            assert cache.read_bytes() == b"legacy cache"
+            assert list(cache.parent.iterdir()) == [cache]
+        else:
+            assert not (root / ".cmoc/gu/document_search").exists()
+        assert "検索索引" not in terminal_primary_report(result).read_text()
+        for log in (root / ".cmoc/gu/log/sub_command").glob("*.jsonl"):
+            assert not any(
+                json.loads(line)["event"].startswith(("document_search", "asset."))
+                for line in log.read_text().splitlines()
+            )
         worktree, fork_commit = calls[index]
         parameter = built[index]
         assert parameter.file_access_mode == FileAccessMode.REALIZATION_WRITE
@@ -951,7 +968,7 @@ def test_run_join_report_tracks_cleanup_and_child_stop_warnings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """cleanup 前に report を保存し、実 cleanup の停止 warning と結果で更新する。"""
-    # doctor の修復・索引準備は test_doctor_cli.py と run worktree 起点の join test に残す。
+    # doctor の修復は test_doctor_cli.py と run worktree 起点の join test に残す。
     # 内容の取り込みは fork→join test に任せ、実資源の cleanup と保存順序を検査する。
     context = _prepare_run(join_after_preprocess)
     events: list[str] = []
@@ -1022,6 +1039,34 @@ def test_run_join_report_tracks_cleanup_and_child_stop_warnings(
     assert 'cleanup: "completed"' in rendered
     assert "run child process already stopped: 789" in rendered
     assert not context.run_worktree.exists()
+
+
+@pytest.mark.parametrize("operation", ["join", "abandon"])
+def test_run_cleanup_protects_legacy_index(ready_join_session, operation):
+    """旧索引のある run は branch ごと残し、取り込みと破棄の結果を区別する。"""
+    context = _prepare_run(ready_join_session)
+    index = context.run_worktree / ".cmoc/gu/document_search/index.sqlite"
+    index.parent.mkdir(parents=True)
+    index.write_bytes(b"legacy index")
+    result = runner.invoke(app, ["run", operation], catch_exceptions=False)
+    report = terminal_primary_report(result).read_text()
+    assert str(index.parent) in report and "cmoc doctor --help" in report
+    assert index.read_bytes() == b"legacy index"
+    assert git_module.branch_exists(context.repo, context.run_branch)
+    run = _state(context.state_path)["run"]
+    if operation == "join":
+        assert result.exit_code == 0, result.output
+        assert 'cleanup: "deferred"' in report
+        assert run["state"] == "ready"
+    else:
+        assert result.exit_code != 0
+        assert run["branch"] == context.run_branch
+        assert run["state"] != "ready"
+        index.unlink()
+        retry = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
+        assert retry.exit_code == 0, retry.output
+        assert not context.run_worktree.exists()
+        assert not git_module.branch_exists(context.repo, context.run_branch)
 
 
 def test_run_abandon_accepts_already_removed_run_worktree(
@@ -2427,10 +2472,10 @@ def test_run_join_from_run_worktree_preserves_prior_session_doctor_path_change(
     assert _state(state_path)["run"]["state"] == "ready"
 
 
-def test_run_join_rejects_incomplete_non_search_config_without_rewriting(
+def test_run_join_rejects_incomplete_config_without_rewriting(
     ready_join_session: tuple[Path, str, Path],
 ) -> None:
-    """通常起動は検索以外の不足を補完せず、join 前に失敗して入力を保つ。"""
+    """通常起動は設定の不足を補完せず、join 前に失敗して入力を保つ。"""
     root, _session_branch, _state_path = ready_join_session
     config = root / ".cmoc" / "gt" / "config.json"
     config_data = json.loads(config.read_text())
@@ -3119,7 +3164,7 @@ def test_run_join_conflict_launch_uses_shared_settings(
 ):
     """自動・明示 join で、保存した共有設定を競合解消の argv まで渡す。"""
     root, _, state_path = join_after_preprocess
-    # doctor の修復・索引同期は test_doctor_cli.py、apply・join との結合は
+    # doctor の修復は test_doctor_cli.py、apply・join との結合は
     # test_decision_apply_automatically_joins_changes_and_noop と
     # test_run_join_from_run_worktree_tracks_main_doctor_repairs に残す。
     # 設定の保存・読込、実 builder、Git 競合と call log は本処理を通す。
@@ -4207,7 +4252,7 @@ def test_refactor_interruption_allows_only_join_conflict_call(
     refactor_after_preprocess, monkeypatch
 ):
     """停止後の取消状態を本命に再利用せず、join の競合解消を実行できる。"""
-    # doctor の修復・索引同期と永続採番は各 fixture の参照先に残す。
+    # doctor の修復と永続採番は各 fixture の参照先に残す。
     # SIGINT、実 Git の競合、実 builder、統合・state・report は本処理を通す。
     root, _, state_path = refactor_after_preprocess
     stopped = False
@@ -4475,7 +4520,7 @@ def test_interruption_while_publishing_run_tracking_automatically_joins(
 ):
     """共通開始処理が context を返す前の中断でも、成立済み run を整合して取り込む。"""
     root, _, state_path = ready_join_session
-    # 修復・索引同期は doctor test、開始から join までの結合は
+    # 修復は doctor test、開始から join までの結合は
     # mixed_results_until_user_interruption と feedback の
     # repairs_sequential_waves_and_preserves_late_intake に残す。
     # join の前処理を選ぶ state 検査、SIGINT、tracking・Git・保存・cleanup は通す。

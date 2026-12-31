@@ -21,7 +21,6 @@ lock・CLI/config・Git index はテスト観点としては分かれるが、�
 
 import json
 import multiprocessing
-import os
 import shutil
 import signal
 import subprocess
@@ -33,7 +32,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from _cli_support import run_doctor, runner, seed_search_config, terminal_primary_report
+from _cli_support import run_doctor, runner, seed_config, terminal_primary_report
 from _command_support import write_python_executable
 from _git_support import init_repo, make_repo, run_git
 from _report_support import report_section
@@ -42,9 +41,6 @@ import commons.runtime_cli as cli_module
 import commons.runtime_doctor as doctor_module
 import commons.runtime_python as python_module
 from commons.runtime_config import config_to_dict
-from commons.runtime_doctor import _check_common_environment
-from commons.runtime_document_search import DocumentSearch, SearchError
-from commons.runtime_document_search_types import SEARCH_MATERIALS
 from commons.runtime_errors import CmocError
 from commons.runtime_feedback import (
     ReporterAvailabilityError,
@@ -57,7 +53,7 @@ from config.cmoc_config import CmocConfig
 from main import app
 
 # TCP collector の起動・protocol 検査は初回修復 test と test_feedback.py に残す。
-# Git・配置先・索引のケースでは、既存 fixture で transport の準備と終了待ちを省く。
+# Git・配置先のケースでは、既存 fixture で transport の準備と終了待ちを省く。
 # 永続採番は test_runtime_ids.py、logger との結合は test_runtime_cli.py に残す。
 # doctor では実ログと report の対応を保ち、採番 DB の準備・同期書き込みを省く。
 pytestmark = pytest.mark.usefixtures(
@@ -122,7 +118,7 @@ def _managed_repository_seed(
     tmp_path_factory: pytest.TempPathFactory, _empty_repository_seed: Path
 ) -> Path:
     """既存管理物の列挙・設定保存・初期 commit を一度だけ用意する。"""
-    # 初回修復と索引同期は専用ケースに残し、既存ファイルへの操作は各テストで行う。
+    # 初回修復は専用ケースに残し、既存ファイルへの操作は各テストで行う。
     root = shutil.copytree(
         _empty_repository_seed,
         tmp_path_factory.mktemp("doctor-managed-seed") / "repo",
@@ -132,7 +128,7 @@ def _managed_repository_seed(
     (root / ".gitignore").write_text("/.cmoc/gu/\n")
     (root / ".agents").mkdir()
     (root / ".agents/.gitkeep").write_text("")
-    seed_search_config(root)
+    seed_config(root)
     doctor_module.sync_refactor_state(root)
     run_git(root, "add", ".gitignore", ".agents", ".cmoc/gt")
     run_git(root, "commit", "-m", "prepare management files")
@@ -203,11 +199,11 @@ def test_refactor_preprocess_interruption_preserves_user_changes(
     staged = run_git(root, "diff", "--cached", "--binary").stdout
     head = run_git(root, "rev-parse", "HEAD").stdout
 
-    def interrupt_sync(*_args):
+    def interrupt_probe():
         signal.raise_signal(signal.SIGINT)
 
     monkeypatch.setattr(
-        doctor_module, "_synchronize_document_search_index", interrupt_sync
+        doctor_module, "validate_feedback_reporter_availability", interrupt_probe
     )
     result = runner.invoke(app, ["realization", "refactor"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
@@ -223,7 +219,6 @@ def test_refactor_preprocess_interruption_preserves_user_changes(
     assert "cmoc run join" not in result.output
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_refactor_preprocess_interruption_keeps_committed_repairs(
     cli_repository, monkeypatch
 ):
@@ -232,7 +227,7 @@ def test_refactor_preprocess_interruption_keeps_committed_repairs(
     root = cli_repository
     monkeypatch.chdir(root)
     # 設定と既存 state だけを用意し、state 更新の修復 commit は前処理に任せる。
-    seed_search_config(root)
+    seed_config(root)
     doctor_module.sync_refactor_state(root)
     (root / "src").mkdir()
     (root / "src/new.py").write_text("VALUE = 1\n")
@@ -260,7 +255,6 @@ def test_refactor_preprocess_interruption_keeps_committed_repairs(
     assert "run not established" in terminal_primary_report(result).read_text()
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_refactor_preprocess_stop_restores_pending_linked_worktree_index(
     managed_repository, tmp_path, monkeypatch
 ):
@@ -328,23 +322,15 @@ def _hold_doctor_lock(lock_path: Path, ready: Connection, release: Connection) -
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+@pytest.mark.usefixtures("without_search_runtime")
 @pytest.mark.parametrize(
     ("version", "supported"),
     [((3, 13, 9), False), ((3, 14, 0), True), ((3, 14, 7), True), ((3, 15, 0), False)],
 )
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_checks_its_own_python(
-    initial_repository, tmp_path, monkeypatch, version, supported
+    initial_repository, monkeypatch, version, supported
 ):
     """cmoc の起動系列だけを判定し、処理先に Python 環境を要求しない。"""
-    # 共通検査を有効に戻し、外部の Codex CLI は --version 用の fake に限定する。
-    monkeypatch.setattr(
-        doctor_module, "_check_common_environment", _check_common_environment
-    )
-    write_python_executable(
-        tmp_path / "codex", ["import sys", "assert sys.argv[1:] == ['--version']"]
-    )
-    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
     monkeypatch.chdir(initial_repository)
     version_text = ".".join(map(str, version))
     monkeypatch.setattr(
@@ -364,7 +350,7 @@ def test_doctor_checks_its_own_python(
     if supported:
         assert result.exit_code == 0, result.output
         assert "共通実行環境: 成功" in checks and "設定: 成功" in checks
-        assert "検索用コンポーネント: 成功" in checks
+        assert "検索用コンポーネント" not in report
     else:
         assert result.exit_code == 1, result.output
         assert "共通実行環境: 失敗" in checks and "設定: 未実行" in checks
@@ -410,12 +396,11 @@ def test_doctor_preprocess_repairs_git_state(
     assert 'terminal_classification: "natural_completion"' in rendered_report
     assert "exit_code: 0" in rendered_report
     assert "doctor preprocess" in rendered_report
-    assert "## 検索索引の同期" in rendered_report
+    assert "検索索引" not in rendered_report
     assert "対象 work-root" in rendered_report
-    assert "逐次反映と再利用" in rendered_report
     assert "診断用サブコマンドログ" in rendered_report
     assert str(config_path) in rendered_report
-    assert "document_search.chunk_tokens: `512`" in rendered_report
+    assert "新規生成" in rendered_report
     assert "- 検証: `成功`" in rendered_report
     assert "- 保存: `True`" in rendered_report
 
@@ -438,6 +423,9 @@ def test_doctor_preprocess_repairs_git_state(
         ".cmoc/gt/config.json"
     )
     config = json.loads(config_path.read_text())
+    assert config == config_to_dict(CmocConfig())
+    assert "document_search" not in config
+    assert not (root / ".cmoc/gu/document_search").exists()
     assert credential not in config_path.read_text()
     assert credential not in run_git(root, "show", "HEAD:.cmoc/gt/config.json").stdout
     assert "num_try_falv_recovery" not in config["codex"]
@@ -481,7 +469,6 @@ def test_doctor_preprocess_repairs_git_state(
 
 
 @pytest.mark.parametrize("explicit_doctor", [False, True])
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_preprocess_restores_empty_work_directories(
     cli_repository, explicit_doctor, doctor_repair_events
 ):
@@ -496,7 +483,7 @@ def test_doctor_preprocess_restores_empty_work_directories(
     (root / ".agents").mkdir()
     gitkeep = root / ".agents/.gitkeep"
     gitkeep.write_text("")
-    seed_search_config(root)
+    seed_config(root)
     doctor_module.sync_refactor_state(root)
     run_git(root, "add", ".gitignore", ".agents", ".cmoc/gt", "reference")
     run_git(root, "commit", "-m", "prepare management files and kept content")
@@ -639,7 +626,6 @@ def test_preprocess_reports_work_directory_permission_failure(
     assert "権限" in exc_info.value.next_actions[0]
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_rechecks_work_directories_after_repair_commit(
     committed_repository, tmp_path, monkeypatch
 ):
@@ -665,13 +651,39 @@ def test_doctor_rechecks_work_directories_after_repair_commit(
     assert f"path: {root / 'reference'}" in report
 
 
-def test_doctor_sync_preserves_user_changes_and_correlates_logs_and_reports(
-    cli_repository: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """設定を保持し、初回・編集・無変更・削除の索引同期と報告を確認する。"""
-    # HEAD の文書だけを参照するため、初期内容を一つの commit に揃える。
-    root = cli_repository
-    # 設定保持も同じ CLI 起動で確認し、専用 repository と doctor 起動を重ねない。
+@pytest.mark.parametrize(
+    "legacy",
+    [
+        pytest.param(..., id="absent"),
+        pytest.param(
+            {
+                "chunk_tokens": 512,
+                "chunk_overlap_tokens": 64,
+                "candidate_count": 50,
+                "embedding_context_tokens": 2048,
+                "batch_tokens": 512,
+                "threads": 4,
+                "startup_timeout_seconds": 120,
+                "request_timeout_seconds": 600,
+                "shutdown_grace_seconds": 5,
+                "resource_wait_timeout_seconds": 600,
+                "sync_no_progress_timeout_seconds": 60,
+                "post_sync_search_timeout_seconds": 300,
+                "search_request_timeout_seconds": 3600,
+            },
+            id="legacy",
+        ),
+        pytest.param({"chunk_tokens": -1}, id="partial"),
+        pytest.param({"token": "unused-legacy-field"}, id="ignored-contents"),
+        None,
+        "obsolete",
+        ["ignored"],
+    ],
+)
+def test_startup_preserves_existing_config(managed_repository, monkeypatch, legacy):
+    """通常起動と明示 doctor は旧キーにかかわらず既存設定を変更しない。"""
+    root = managed_repository
+    monkeypatch.chdir(root)
     expected_config = config_to_dict(CmocConfig())
     expected_config["num_parallel"] = 3
     credential = "dummy-provider-credential"
@@ -687,77 +699,29 @@ def test_doctor_sync_preserves_user_changes_and_correlates_logs_and_reports(
         "model": "CUSTOM",
         "reasoning_effort": "CUSTOM-EFFORT",
     }
-    incomplete_config = dict(expected_config)
-    incomplete_config.pop("document_search")
-    config_path = root / ".cmoc/gt/config.json"
-    config_path.parent.mkdir(parents=True)
-    config_path.write_text(json.dumps(incomplete_config) + "\n")
+    if legacy is not ...:
+        expected_config["document_search"] = legacy
+    path = doctor_module.config_path(root)
+    original = json.dumps(expected_config, indent=4).replace("\n", "\r\n").encode()
+    path.write_bytes(original)
+    run_git(root, "add", ".cmoc/gt/config.json")
+    run_git(root, "commit", "-m", "custom settings")
+    head = run_git(root, "rev-parse", "HEAD").stdout
 
-    document = root / "spec/source.md"
-    document.parent.mkdir(parents=True)
-    original = "# original document\n"
-    updated = "# updated document\n"
-    document.write_text(original)
-    run_git(root, "add", "spec/source.md")
-    run_git(root, "commit", "-m", "add search document")
-    monkeypatch.chdir(root)
-    log_dir = root / ".cmoc/gu/log/sub_command"
-
-    for contents, expected, edit in (
-        (original, ("updated", 1, 1, 1, 0), None),
-        (updated, ("updated", 1, 1, 1, 0), lambda: document.write_text(updated)),
-        (updated, ("unchanged", 1, 0, 0, 1), None),
-        (None, ("updated", 0, 1, 0, 0), document.unlink),
-    ):
-        if edit is not None:
-            edit()
-        previous = set(log_dir.glob("*.jsonl"))
-        result = run_doctor(root)
-        # 初回の補完と再利用のいずれでも、明示値と残りの既定 call を保つ。
-        saved_config = json.loads(config_path.read_text())
-        assert saved_config == expected_config
-        assert credential not in config_path.read_text()
-        assert "model" not in saved_config["codex"]
-        assert "reasoning_effort" not in saved_config["codex"]
-        assert "apply_fork" not in saved_config
-
-        events = _new_subcommand_events(root, previous)
-        starts = [e for e in events if e["event"] == "document_search_sync_started"]
-        finishes = [e for e in events if e["event"] == "document_search_sync_finished"]
-        assert len(starts) == len(finishes) == 1
-        start, finish = starts[0], finishes[0]
-        assert events.index(start) < events.index(finish) < len(events) - 1
-        assert start["sync_id"] == finish["sync_id"]
-        assert start["execution_id"] == finish["execution_id"]
-        assert start["command"] == finish["command"] == "doctor"
-        assert start["work_root"] == finish["work_root"] == str(root)
-        assert start["index_identity"] is None
-        assert isinstance(finish["index_identity"], str)
-        assert finish["counts_complete"] is True
-        assert (
-            finish["status"],
-            finish["document_count"],
-            finish["changed_document_count"],
-            finish["persisted_chunk_count"],
-            finish["reused_chunk_count"],
-        ) == expected
-        assert 0 <= finish["lock_wait_seconds"] <= finish["elapsed_seconds"]
-        report = terminal_primary_report(result).read_text()
-        assert f"診断ログ内の同期 ID: `{start['sync_id']}`" in report
-        assert f'doctor_sync_status: "{expected[0]}"' in report
-        assert run_git(root, "show", "HEAD:spec/source.md").stdout == original
-        state = json.loads(
-            (root / ".cmoc/gt/realization/refactor/state.json").read_text()
-        )
-        if contents is None:
-            assert '"deleted": 1' in report
-            assert not document.exists()
-            assert "spec/source.md" not in state
-        else:
-            if edit is not None:
-                assert '"changed": 1' in report
-            assert document.read_text() == contents
-            assert "spec/source.md" in state
+    doctor_module.run_doctor_preprocess(root)
+    assert path.read_bytes() == original
+    assert not run_git(root, "status", "--porcelain").stdout
+    result = run_doctor(root)
+    report = terminal_primary_report(result).read_text()
+    assert "既存ファイル" in report and "- 保存: `False`" in report
+    assert "管理ファイルの修復 commit: `差分なし`" in report
+    assert "unused-legacy-field" not in report
+    assert "検索" not in report and "doctor_sync" not in report
+    assert credential not in report
+    assert path.read_bytes() == original
+    assert not run_git(root, "status", "--porcelain").stdout
+    assert run_git(root, "rev-parse", "HEAD").stdout == head
+    assert not (root / ".cmoc/gu/document_search").exists()
 
 
 @pytest.mark.parametrize("object_format", ["sha1", "sha256"])
@@ -911,7 +875,6 @@ def test_runtime_staging_reuses_unchanged_blobs_and_preserves_index_metadata(
         index_path.unlink(missing_ok=True)
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_rechecks_git_ignore_configuration_after_commit_hook(
     committed_repository, tmp_path
 ):
@@ -938,9 +901,6 @@ def test_doctor_rechecks_git_ignore_configuration_after_commit_hook(
     )
 
 
-# reporter の分岐に索引の生成・永続化は不要。実同期から reporter までの結合は
-# test_doctor_preprocess_repairs_git_state と同期結果・report の検査に残す。
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_preprocess_continues_with_degraded_reporter(
     committed_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -983,7 +943,6 @@ def test_doctor_preprocess_continues_with_degraded_reporter(
     ).stdout.strip()
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_preprocess_propagates_interrupt_during_reporter_probe(
     committed_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1004,7 +963,6 @@ def test_doctor_preprocess_propagates_interrupt_during_reporter_probe(
         doctor_module.run_doctor_preprocess(root, explicit_doctor=True)
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_preprocess_propagates_unexpected_reporter_probe_error(
     committed_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1064,7 +1022,7 @@ def test_doctor_preprocess_waits_for_common_repository_lock(
         pass
 
     def stop_before_repairs(checked_root: Path) -> None:
-        # 修復・索引同期・commit は専用 test に残し、最初の修復境界で停止する。
+        # 修復・commit は専用 test に残し、最初の修復境界で停止する。
         assert checked_root == linked.resolve()
         with lock_path.open("a+") as lock_file:
             with pytest.raises(BlockingIOError):
@@ -1114,7 +1072,6 @@ def test_doctor_preprocess_waits_for_common_repository_lock(
         )
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_restores_preexisting_index_when_repair_fails(
     committed_repository: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1150,7 +1107,6 @@ def test_doctor_restores_preexisting_index_when_repair_fails(
     ]
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_preserves_preexisting_unmerged_index(
     initial_repository: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1181,7 +1137,6 @@ def test_doctor_preserves_preexisting_unmerged_index(
     assert run_git(root, "ls-files", "--unmerged", "--", "README.md").stdout
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_repairs_missing_index_without_dropping_tracked_files(
     initial_repository: Path,
 ) -> None:
@@ -1197,7 +1152,6 @@ def test_doctor_repairs_missing_index_without_dropping_tracked_files(
     assert run_git(root, "status", "--short").stdout == ""
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_preserves_preexisting_index_flags_and_intent_to_add(
     initial_repository: Path,
 ) -> None:
@@ -1225,32 +1179,35 @@ def test_doctor_preserves_preexisting_index_flags_and_intent_to_add(
     assert run_git(root, "status", "--short").stdout == before_status
 
 
-def test_normal_preprocess_rejects_unset_search_without_rewriting_config(
-    committed_repository: Path,
-) -> None:
-    """通常起動では不足した設定を補完せず、仕事の開始前に診断する。"""
-    # 不正設定で停止するため、index 退避に必要な HEAD だけを用意する。
-    root = committed_repository
-    path = root / ".cmoc/gt/config.json"
-    path.parent.mkdir(parents=True)
-    original = '{"num_parallel": 3, "document_search": null}\n'
+@pytest.mark.parametrize("with_legacy", [False, True])
+@pytest.mark.parametrize("invalid", ["json", "missing", "unknown"])
+def test_invalid_settings_are_not_repaired(managed_repository, with_legacy, invalid):
+    """旧キーの例外は JSON 構文や必須項目、codex 配下に適用しない。"""
+    root = managed_repository
+    path = doctor_module.config_path(root)
+    data = config_to_dict(CmocConfig())
+    if with_legacy:
+        data["document_search"] = None
+    if invalid == "missing":
+        del data["num_parallel"]
+    if invalid == "unknown":
+        data["codex"]["document_search"] = {}
+    original = json.dumps(data) + ("!" if invalid == "json" else "")
     path.write_text(original)
-
-    with pytest.raises(CmocError) as exc_info:
-        doctor_module.run_doctor_preprocess(root)
-
-    assert str(path) in exc_info.value.detail
-    assert "document_search" in exc_info.value.detail
-    assert "手動" in exc_info.value.next_actions[0]
-    assert path.read_text() == original
+    for explicit in (False, True):
+        with pytest.raises(CmocError) as exc_info:
+            doctor_module.run_doctor_preprocess(root, explicit_doctor=explicit)
+        assert str(path) in exc_info.value.detail
+        assert "手動" in exc_info.value.next_actions[0]
+        assert path.read_text() == original
 
 
-@pytest.mark.parametrize("repair", [True, False], ids=["supplement", "track"])
+@pytest.mark.parametrize("repair", [True, False], ids=["staged", "track"])
 def test_doctor_rejects_secret_before_saving_or_tracking(
     committed_repository, monkeypatch, repair
 ):
-    """設定の補完・追跡開始では既存のファイルと index を保ち、修正箇所だけを示す。"""
-    # 補完時は別の値をステージ済みにし、追跡開始時は未追跡のままにする。
+    """共有設定に秘密を検出したらファイルと index を保ち、修正箇所だけを示す。"""
+    # ステージ済みの別の値と未追跡の入力の両方を確認する。
     root = committed_repository
     path = doctor_module.config_path(root)
     path.parent.mkdir(parents=True)
@@ -1258,7 +1215,6 @@ def test_doctor_rejects_secret_before_saving_or_tracking(
     if repair:
         path.write_text(json.dumps(data))
         run_git(root, "add", ".cmoc/gt/config.json")
-        del data["document_search"]
         secret = "dummy-unprefixed-credential"
         field = "codex.model_providers.openai.settings.http_headers.Authorization"
         data["codex"]["model_providers"]["openai"]["settings"] = {
@@ -1291,47 +1247,19 @@ def test_doctor_rejects_secret_before_saving_or_tracking(
     assert run_git(root, "rev-parse", "HEAD").stdout == head
 
 
-def test_doctor_rejects_null_search_without_filling_or_saving(
-    committed_repository, monkeypatch
-):
-    root = committed_repository
-    path = root / ".cmoc/gt/config.json"
-    path.parent.mkdir(parents=True)
-    original = '{"document_search": null}\n'
-    path.write_text(original)
+def test_missing_config_requires_explicit_doctor(initial_repository, monkeypatch):
+    root = initial_repository
     monkeypatch.chdir(root)
-
-    result = runner.invoke(app, ["doctor"], catch_exceptions=False)
-
-    assert result.exit_code == 1, result.output
-    assert "document_search" in result.output
-    assert path.read_text() == original
-    assert "- 保存: `False`" in terminal_primary_report(result).read_text()
-
-
-def test_doctor_reports_unsaved_inconsistent_search_candidate(
-    committed_repository: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """補完候補が衝突した場合、doctor report に値と非保存を残す。"""
-    root = committed_repository
-    path = root / ".cmoc/gt/config.json"
-    path.parent.mkdir(parents=True)
-    original = '{"document_search": {"embedding_context_tokens": 256}}\n'
-    path.write_text(original)
-    monkeypatch.chdir(root)
-
-    result = runner.invoke(app, ["doctor"], catch_exceptions=False)
-
+    path = doctor_module.config_path(root)
+    result = runner.invoke(app, ["session", "fork"], catch_exceptions=False)
     assert result.exit_code != 0
-    report = terminal_primary_report(result).read_text()
-    assert str(path) in report
-    assert "document_search.chunk_tokens: `512`" in report
-    assert "embedding_context_tokens=256" in report
-    assert "- 保存: `False`" in report
-    assert path.read_text() == original
+    assert "cmoc doctor" in result.output
+    assert str(path) in terminal_primary_report(result).read_text()
+    assert not path.exists()
+    run_doctor(root)
+    assert json.loads(path.read_text()) == config_to_dict(CmocConfig())
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_generates_config_under_broad_cmoc_ignore(
     cli_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1448,7 +1376,6 @@ def test_preexisting_runtime_paths_preserves_unmerged_entries(
         index_path.unlink(missing_ok=True)
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_does_not_commit_preexisting_staged_config_change(
     managed_repository: Path,
 ) -> None:
@@ -1535,7 +1462,6 @@ def test_doctor_preprocess_separates_repo_and_linked_worktree_repairs(
     assert all(not (root / relative).exists() for relative in _WORK_DIRECTORIES)
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_preprocess_untracks_existing_cmoc_local_files(
     cli_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1563,7 +1489,6 @@ def test_doctor_preprocess_untracks_existing_cmoc_local_files(
     assert run_git(root, "status", "--short").stdout.strip() == ""
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_commits_generated_gitkeep_without_committing_staged_agents_deletion(
     cli_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1593,7 +1518,6 @@ def test_doctor_commits_generated_gitkeep_without_committing_staged_agents_delet
     ]
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_preserves_existing_untracked_gitkeep_content(
     committed_repository: Path,
 ) -> None:
@@ -1616,7 +1540,7 @@ def test_agents_tracking_preserves_existing_files_and_index(
     cli_repository, monkeypatch, staged_gitkeep_deletion
 ):
     """別の追跡 file があれば placeholder を追加せず、既存の削除 stage も保つ。"""
-    # HEAD は agent file の commit で用意し、config・索引同期・doctor 全体は準備しない。
+    # HEAD は agent file の commit で用意し、config・doctor 全体は準備しない。
     root = cli_repository
     kept = root / ".agents/kept.txt"
     kept.parent.mkdir()
@@ -1713,7 +1637,6 @@ def test_doctor_rejects_symlinked_agents_paths(
         assert outside.read_text() == outside_content
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_repair_separates_committed_staged_and_unstaged_gitignore(
     committed_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1737,7 +1660,6 @@ def test_doctor_repair_separates_committed_staged_and_unstaged_gitignore(
     ]
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_preprocess_preserves_preexisting_staged_addition_and_rename(
     cli_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1837,7 +1759,6 @@ def test_repair_paths_share_one_query_and_preserve_saved_index(
             assert index_path.read_bytes() == before, (change, include_config)
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_doctor_preserves_preexisting_staged_gitignore_deletion(
     cli_repository: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1860,132 +1781,51 @@ def test_doctor_preserves_preexisting_staged_gitignore_deletion(
     assert run_git(root, "ls-files", "--stage", "--", ".gitignore").stdout == ""
 
 
-@pytest.mark.parametrize(
-    ("failure_code", "expected_status"),
-    [("MODEL_FAILURE", "failed"), ("CANCELLED", "cancelled")],
-)
-def test_doctor_reports_persisted_chunks_when_sync_fails(
-    cli_repository: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    failure_code: str,
-    expected_status: str,
-) -> None:
-    """doctor の同期失敗は未完了とし、保存済み chunk の進捗を示す。"""
-    # 索引対象の文書を初回 commit に置き、参照しない README と仕様 file を準備しない。
-    root = cli_repository
-    docs = root / "spec"
-    docs.mkdir(parents=True)
-    (docs / "sample.md").write_text("# 検索用の原文\n")
-    run_git(root, "add", "spec")
-    run_git(root, "commit", "-m", "add document")
-    monkeypatch.chdir(root)
-    vector = [1.0] + [0.0] * (SEARCH_MATERIALS.embedding_dimensions - 1)
-
-    class StoppingWorker:
-        def stream_chunks(
-            self,
-            documents,
-            resumes,
-            on_event,
-            *,
-            reusable_hashes,
-            deadline,
-            residency_fd,
-            cancelled,
-        ):
-            assert deadline is None
-            path, source = next(iter(documents.items()))
-            on_event(
-                {
-                    "kind": "chunk",
-                    "path": path,
-                    "ordinal": 0,
-                    "start": 0,
-                    "end": len(source),
-                    "embedding": vector,
-                }
-            )
-            raise SearchError(failure_code, "stopped after first chunk")
-
-    def failing_search(root, config, *, installation_root, use_saved_config):
-        return DocumentSearch(
-            root,
-            config,
-            worker=StoppingWorker(),
-            installation_root=installation_root,
-            use_saved_config=use_saved_config,
-        )
-
-    monkeypatch.setattr(doctor_module, "DocumentSearch", failing_search)
-    result = runner.invoke(app, ["doctor"], catch_exceptions=False)
-    assert result.exit_code != 0
-    report = terminal_primary_report(result).read_text()
-    assert f'doctor_sync_status: "{expected_status}"' in report
-    assert "persisted_chunks" in report
-    assert "stopped after first chunk" in report
-    assert f"実行状態: `{expected_status}`" in report
-    events = _new_subcommand_events(root, set())
-    start = next(e for e in events if e["event"] == "document_search_sync_started")
-    finish = next(e for e in events if e["event"] == "document_search_sync_finished")
-    assert start["sync_id"] == finish["sync_id"]
-    assert finish["status"] == expected_status
-    assert finish["failure_code"] == failure_code
-    assert finish["counts_complete"] is False
-    assert finish["document_count"] == 1
-    assert finish["changed_document_count"] == 1
-    assert finish["persisted_chunk_count"] == 1
-    assert finish["reused_chunk_count"] == 0
-
-
-def test_normal_preprocess_requires_validated_materials(
-    committed_repository: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """通常起動は資材未検証なら本命処理前に doctor を案内する。"""
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.usefixtures("without_search_runtime")
+def test_doctor_preserves_separate_installation_and_explains_cleanup(
+    committed_repository, tmp_path, monkeypatch, legacy
+):
+    """旧データの有無によらず、配置先を修復せずに手動削除の案内を表示する。"""
     root = committed_repository
+    installation = tmp_path / "installation"
+    installation.mkdir()
+    monkeypatch.setattr(doctor_module, "cmoc_root", lambda: installation)
     monkeypatch.chdir(root)
-    # 保存済み設定だけを用意し、失敗点より後の索引同期・reporter を先行実行しない。
-    config_path = doctor_module.config_path(root)
-    config_path.parent.mkdir(parents=True)
-    config_path.write_text(json.dumps(config_to_dict(CmocConfig())) + "\n")
-
-    def missing_materials(_root: Path, _config: object) -> Path:
-        raise SearchError("NOT_READY", "validation record is missing")
-
-    monkeypatch.setattr(
-        doctor_module, "require_document_search_materials", missing_materials
-    )
-    with pytest.raises(CmocError) as exc_info:
-        doctor_module.run_doctor_preprocess(root)
-
-    assert "cmoc doctor" in exc_info.value.next_actions[0]
-    assert "validation record is missing" in exc_info.value.detail
-
-
-@pytest.mark.usefixtures("doctor_without_index_sync")
-def test_doctor_repairs_shared_cmoc_root_in_its_own_repository(
-    committed_repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """別 installation の共有資材書込み前に、その所有 repository の非追跡を修復する。"""
-    root = committed_repository
-    # どちらも HEAD だけで足りる。設定・refs・index を共有せず、準備用 commit を省く。
-    installation = shutil.copytree(root, tmp_path / "installation")
-    monkeypatch.setattr(doctor_module, "_installation_root", lambda _root: installation)
-    monkeypatch.chdir(root)
+    paths = [base / ".cmoc/gu/document_search" for base in (installation, root)]
+    if legacy:
+        for path in paths:
+            path.mkdir(parents=True)
+            (path / "marker").write_bytes(b"old data")
+    result = runner.invoke(app, ["doctor", "--help"], terminal_width=160)
+    assert result.exit_code == 0
+    help_text = "".join(result.output.split())
+    for base in ("cmoc-root", "repo-root", "work-root"):
+        assert "{{" + base + "}}/.cmoc/gu/document_search/" in help_text
+    for term in (
+        "手動削除",
+        "gitworktreelist--porcelain",
+        "id-u",
+        "/tmp/cmoc_asset_cache/<uid>/",
+        "log/sub_command/{{execution-id}}.jsonl",
+        "所有者",
+        "リンク先",
+        "設定ファイル",
+        "共有キャッシュ全体",
+    ):
+        assert term in help_text
+    assert not doctor_module.config_path(root).exists()
 
     result = run_doctor(root)
-
-    assert (
-        run_git(installation, "ls-files", ".gitignore").stdout.strip() == ".gitignore"
-    )
-    assert "/.cmoc/gu/" in (installation / ".gitignore").read_text()
     assert f'cmoc_root: "{installation}"' in terminal_primary_report(result).read_text()
-    assert all((root / relative).is_dir() for relative in _WORK_DIRECTORIES)
-    assert all(not (installation / relative).exists() for relative in _WORK_DIRECTORIES)
-
-    run_git(installation, "rm", ".gitignore")
-    run_git(installation, "commit", "-m", "remove shared ignore")
-    with pytest.raises(CmocError) as exc_info:
-        doctor_module.run_doctor_preprocess(root)
-    assert "cmoc doctor" in exc_info.value.next_actions[0]
-    assert str(installation) in exc_info.value.detail
+    doctor_module.run_doctor_preprocess(root)
     assert not (installation / ".gitignore").exists()
+    assert not (installation / ".git").exists()
+    for path in paths:
+        if legacy:
+            assert list(path.iterdir()) == [path / "marker"]
+            assert (path / "marker").read_bytes() == b"old data"
+        else:
+            assert not path.exists()
+    for event in _new_subcommand_events(root, set()):
+        assert not event["event"].startswith(("document_search", "asset."))

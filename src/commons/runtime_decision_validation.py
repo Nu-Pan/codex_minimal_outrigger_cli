@@ -2,17 +2,72 @@
 
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 
 from jsonschema import Draft202012Validator
 from reference.mcp.decision_validation import VALIDATION_TOOL_OUTPUT_SCHEMA
 
 from .runtime_document_ids import DocumentIds
-from .runtime_document_search import read_document_bytes
 from .runtime_errors import CmocError
 from .runtime_git import enumerate_cmoc_basic_instruction_files
 from .runtime_logging import current_subcommand_logger
 from .runtime_results import CodexExecResult
+
+
+def _read_decision_bytes(root: Path, relative: str) -> bytes:
+    """各 component の symlink を拒否し、確認した regular file だけを読む。"""
+    # 列挙後のリンクへの差し替えを各階層で拒否する。
+    parts = relative.split("/")
+    descriptors: list[int] = []
+    try:
+        directory_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        descriptors.append(directory_fd)
+        for part in parts[:-1]:
+            directory_fd = os.open(
+                part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory_fd
+            )
+            descriptors.append(directory_fd)
+        file_fd = os.open(
+            parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd
+        )
+        descriptors.append(file_fd)
+        opened = os.fstat(file_fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError("document is not a regular file")
+        with os.fdopen(os.dup(file_fd), "rb") as stream:
+            content = stream.read()
+        for depth, opened_fd in enumerate(descriptors[:-1]):
+            current_directory = root.joinpath(*parts[:depth])
+            current_info = current_directory.lstat()
+            opened_info = os.fstat(opened_fd)
+            if not stat.S_ISDIR(current_info.st_mode) or (
+                current_info.st_dev,
+                current_info.st_ino,
+            ) != (opened_info.st_dev, opened_info.st_ino):
+                raise ValueError("document parent changed during read")
+        current = (root / relative).lstat()
+        finished = os.fstat(file_fd)
+        if (
+            (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns)
+            != (
+                opened.st_dev,
+                opened.st_ino,
+                opened.st_size,
+                opened.st_mtime_ns,
+            )
+            or (finished.st_size, finished.st_mtime_ns)
+            != (opened.st_size, opened.st_mtime_ns)
+            or not stat.S_ISREG(current.st_mode)
+        ):
+            raise ValueError("document changed during read")
+        return content
+    except OSError as exc:
+        raise ValueError("document could not be read safely") from exc
+    finally:
+        for descriptor in reversed(descriptors):
+            os.close(descriptor)
 
 
 def _decisions(root: Path, ids: DocumentIds | None = None) -> dict[str, str]:
@@ -21,7 +76,7 @@ def _decisions(root: Path, ids: DocumentIds | None = None) -> dict[str, str]:
     for path in enumerate_cmoc_basic_instruction_files(root).decision:
         name = path.relative_to(root).as_posix()
         try:
-            content = read_document_bytes(root, name)
+            content = _read_decision_bytes(root, name)
             files[name] = hashlib.sha256(content).hexdigest()
             if ids is not None:
                 ids.add(name, content.decode("utf-8"), "decision")

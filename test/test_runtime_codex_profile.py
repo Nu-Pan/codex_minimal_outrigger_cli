@@ -109,14 +109,7 @@ def test_prepare_codex_overrides_use_call_defaults_without_home_config(
         "default_tools_approval_mode": "approve",
         "tools": {"submit_observation": {"approval_mode": "approve"}},
     }
-    assert parsed["mcp_servers"]["cmoc_document_search"] == {
-        "command": sys.executable,
-        "args": ["-m", "commons.runtime_document_search_mcp", "{}"],
-        "enabled": False,
-        "required": False,
-        "enabled_tools": [],
-        "disabled_tools": ["search"],
-    }
+    assert "cmoc_document_search" not in parsed["mcp_servers"]
     assert parsed["shell_environment_policy"]["filters"] == {
         FEEDBACK_CAPABILITY_ENV: "exclude",
         FEEDBACK_COLLECTOR_PORT_ENV: "exclude",
@@ -166,7 +159,7 @@ def test_codex_overrides_reject_unknown_file_access_mode() -> None:
 
 @pytest.mark.parametrize(
     "server_name",
-    ["cmoc_document_search", "cmoc_decision_validation", REMEDIATION_MCP_SERVER],
+    ["cmoc_decision_validation", REMEDIATION_MCP_SERVER],
 )
 def test_reserved_mcp_rejects_external_transport_collision(
     server_name: str,
@@ -182,7 +175,6 @@ def test_reserved_mcp_rejects_external_transport_collision(
     )
     parameter = replace(
         codex_parameter(FileAccessMode.READONLY, agent_call_cwd=tmp_path),
-        enable_document_search_mcp=server_name == "cmoc_document_search",
         enable_decision_validation_mcp=server_name == "cmoc_decision_validation",
         enable_feedback_remediation_mcp=server_name == REMEDIATION_MCP_SERVER,
     )

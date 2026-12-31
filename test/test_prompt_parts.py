@@ -7,7 +7,7 @@ SDHeader 出力を共有する一つの責務であるため、prompt builder �
 - {{work-root}}/spec/app_spec/codex_common_rule.md
 - {{work-root}}/spec/app_spec/feedback_observation.md
 - {{work-root}}/spec/app_spec/editor_input_handoff.md
-- {{work-root}}/spec/app_spec/document_search.md
+- 検索と原文の確認 [SPC-000150]
 - {{work-root}}/spec/app_spec/file_roles.md
 - {{work-root}}/spec/app_spec/file_enumeration.md
 - {{work-root}}/reference/src/reference/other/struct_doc.py
@@ -219,12 +219,10 @@ def test_feedback_criteria_are_independent_of_editing_policy(
     assert rendered.count("## 報告手順\n") == reporting
 
 
-@pytest.mark.parametrize("enable_document_search_mcp", [False, True])
-def test_complete_prompt_renders_search_routing_for_call_availability(
-    enable_document_search_mcp: bool,
+def test_complete_prompt_renders_search_routing(
     path_context: AgentCallPathContext,
 ) -> None:
-    """routing だけを一度挿入し、検索の併用条件と call の有効状態を伝える。"""
+    """原文の確認方法を一度だけ挿入する。"""
     prompt = build_complete_prompt(
         context="背景",
         task="- task",
@@ -232,7 +230,6 @@ def test_complete_prompt_renders_search_routing_for_call_availability(
         file_access_mode=FileAccessMode.READONLY,
         path_context=path_context,
         include_routing_policy=True,
-        enable_document_search_mcp=enable_document_search_mcp,
         enable_feedback_reporting=True,
     )
     rendered = render_sd_node_as_markdown(*prompt)
@@ -252,29 +249,10 @@ def test_complete_prompt_renders_search_routing_for_call_availability(
         in prohibited
     )
     assert "検索に失敗した場合は、任意の許可された手段で調査を続けて良い" in exceptions
-    for tool_detail in (
-        "query",
-        "limit",
-        "hits",
-        "ranges",
-        "candidate_count",
-        "structuredContent",
-        "isError",
-        "inputSchema",
-        "outputSchema",
-    ):
-        assert tool_detail not in routing
-
-    if not enable_document_search_mcp:
-        assert "任意の方法で関係文章を検索すること" in required
-        assert "cmoc_document_search.search" not in routing
-        assert "ベクトル検索も併用" not in required
-    else:
-        assert "キーワード検索に加えて" in required
-        assert (
-            "MCP tool `cmoc_document_search.search` によるベクトル検索も併用"
-            in required
-        )
+    assert "キーワード検索" in required
+    assert "候補の位置や検索結果の抜粋だけ" in prohibited
+    assert "cmoc_document_search" not in routing
+    assert "ベクトル検索" not in routing
 
 
 def test_complete_prompt_orders_objective_policies_and_caller_sections(

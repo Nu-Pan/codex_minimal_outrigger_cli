@@ -70,7 +70,6 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     assert parameter.structured_output_schema_path is None
     assert parameter.agent_call_cwd == root.resolve()
     assert parameter.enable_editor_input_handoff_mcp is True
-    assert parameter.enable_document_search_mcp is True
     complete_prompt = parameter.prompt
     assert f"- {{{{repo-root}}}} = {root}" in complete_prompt
     assert f"- {{{{work-root}}}} = {root}" in complete_prompt
@@ -285,7 +284,6 @@ def test_resume_builder_keeps_workload_without_initial_input(
         "file_access_mode",
         "structured_output_schema_path",
         "enable_editor_input_handoff_mcp",
-        "enable_document_search_mcp",
         "enable_decision_validation_mcp",
         "enable_feedback_reporting",
     ):

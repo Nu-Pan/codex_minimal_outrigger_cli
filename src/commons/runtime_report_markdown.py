@@ -23,7 +23,7 @@ class ReportSummary:
 
 
 _PURPOSES = {
-    "doctor": "実行環境・設定・管理領域・検索用コンポーネントを検査・修復する",
+    "doctor": "実行環境・設定・管理領域を検査・修復する",
     "session fork": "作業用 session branch と session state を作成する",
     "session join": "session の変更を home branch へ取り込む",
     "session abandon": "session を終了し、対象 branch を破棄する",
@@ -190,7 +190,6 @@ def _recorded_checks(fields: dict[str, object]) -> list[str]:
         ("common_environment", "共通実行環境"),
         ("config_validation", "設定"),
         ("management_validation", "管理領域"),
-        ("material_validation", "検索用コンポーネント"),
     ):
         if fields.get(name) is not None:
             checks.append(f"{label}: {fields[name]}")

@@ -17,6 +17,7 @@ from cmoc_runtime import (
     work_root,
     write_state,
 )
+from commons.runtime_git import WorktreeRemovalDeferred
 from commons.runtime_join import MANUAL_RECOVERY, confirm_import, report_join_stop
 from commons.runtime_primary_report import update_primary_report_fields
 from commons.runtime_run import (
@@ -270,7 +271,11 @@ def _remove_run_worktree(
             is None
         ):
             return True
-    result = remove_worktree(context.repo, context.run_worktree)
+    try:
+        result = remove_worktree(context.repo, context.run_worktree)
+    except WorktreeRemovalDeferred as exc:
+        warnings.append(exc.warning())
+        return False
     if result.returncode != 0 and (
         context.run_worktree.exists() or context.run_worktree.is_symlink()
     ):

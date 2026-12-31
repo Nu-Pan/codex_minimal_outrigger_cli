@@ -9,6 +9,7 @@ from .runtime_cli import start_subcommand_step
 from .runtime_doctor import run_doctor_preprocess
 from .runtime_errors import CmocError, error_detail
 from .runtime_git import (
+    WorktreeRemovalDeferred,
     branch_exists,
     current_branch,
     delete_branch,
@@ -305,6 +306,9 @@ def cleanup_joined_run(
     if context.run_worktree.exists() or context.run_worktree.is_symlink():
         try:
             removal = remove_worktree(context.repo, context.run_worktree)
+        except WorktreeRemovalDeferred as exc:
+            warnings.append(exc.warning())
+            return "deferred"
         except Exception:
             warnings.append("run worktree cleanup failed")
             return "preserved"

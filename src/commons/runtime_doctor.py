@@ -21,30 +21,16 @@ import sys
 import tempfile
 from collections.abc import Collection, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import asdict
 from pathlib import Path
 
-from reference.other.cmoc_config import DocumentSearchConfig
-
-from .runtime_codex_recovery import (
-    check_recovery_interruption,
-    defer_recovery_interruption,
-)
-from .runtime_config import read_shared_config, sync_config
-from .runtime_document_search import DocumentSearch, SearchError, SyncResult
-from .runtime_document_search_setup import (
-    prepare_document_search_materials,
-    require_document_search_materials,
-)
-from .runtime_document_search_types import SEARCH_MATERIALS
-from .runtime_document_search_worker import verification_condition
+from .runtime_codex_recovery import defer_recovery_interruption
+from .runtime_config import parse_config_json, read_config_text, sync_config
 from .runtime_errors import CmocError
 from .runtime_feedback import (
     ReporterAvailabilityError,
     emit_reporter_unavailable,
     validate_feedback_reporter_availability,
 )
-from .runtime_feedback_store import uuid7_prefixed
 from .runtime_git import (
     capture_worktree_snapshot,
     ensure_cmoc_ignored,
@@ -68,27 +54,11 @@ from .runtime_python import require_cmoc_python
 from .runtime_refactor import sync_refactor_state
 
 
-def _sync_status(result: SyncResult | None, failure: BaseException | None) -> str:
-    """終了処理も含めた索引同期の結果を分類する。"""
-    if failure is None:
-        return result.status if result is not None else "failed"
-    if isinstance(failure, KeyboardInterrupt) or (
-        isinstance(failure, SearchError) and failure.code == "CANCELLED"
-    ):
-        return "cancelled"
-    return "failed"
-
-
-def _installation_root(_root: Path) -> Path:
-    """現在の cmoc installation を処理対象の work-root と区別して解決する。"""
-    return cmoc_root().resolve()
-
-
 def _check_common_environment() -> None:
     """doctor 自身を起動できる環境と外部の必須実行ファイルを確認する。"""
     # CLI を介さず前処理を呼ぶ場合も、同じ起動環境を検査する。
     require_cmoc_python()
-    for module in ("click", "typer", "jsonschema"):
+    for module in ("click", "typer", "jsonschema", "markdown_it"):
         try:
             importlib.import_module(module)
         except ImportError as exc:
@@ -116,56 +86,6 @@ def _check_common_environment() -> None:
                 [f"{executable} の導入状態を確認してください。"],
                 f"dependency: {executable}\npath: {path}\nreason: {exc}",
             ) from exc
-
-
-def _synchronize_document_search_index(
-    root: Path, installation_root: Path, config: DocumentSearchConfig
-) -> SyncResult:
-    """doctor で検索文書を期限なしで同期し、途中実績も記録する。"""
-    sync_id = uuid7_prefixed("dsi_")
-    update_primary_report_fields(
-        doctor_sync_status="started",
-        doctor_sync_id=sync_id,
-        doctor_sync_work_root=str(root),
-    )
-    search: DocumentSearch | None = None
-    result: SyncResult | None = None
-    try:
-        search = DocumentSearch(
-            root,
-            config,
-            installation_root=installation_root,
-            use_saved_config=True,
-        )
-        result = search.synchronize(unbounded=True, sync_id=sync_id)
-    except BaseException as exc:
-        progress = search.sync_progress if search is not None else None
-        identity = progress.get("identity") if progress is not None else None
-        status = _sync_status(result, exc)
-        update_primary_report_fields(
-            doctor_sync_status=status,
-            doctor_index_identity=identity,
-            doctor_sync_result={
-                "status": status,
-                "identity": identity,
-                "progress": progress,
-            },
-            doctor_sync_progress=progress,
-            doctor_sync_failure_code=(
-                exc.code if isinstance(exc, SearchError) else type(exc).__name__
-            ),
-            doctor_sync_failure_reason=str(exc),
-        )
-        raise
-    else:
-        assert result is not None and search is not None
-        update_primary_report_fields(
-            doctor_sync_status=result.status,
-            doctor_index_identity=result.identity,
-            doctor_sync_result=asdict(result),
-            doctor_sync_progress=search.sync_progress,
-        )
-        return result
 
 
 def run_doctor_preprocess(
@@ -234,25 +154,9 @@ def run_doctor_preprocess(
         config_generation="未確認",
         config_validation="未実行",
         config_saved=False,
-        config_additions={},
-        search_config="未確認",
-        material_condition="未確認",
+        management_commit="未実行",
         common_environment="未完了",
         management_validation="未実行",
-        material_validation="未実行",
-        material_status="未実行",
-        material_models="未実行",
-        material_failure="なし",
-        material_identity_check="未実行",
-        material_runtime_check="未実行",
-        material_document_embedding="未実行",
-        material_query_embedding="未実行",
-        material_remaining_state="未確認",
-        doctor_sync_status="not_started",
-        doctor_sync_id=None,
-        doctor_index_identity=None,
-        doctor_sync_result=None,
-        doctor_sync_progress=None,
     )
     try:
         _check_common_environment()
@@ -260,41 +164,17 @@ def run_doctor_preprocess(
         update_primary_report_fields(common_environment="失敗")
         raise
     update_primary_report_fields(common_environment="成功")
-    installation_root = _installation_root(root)
     update_primary_report_fields(
-        cmoc_root=str(installation_root),
+        cmoc_root=str(cmoc_root().resolve()),
         management_validation="未完了",
-        material_path=str(installation_root / ".cmoc/gu/document_search/materials"),
-        material_identity={
-            "embedding_sha256": SEARCH_MATERIALS.embedding.sha256,
-            "node_llama_cpp": SEARCH_MATERIALS.node_llama_cpp_version,
-            "sqlite_vec": SEARCH_MATERIALS.sqlite_vec_version,
-        },
     )
     # {{work-root}}/spec/app_spec/doctor_preprocess.md
     # snapshot 作成から修復 commit と元の index 復元までを同じ Git common
     # directory の lock 内で行い、並行 doctor が共有 index を混ぜないようにする。
-    with ExitStack() as locks, ExitStack() as path_queries:
+    with doctor_lock(root), ExitStack() as path_queries:
         path_queries.enter_context(reuse_git_path_queries())
-        lock_roots = {doctor_lock_path(root): root}
-        if explicit_doctor:
-            lock_roots[doctor_lock_path(installation_root)] = installation_root
-        for lock_path in sorted(lock_roots):
-            locks.enter_context(doctor_lock(lock_roots[lock_path]))
         main_root = repo_root(root)
         repair_roots = [main_root] if main_root == root else [main_root, root]
-        if explicit_doctor and installation_root not in repair_roots:
-            repair_roots.append(installation_root)
-        if not explicit_doctor and installation_root not in repair_roots:
-            try:
-                require_cmoc_ignored(installation_root)
-            except CmocError as exc:
-                raise CmocError(
-                    "共有検索用コンポーネントの管理領域が非追跡ではありません。",
-                    [f"対象 work-root ({root}) で cmoc doctor を実行してください。"],
-                    f"cmoc-root: {installation_root}\nreason: {exc.detail}",
-                ) from exc
-
         # refactor 開始準備が所有する file と不足 directory だけを記録する。
         preparation_snapshots = {}
         missing_directories: set[Path] = set()
@@ -326,13 +206,12 @@ def run_doctor_preprocess(
                             missing_directories.add(parent)
         try:
             ensure_work_directories(root)
-            repairs: list[tuple[Path, Path, bool, bool, bool, set[str]]] = []
+            repairs: list[tuple[Path, Path, bool, bool, set[str]]] = []
             original_indexes: list[tuple[Path, Path]] = []
             try:
                 for repair_root in repair_roots:
                     include_config = repair_root == root
                     include_agents = repair_root == root
-                    include_gu_ignore = True
                     original_index_path = _copy_current_index(repair_root)
                     original_indexes.append((repair_root, original_index_path))
                     preserved_paths = _preexisting_repair_paths(
@@ -340,8 +219,7 @@ def run_doctor_preprocess(
                     )
                     # ensure_cmoc_ignored と _ensure_agents_tracked は通常 index を
                     # 変更するため、後続処理の失敗時も元の staged 状態へ戻せるようにする。
-                    if include_gu_ignore:
-                        ensure_cmoc_ignored(repair_root)
+                    ensure_cmoc_ignored(repair_root)
                     agents_gitkeep_added = (
                         _ensure_agents_tracked(repair_root) if include_agents else False
                     )
@@ -351,7 +229,6 @@ def run_doctor_preprocess(
                             original_index_path,
                             agents_gitkeep_added,
                             include_config,
-                            include_gu_ignore,
                             preserved_paths,
                         )
                     )
@@ -360,107 +237,26 @@ def run_doctor_preprocess(
                 # ignore と .agents の保証後に、config と refactor state を current
                 # work-root だけで同期する。index には直接触れず、後続の一時 index
                 # で他の doctor 修復と同じ commit にまとめる。
-                update_primary_report_fields(config_validation="失敗")
-
-                def report_config_candidate(
-                    generated: bool, additions: dict[str, object]
-                ) -> None:
-                    """保存前の補完候補も失敗 report へ残す。"""
-                    update_primary_report_fields(
-                        config_generation=(
-                            "新規ファイル候補" if generated else "既存ファイル"
-                        ),
-                        config_additions=additions,
-                    )
-
-                config_result = sync_config(
-                    root,
-                    repair_missing=explicit_doctor,
-                    on_candidate=report_config_candidate if explicit_doctor else None,
-                )
+                # 設定の作成途中で失敗した場合も、既存ファイルとの区別を残す。
                 update_primary_report_fields(
-                    config_generation=(
-                        "新規生成" if config_result.generated else "既存ファイル"
-                    ),
-                    config_additions=config_result.additions,
+                    config_generation="既存ファイル"
+                    if config_path(root).exists()
+                    else "未作成",
+                    config_validation="失敗",
+                )
+                config_result = sync_config(root, repair_missing=explicit_doctor)
+                update_primary_report_fields(
+                    config_generation="新規生成"
+                    if config_result.generated
+                    else "既存ファイル",
                     config_validation="成功",
-                    config_saved=config_result.saved,
-                    search_config=asdict(config_result.config.document_search),
-                    material_condition=verification_condition(
-                        config_result.config.document_search
+                    config_saved=config_result.generated,
+                    config_call_count=len(config_result.config.codex.agent_calls),
+                    config_provider_count=len(
+                        config_result.config.codex.model_providers
                     ),
                 )
                 sync_refactor_state(root, sync_entries=sync_refactor_entries)
-                update_primary_report_fields(management_validation="成功")
-                try:
-                    assert config_result.config.document_search is not None
-                    if explicit_doctor:
-                        material_result = prepare_document_search_materials(
-                            installation_root, config_result.config.document_search
-                        )
-                    else:
-                        material_path = require_document_search_materials(
-                            installation_root, config_result.config.document_search
-                        )
-                        material_result = {
-                            "status": "verified",
-                            "path": str(material_path),
-                            "models": "reused",
-                        }
-                except (
-                    SearchError,
-                    OSError,
-                    ValueError,
-                    subprocess.SubprocessError,
-                ) as exc:
-                    update_primary_report_fields(
-                        material_validation="失敗",
-                        material_status="失敗",
-                        material_models="未完了",
-                        material_failure=str(exc),
-                        material_identity_check="未完了",
-                        material_runtime_check="未完了",
-                        material_document_embedding="未完了",
-                        material_query_embedding="未完了",
-                        material_remaining_state="現在の条件では準備済みと扱わず、再実行時に照合する",
-                    )
-                    action = (
-                        "依存・権限・ネットワークを確認して cmoc doctor を再実行してください。"
-                        if explicit_doctor
-                        else f"対象 work-root ({root}) で cmoc doctor を実行してください。"
-                    )
-                    raise CmocError(
-                        "検索用コンポーネントの準備状態を確認できません。",
-                        [action],
-                        f"cmoc-root: {installation_root}\npath: {installation_root / '.cmoc/gu/document_search/materials'}\nreason: {exc}",
-                    ) from exc
-                update_primary_report_fields(
-                    material_validation="成功",
-                    material_status=material_result["status"],
-                    material_models=material_result["models"],
-                    material_identity_check="成功",
-                    material_runtime_check="成功",
-                    material_document_embedding="成功",
-                    material_query_embedding="成功",
-                    material_remaining_state="検査時点で利用可能",
-                )
-                try:
-                    _synchronize_document_search_index(
-                        root, installation_root, config_result.config.document_search
-                    )
-                except SearchError as exc:
-                    check_recovery_interruption()
-                    raise CmocError(
-                        "文書検索索引の同期に失敗しました。",
-                        [
-                            (
-                                f"対象 work-root ({root}) で cmoc doctor を実行してください。"
-                                if exc.code in {"NOT_READY", "MODEL_IDENTITY_MISMATCH"}
-                                else "文書検索の設定、資材、許可対象ファイルを確認してください。"
-                            )
-                        ],
-                        f"work-root: {root}\ncode: {exc.code}\nreason: {exc}",
-                    ) from exc
                 # {{work-root}}/spec/app_spec/doctor_preprocess.md
                 # reporter 固有の不一致は修復や version command を行わず degraded にする。
                 try:
@@ -483,12 +279,12 @@ def run_doctor_preprocess(
             # commit hook は Git 設定を変更できるため、修復 commit へ進む前に
             # 問い合わせの再利用を終える。復元と最終検証は最新の配置・設定を読む。
             path_queries.close()
+            update_primary_report_fields(management_commit="差分なし")
             for (
                 repair_root,
                 original_index_path,
                 agents_gitkeep_added,
                 include_config,
-                include_gu_ignore,
                 preserved_paths,
             ) in repairs:
                 restored_index_path: Path | None = None
@@ -496,7 +292,7 @@ def run_doctor_preprocess(
                     restored_index_path = _restored_index(
                         repair_root,
                         include_config=include_config,
-                        include_gu_ignore=include_gu_ignore,
+                        include_gu_ignore=True,
                         preserved_paths=preserved_paths,
                     )
                     with (
@@ -510,7 +306,7 @@ def run_doctor_preprocess(
                             original_index_path,
                             agents_gitkeep_added,
                             include_config=include_config,
-                            include_gu_ignore=include_gu_ignore,
+                            include_gu_ignore=True,
                             preserved_paths=preserved_paths,
                         )
                         # commit と index 復元の成功後を、次の rollback 境界とする。
@@ -549,6 +345,7 @@ def run_doctor_preprocess(
                 require_cmoc_ignored(repair_root)
             _validate_tracked_runtime_files(root)
             ensure_work_directories(root, create_missing=False)
+            update_primary_report_fields(management_validation="成功")
         except KeyboardInterrupt:
             if rollback_on_interruption:
                 with defer_recovery_interruption(check_pending=False, propagate=False):
@@ -803,9 +600,11 @@ def _commit_doctor_repairs_from_head(
             ["diff", "--cached", "--name-only"], root, index_path
         ).stdout.splitlines()
         if paths:
+            update_primary_report_fields(management_commit="未完了")
             _run_git_with_index(
                 ["commit", "-m", "cmoc doctor preprocess"], root, index_path
             )
+            update_primary_report_fields(management_commit="成功")
     finally:
         index_path.unlink(missing_ok=True)
 
@@ -975,11 +774,9 @@ def _stage_tracked_runtime_repair(
     encoding = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
     updates: list[tuple[str, str, str]] = []
     for relative, path in paths.items():
-        # 設定同期後に人間が編集した場合にも、Git へ渡す原文自体を検査する。
-        if path == config_path(root):
-            content, _ = read_shared_config(path)
-        else:
-            content = path.read_text()
+        # 既存 blob との照合には設定ファイルの改行を含む原文を使う。
+        is_config = path == config_path(root)
+        content = read_config_text(path) if is_config else path.read_text()
         existing = metadata.get(relative)
         if existing is not None and existing[2] == "0":
             blob = existing[1]
@@ -989,6 +786,9 @@ def _stage_tracked_runtime_repair(
                 algorithm = "sha1" if len(blob) == 40 else "sha256"
                 if hashlib.new(algorithm, header + encoded).hexdigest() == blob:
                     continue
+        if is_config:
+            # 設定同期後の編集も含め、Git へ渡す内容を保存前に検査する。
+            parse_config_json(path, content, for_tracking=True)
         # entry の欠落も一括列挙で確認済みなので、同じ index の mode を再照会しない。
         if existing is not None:
             mode = existing[0]

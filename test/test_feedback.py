@@ -37,7 +37,7 @@ from unittest.mock import Mock
 
 import pytest
 import reference.other.path_model as path_model_module
-from _cli_support import runner, seed_search_config, terminal_primary_report
+from _cli_support import runner, seed_config, terminal_primary_report
 from _codex_support import codex_override_config, script_codex_calls, setup_codex_home
 from _git_support import SESSION_ID, current_branch, make_repo, run_git
 from _report_support import assert_report_layout, report_metadata, report_section
@@ -291,8 +291,8 @@ def _submit_to_feedback_collector(
 def _active_session(root: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     """repository を active session の ready 状態にする。"""
     monkeypatch.chdir(root)
-    # 管理物の修復・索引同期は session fork 自身の doctor preprocess で行う。
-    seed_search_config(root)
+    # 管理物の修復は session fork 自身の doctor preprocess で行う。
+    seed_config(root)
     result = runner.invoke(app, ["session", "fork"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
     branch = current_branch(root)
@@ -895,7 +895,7 @@ def test_reporter_availability_propagates_schema_interrupt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """schema 読み込み中の中断を reporter 利用不能へ変換せず伝播する。"""
-    # doctor 側の中断伝播は test_doctor_cli.py で確認し、修復・索引同期を重ねない。
+    # doctor 側の中断伝播は test_doctor_cli.py で確認し、修復を重ねない。
     interruption = KeyboardInterrupt()
 
     def interrupt() -> None:
@@ -1068,7 +1068,6 @@ def test_feedback_normalization_preserves_json_and_excludes_search_hint(
     ) -> SimpleNamespace:
         assert parameter.agent_call_cwd == run
         assert parameter.file_access_mode == FileAccessMode.READONLY
-        assert parameter.enable_document_search_mcp is True
         assert not parameter.enable_feedback_reporting
         assert "cmoc_feedback.submit_observation" not in parameter.prompt
         assert "# routing policy" in parameter.prompt
@@ -1157,7 +1156,6 @@ def test_feedback_remediate_builder_disables_reporting(
     root = feedback_prompt_directory
     parameter = build_feedback_issue_remediation_request(root)
     assert parameter.enable_feedback_remediation_mcp
-    assert parameter.enable_document_search_mcp
     assert parameter.structured_output_schema_path is None
     assert not parameter.enable_feedback_reporting
     prompt = parameter.prompt
@@ -3872,7 +3870,7 @@ def test_feedback_repairs_sequential_waves_and_preserves_late_intake(
 
 # rollback 済み error の手動終了は、障害原因によらず同じ入力状態を扱う。
 # 各障害の rollback を検査し、checkpoint 保存済み error では両操作を残す。
-# doctor の修復・索引同期と公開 session fork の結合は wave test に残す。
+# doctor の修復と公開 session fork の結合は wave test に残す。
 # 準備済み session を使い、Git 差分・rollback・手動終了を実行する。
 # 手動 join/abandon と実 doctor の結合は test_editing_run_cli.py の
 # test_run_join_from_run_worktree_tracks_main_doctor_repairs と
@@ -4234,7 +4232,7 @@ def test_feedback_interrupt_cleanup_failure_sets_error_and_reports(
     assert manifest["processing"]["status"] == "failed"
 
 
-# 復旧の障害検査は修復済み session から始め、doctor の修復・索引同期と
+# 復旧の障害検査は修復済み session から始め、doctor の修復と
 # transport の結合は後続 wave の検査に残す。
 @pytest.mark.parametrize(
     "fault",
@@ -4319,7 +4317,7 @@ def test_feedback_recovers_after_auto_join_without_new_calls(
     # 手動操作の拒否は merge 記録（参照回復を含む）と finalization journal の両経路で検査する。
     # completion/publication の障害種別や raw cleanup の進捗は、この拒否条件を変えない。
     if fault in {"merge_reference", "cleanup", "branch_cleanup"}:
-        # doctor の修復・索引同期は test_doctor_cli.py、abandon との結合は
+        # doctor の修復は test_doctor_cli.py、abandon との結合は
         # test_editing_run_cli.py の preserves_active_state_when_cleanup_fails に残す。
         # join は取り込み済み記録を検証して doctor を省く経路をそのまま通す。
         preprocess = Mock()

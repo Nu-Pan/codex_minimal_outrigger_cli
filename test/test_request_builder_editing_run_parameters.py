@@ -136,7 +136,6 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     assert parameter.file_access_mode == FileAccessMode.DECISION_WRITE
     assert parameter.agent_call_cwd == run_worktree.resolve()
     assert parameter.structured_output_schema_path is None
-    assert parameter.enable_document_search_mcp is False
     assert parameter.enable_editor_input_handoff_mcp is False
     assert parameter.enable_decision_validation_mcp is True
     assert parameter.enable_feedback_reporting is True
@@ -248,7 +247,6 @@ def test_decision_apply_builder_passes_commit_references(
     assert parameter.structured_output_schema_path == reference_schema_path(
         "decision", "apply", "build_request.json"
     )
-    assert parameter.enable_document_search_mcp is True
     assert parameter.agent_call_cwd == run_worktree.resolve()
     assert f"- {{{{repo-root}}}} = {root.resolve()}" in parameter.prompt
     assert f"- {{{{work-root}}}} = {run_worktree.resolve()}" in parameter.prompt
@@ -331,7 +329,6 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
     assert (
         review.structured_output_schema_path.resolve() == review_schema_path.resolve()
     )
-    assert review.enable_document_search_mcp is True
     assert review.agent_call_cwd == run_worktree.resolve()
     assert f"- {{{{repo-root}}}} = {root.resolve()}" in review.prompt
     assert f"- {{{{work-root}}}} = {run_worktree.resolve()}" in review.prompt

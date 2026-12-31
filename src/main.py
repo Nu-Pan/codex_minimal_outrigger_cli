@@ -174,9 +174,34 @@ app.add_typer(run_app, name="run")
 app.add_typer(feedback_app, name="feedback")
 
 
-@app.command()
+@app.command(
+    epilog="""旧版の検索データの手動削除（任意）
+
+    cmoc は自動削除しません。共有するすべての配置・リポジトリ・worktree で
+    旧版の利用を終え、関連プロセスの停止を確認してください。
+
+    1. 旧版の実行ファイルの実体から配置先を確認します。
+    /opt/cmoc/bin/cmoc なら {{cmoc-root}} は /opt/cmoc です。
+    {{cmoc-root}}/.cmoc/gu/document_search/ は配置ごとに共有した
+    検索用モデル・実行環境・管理情報です。
+
+    2. 各リポジトリで git worktree list --porcelain を実行します。
+    main の {{repo-root}}/.cmoc/gu/document_search/ は共有の文書埋め込みキャッシュ、
+    main と残存する run を含む各 {{work-root}}/.cmoc/gu/document_search/ は
+    その worktree の索引です。重なる保存先は一度だけ扱います。
+
+    3. 旧版を実行した本人が id -u で <uid> を調べます。
+    /tmp/cmoc_asset_cache/<uid>/ は同じホスト・ユーザーで共有しています。
+    旧版の doctor のログ {{repo-root}}/.cmoc/gu/log/sub_command/{{execution-id}}.jsonl
+    で資材の識別情報と保存先を照合し、検索用モデル・依存物の取得分だけを対象にします。
+
+    4. 実体・所有者・用途を確認し、旧版の検索専用と分かるものだけを
+    ファイルマネージャーなどで削除します。ディレクトリごと削除できるのは
+    中身がすべて対象の場合だけです。他用途・使用中・帰属不明のものは残し、
+    リンク先をたどらず、.cmoc/gu 全体、共有キャッシュ全体、設定ファイルは削除しないでください。"""
+)
 def doctor() -> None:
-    """cmoc 実行前の共通検証・修復を明示実行する CLI 入口。"""
+    """作業先で共通実行環境と設定を検査・修復し、設定ファイルがなければ生成します。"""
     from sub_commands.doctor import cmoc_doctor_impl
 
     cmoc_doctor_impl()

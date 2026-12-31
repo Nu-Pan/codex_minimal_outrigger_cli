@@ -104,7 +104,7 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
         lambda _start_path=None: (root, root),
     )
     # doctor の実処理との結合は、下の TUI 成功ケースと test_doctor_cli.py に残す。
-    # 入力中断の検査では呼び出しを記録し、修復 commit・索引同期を繰り返さない。
+    # 入力中断の検査では呼び出しを記録し、修復 commitを繰り返さない。
     doctor_roots: list[Path] = []
     monkeypatch.setattr(
         runtime_cli_module, "run_doctor_preprocess", doctor_roots.append
@@ -270,9 +270,6 @@ def test_editor_failure_keeps_existing_input_and_closes_target(
         assert body.read_text() == handoff_body("saved", handoff_source)
 
 
-# 途中保存・再開は test_document_search.py に実同期を残す。
-# ここでは実 DB と索引同期ログを検査し、耐久性を判定しないディスク同期を省く。
-@pytest.mark.usefixtures("unsynced_search_storage")
 def test_tui_runs_editor_and_launches_codex_directly(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -283,7 +280,6 @@ def test_tui_runs_editor_and_launches_codex_directly(
     root = make_repo(tmp_path)
     monkeypatch.chdir(root)
     # 設定だけ用意し、doctor の実処理は検証対象の TUI invocation で一度だけ通す。
-    # 無変更時の索引再利用は test_doctor_cli.py で検証する。
     write_config(root / ".cmoc/gt/config.json", CmocConfig())
     readme_path = root / "README.md"
     readme_path.write_text("# staged change\n")
@@ -360,20 +356,8 @@ def test_tui_runs_editor_and_launches_codex_directly(
 
     assert result.exit_code == 0, result.output
     [tui_log] = log_dir.glob("*.jsonl")
-    log_events = [json.loads(line) for line in tui_log.read_text().splitlines()]
-    sync_events = [
-        event
-        for event in log_events
-        if event["event"].startswith("document_search_sync_")
-    ]
-    assert [event["event"] for event in sync_events] == [
-        "document_search_sync_started",
-        "document_search_sync_finished",
-    ]
-    assert sync_events[0]["sync_id"] == sync_events[1]["sync_id"]
-    assert sync_events[1]["command"] == "tui"
-    assert sync_events[1]["work_root"] == str(root)
-    assert sync_events[1]["status"] == "updated"
+    assert "document_search" not in tui_log.read_text()
+    assert not (root / ".cmoc/gu/document_search").exists()
     assert events == [
         "doctor",
         "build-skeleton",

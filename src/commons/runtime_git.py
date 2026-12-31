@@ -466,9 +466,45 @@ def create_run_worktree(
     return worktree
 
 
+class WorktreeRemovalDeferred(CmocError):
+    """旧版の保存物を保護するため、削除を開始できないことを示す。"""
+
+    def warning(self) -> str:
+        """join と abandon の両方に、削除を保留した対象と対処を伝える。"""
+        # 上位の処理結果にかかわらず同じ案内を残す。
+        return " ".join([self.summary, self.detail, *self.next_actions])
+
+
+def _protect_legacy_search_data(worktree: Path) -> None:
+    # 削除対象の内側だけを確認し、共有領域へのリンクはたどらない。
+    path = worktree
+    try:
+        for part in (".cmoc", "gu", "document_search"):
+            path /= part
+            if not stat.S_ISDIR(path.lstat().st_mode):
+                return
+        with os.scandir(path) as entries:
+            if next(entries, None) is None:
+                return
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        reason = str(exc)
+    else:
+        reason = "旧版の検索データが残っています。"
+    raise WorktreeRemovalDeferred(
+        "run worktree と branch の削除を保留しました。",
+        [
+            "旧版の利用を終え、cmoc doctor --help の手順で対象を確認し、手動で削除してください。"
+        ],
+        f"{path}  {reason}",
+    )
+
+
 def remove_worktree(root: Path, worktree: Path) -> CommandResult:
     """登録済み worktree だけを git worktree として削除する。"""
     safe_worktree = _require_managed_worktree(root, worktree)
+    _protect_legacy_search_data(safe_worktree)
     result = run_git(
         ["worktree", "remove", "--force", str(safe_worktree)], root, check=False
     )
@@ -476,6 +512,7 @@ def remove_worktree(root: Path, worktree: Path) -> CommandResult:
         if safe_worktree.exists():
             # git コマンド中の状態変化後も、登録済み path だけを再帰削除する。
             safe_worktree = _require_managed_worktree(root, safe_worktree)
+            _protect_legacy_search_data(safe_worktree)
             shutil.rmtree(safe_worktree)
         # Git 削除の成功時は登録も除去済みなので、残存 metadata の回収は失敗時だけ行う。
         run_git(["worktree", "prune"], root, check=False)

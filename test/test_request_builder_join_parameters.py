@@ -97,7 +97,7 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
     assert "Git が競合を報告していない場合も" in scope
     assert "refactor/state.json" in scope
     assert "index を更新せず、作業結果を未コミットで残す" in scope
-    assert parameter.enable_document_search_mcp and parameter.enable_feedback_reporting
+    assert parameter.enable_feedback_reporting
     assert "統合結果の検査で見つかった問題" not in parameter.prompt
     policy = _policy(parameter.prompt, "conflict resolution")
     assert "想定外の競合でも解消を試み" in policy

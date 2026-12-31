@@ -2,19 +2,13 @@
 
 import json
 import math
-from collections.abc import Callable
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, NoReturn
 
-from reference.mcp.document_search import (
-    SEARCH_CANDIDATE_COUNT_MAX,
-    SEARCH_CANDIDATE_COUNT_MIN,
-)
 from reference.other.cmoc_config import (
     CodexCallConfig,
     CodexModelProviderConfig,
-    DocumentSearchConfig,
     JsonTomlValue,
 )
 
@@ -38,9 +32,6 @@ _CONFIG_RECORD_FIELDS = {
     )
 }
 _AGENT_CALL_KINDS = frozenset(CmocConfigCodex().agent_calls)
-_DOCUMENT_SEARCH_FIELDS = fields(DocumentSearchConfig)
-_DOCUMENT_SEARCH_FIELD_ORDER = tuple(field.name for field in _DOCUMENT_SEARCH_FIELDS)
-_DOCUMENT_SEARCH_FIELD_NAMES = frozenset(_DOCUMENT_SEARCH_FIELD_ORDER)
 
 
 def _reject_non_json_constant(value: str) -> NoReturn:
@@ -99,107 +90,12 @@ def _config_int(value: Any) -> int:
     return value
 
 
-class SearchConfigIssue(ValueError):
-    """検索設定のどの項目を修正するべきか保持する。"""
-
-    def __init__(self, field: str, reason: str, *, missing: bool = False) -> None:
-        super().__init__(reason)
-        self.field = field
-        self.missing = missing
-
-
 @dataclass(frozen=True)
 class ConfigSyncResult:
-    """doctor preprocess が報告する検索設定の検証・保存結果。"""
+    """doctor が検証した設定と、ファイルを新規生成したかどうか。"""
 
     config: CmocConfig
     generated: bool
-    additions: dict[str, object]
-    saved: bool
-
-
-def _document_search_data(value: Any) -> dict[str, Any]:
-    """正本の tuning 制約を検証し、定義順の数値 object を返す。"""
-    # 全項目を数値として検証するため、dataclass の再帰コピーは不要。
-    if isinstance(value, DocumentSearchConfig):
-        data = {name: getattr(value, name) for name in _DOCUMENT_SEARCH_FIELD_ORDER}
-    elif isinstance(value, dict):
-        data = value
-    else:
-        raise SearchConfigIssue("document_search", "object が必要です")
-    keys = data.keys()
-    if keys != _DOCUMENT_SEARCH_FIELD_NAMES:
-        unknown = sorted(keys - _DOCUMENT_SEARCH_FIELD_NAMES)
-        if unknown:
-            raise SearchConfigIssue(
-                f"document_search.{unknown[0]}",
-                "未知の項目です。手動で除去してください",
-            )
-        missing = sorted(_DOCUMENT_SEARCH_FIELD_NAMES - keys)
-        raise SearchConfigIssue(
-            f"document_search.{missing[0]}",
-            f"必要な項目が不足しています: {', '.join(missing)}",
-            missing=True,
-        )
-    for name in (
-        "chunk_tokens",
-        "embedding_context_tokens",
-        "batch_tokens",
-        "threads",
-    ):
-        if type(data[name]) is not int or data[name] <= 0:
-            raise SearchConfigIssue(
-                f"document_search.{name}", "正の JSON 整数が必要です"
-            )
-    if (
-        type(data["candidate_count"]) is not int
-        or not SEARCH_CANDIDATE_COUNT_MIN
-        <= data["candidate_count"]
-        <= SEARCH_CANDIDATE_COUNT_MAX
-    ):
-        raise SearchConfigIssue(
-            "document_search.candidate_count",
-            f"{SEARCH_CANDIDATE_COUNT_MIN}〜{SEARCH_CANDIDATE_COUNT_MAX} の JSON 整数へ手動で修正してください",
-        )
-    overlap = data["chunk_overlap_tokens"]
-    if type(overlap) is not int or overlap < 0:
-        raise SearchConfigIssue(
-            "document_search.chunk_overlap_tokens", "0 以上の JSON 整数が必要です"
-        )
-    if overlap >= data["chunk_tokens"]:
-        raise SearchConfigIssue(
-            "document_search.chunk_overlap_tokens, document_search.chunk_tokens",
-            f"overlap {overlap} は chunk {data['chunk_tokens']} より小さくしてください",
-        )
-    for name in (
-        "startup_timeout_seconds",
-        "request_timeout_seconds",
-        "shutdown_grace_seconds",
-        "resource_wait_timeout_seconds",
-        "sync_no_progress_timeout_seconds",
-        "post_sync_search_timeout_seconds",
-        "search_request_timeout_seconds",
-    ):
-        number = data[name]
-        try:
-            finite = math.isfinite(number) if type(number) in (int, float) else False
-        except OverflowError:
-            finite = False
-        if not finite or number <= 0:
-            raise SearchConfigIssue(
-                f"document_search.{name}", "有限の正の JSON 数値が必要です"
-            )
-    if data["chunk_tokens"] >= data["embedding_context_tokens"]:
-        raise SearchConfigIssue(
-            "document_search.chunk_tokens, document_search.embedding_context_tokens",
-            f"chunk_tokens={data['chunk_tokens']} は embedding_context_tokens={data['embedding_context_tokens']} より小さくしてください",
-        )
-    return {name: data[name] for name in _DOCUMENT_SEARCH_FIELD_ORDER}
-
-
-def _document_search_config(value: Any) -> DocumentSearchConfig:
-    """検索設定を検証して正本の dataclass へ復元する。"""
-    return DocumentSearchConfig(**_document_search_data(value))
 
 
 def config_to_dict(config: CmocConfig) -> dict[str, Any]:
@@ -232,14 +128,12 @@ def config_to_dict(config: CmocConfig) -> dict[str, Any]:
             "reasoning_effort": _reasoning_effort_name(call_config.reasoning_effort),
         }
 
-    search_data = _document_search_data(config.document_search)
     return {
         "num_parallel": _config_int(config.num_parallel),
         "codex": {
             "model_providers": model_providers,
             "agent_calls": agent_calls,
         },
-        "document_search": search_data,
     }
 
 
@@ -353,18 +247,18 @@ def _agent_call_map_from_dict(
     return restored
 
 
+def _current_settings(data: dict[str, Any]) -> dict[str, Any]:
+    # 旧キーはファイル直下だけで無視し、元の JSON と呼び出し元の辞書は保つ。
+    if isinstance(data, dict) and "document_search" in data:
+        data = data.copy()
+        del data["document_search"]
+    return data
+
+
 def config_from_dict(data: dict[str, Any]) -> CmocConfig:
     """現行の設定構造と参照整合性を検証し、補完せず復元する。"""
-    return _config_from_dict(data)
-
-
-def _config_from_dict(
-    data: dict[str, Any],
-    *,
-    document_search: DocumentSearchConfig | None = None,
-) -> CmocConfig:
-    """保存内容の検証で復元済みの検索設定があれば、その結果を再利用する。"""
-    # 新規生成には正本の既定状態を使い、入力済みの設定には既定値を混入させない。
+    # 検証とエラー表示の対象を現行設定に限る。
+    data = _current_settings(data)
     try:
         data = _config_object(data, _CONFIG_RECORD_FIELDS[CmocConfig], "config")
         codex_data = _config_object(
@@ -380,11 +274,8 @@ def _config_from_dict(
                     f"codex.agent_calls.{kind}.model_provider: provider 定義がありません"
                 )
 
-        if document_search is None:
-            document_search = _document_search_config(data["document_search"])
         return CmocConfig(
             num_parallel=_config_int(data["num_parallel"]),
-            document_search=document_search,
             codex=CmocConfigCodex(
                 model_providers=model_providers,
                 agent_calls=agent_calls,
@@ -450,7 +341,7 @@ _CREDENTIAL_FIELDS = frozenset(
 
 def _secret_field(data: dict[str, Any]) -> str | None:
     """秘密情報が疑われる項目の位置を返す。"""
-    # 検証エラーの詳細や補完候補に値が入る前に、任意の入れ子も調べる。
+    # 検証エラーの詳細に値が入る前に、任意の入れ子も調べる。
     pending: list[tuple[str, object]] = [("config", data)]
     while pending:
         field, value = pending.pop()
@@ -501,7 +392,7 @@ def write_config(path: Path, config: CmocConfig) -> None:
             ],
             str(path),
         )
-    # 新規生成・補完後の最終状態にも同じ検査を適用する。
+    # 既定値でも書き出し前に共有可能な設定かを検証する。
     data = config_to_dict(config)
     _check_shared_config(path, data)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -517,40 +408,42 @@ def write_config(path: Path, config: CmocConfig) -> None:
     )
 
 
-def _search_config_failure(
-    path: Path, issue: SearchConfigIssue, *, missing: bool = False
-) -> CmocError:
-    """設定 path、項目、理由、修復方法を持つ handled failure を作る。"""
-    action = (
-        f"対象 work-root ({path.parents[2]}) で cmoc doctor を実行してください。"
-        if missing
-        else f"{path} の {issue.field} を手動で修正してください。"
-    )
-    return CmocError(
-        "文書検索の設定が不足または不正です。",
-        [action],
-        f"path: {path}\nitem: {issue.field}\nreason: {issue}",
-    )
-
-
-def read_shared_config(path: Path) -> tuple[str, dict[str, Any]]:
-    """秘密情報を検査した設定の原文と、同じ原文から復元した JSON を返す。"""
+def read_config_text(path: Path) -> str:
+    """通常ファイルの設定を読み、Git との照合に使う改行を保持する。"""
     # 設定の読み込みと Git に渡す内容の検査で同じ境界を使う。
     _reject_symlinked_config_path(path)
     # {{work-root}}/spec/app_spec/error_handling.md
     # 特殊 file を read_text する前に拒否し、設定読み込みを即時に失敗させる。
     if not path.is_file():
         if not path.exists():
-            raise _search_config_failure(
-                path,
-                SearchConfigIssue("document_search", "設定ファイルが存在しません"),
-                missing=True,
+            raise CmocError(
+                "cmoc の設定ファイルが存在しません。",
+                [
+                    f"対象 work-root ({path.parents[2]}) で cmoc doctor を実行してください。"
+                ],
+                f"path: {path}",
             )
         raise CmocError(
             "cmoc config JSON を読み込めません。",
             ["{{work-root}}/.cmoc/gt/config.json を通常の file に修正してください。"],
             str(path),
         )
+
+    # 元ファイルを再保存せず、追跡済みの CRLF もそのまま照合する。
+    try:
+        return path.read_text(encoding="utf-8", newline="")
+    except (OSError, UnicodeError) as exc:
+        raise CmocError(
+            "cmoc config JSON を読み込めません。",
+            [f"{path} の読み取り権限と文字エンコーディングを手動で確認してください。"],
+            f"path: {path}\nreason: {exc}",
+        ) from exc
+
+
+def parse_config_json(
+    path: Path, content: str, *, for_tracking: bool
+) -> dict[str, Any]:
+    """利用時は現行設定、Git への追加時は原文全体の秘密情報を検査する。"""
 
     def checked_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         # 重複キーで隠れた値も、原文のまま Git に追加され得る。
@@ -562,13 +455,12 @@ def read_shared_config(path: Path) -> tuple[str, dict[str, Any]]:
         return result
 
     try:
-        content = path.read_text(encoding="utf-8")
         data = json.loads(
             content,
             parse_constant=_reject_non_json_constant,
-            object_pairs_hook=checked_object,
+            object_pairs_hook=checked_object if for_tracking else None,
         )
-    except (OSError, UnicodeError, ValueError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise CmocError(
             "cmoc config JSON を読み込めません。",
             [f"{path} の JSON 構文と文字エンコーディングを手動で修正してください。"],
@@ -580,32 +472,18 @@ def read_shared_config(path: Path) -> tuple[str, dict[str, Any]]:
             [f"{path} の top-level を object に手動で修正してください。"],
             f"path: {path}\nitem: <file>\nreason: top-level が object ではありません",
         )
-    # 補完なしで既存ファイルを Git 追跡対象にする場合もここを通る。
-    _check_shared_config(path, data)
-    return content, data
+    # 旧キーは設定として解釈せず、Git に新たに保存する場合だけ保護対象とする。
+    _check_shared_config(path, data if for_tracking else _current_settings(data))
+    return data
 
 
-def _saved_search_config(path: Path, data: dict[str, Any]) -> DocumentSearchConfig:
-    """保存された検索設定を既定値の注入なしで検証・復元する。"""
-    # 保存済み設定では document_search の欠落を補完しない。
-    if "document_search" not in data:
-        raise _search_config_failure(
-            path,
-            SearchConfigIssue("document_search", "検索設定がありません"),
-            missing=True,
-        )
+def load_config(root: Path) -> CmocConfig:
+    """保存済み JSON を検証して config に復元する。"""
+    # agent call と provider の参照も通常の復元処理で検証する。
+    path = config_path(root)
+    data = parse_config_json(path, read_config_text(path), for_tracking=False)
     try:
-        return _document_search_config(data["document_search"])
-    except SearchConfigIssue as exc:
-        raise _search_config_failure(path, exc, missing=exc.missing) from exc
-
-
-def _config_from_saved_data(path: Path, data: dict[str, Any]) -> CmocConfig:
-    """検索設定・agent call 設定・provider 参照を確認して保存内容を復元する。"""
-    # 検索設定の不備は Codex 設定の復元より先に診断する。
-    document_search = _saved_search_config(path, data)
-    try:
-        return _config_from_dict(data, document_search=document_search)
+        return config_from_dict(data)
     except CmocError as exc:
         raise CmocError(
             exc.summary,
@@ -614,50 +492,16 @@ def _config_from_saved_data(path: Path, data: dict[str, Any]) -> CmocConfig:
         ) from exc
 
 
-def load_config(root: Path) -> CmocConfig:
-    """保存済み JSON の検索設定を厳格に検証して config に復元する。"""
-    path = config_path(root)
-    _, data = read_shared_config(path)
-    return _config_from_saved_data(path, data)
-
-
 def sync_config(
     root: Path,
     *,
     repair_missing: bool = False,
-    on_candidate: Callable[[bool, dict[str, object]], None] | None = None,
 ) -> ConfigSyncResult:
-    """通常起動では検証だけ、明示 doctor では不足だけを補完する。"""
+    """既存設定を検証し、明示 doctor でファイルがないときだけ生成する。"""
+    # 空ファイルや不正な設定は既存の入力として扱い、補完しない。
     path = config_path(root)
-    if not repair_missing:
-        return ConfigSyncResult(load_config(root), False, {}, False)
-    # 正本の検索設定は数値 field のみなので、既定値の再帰変換は不要。
-    defaults = {field.name: field.default for field in _DOCUMENT_SEARCH_FIELDS}
-    if not path.exists():
+    if repair_missing and not path.exists():
         config = CmocConfig()
-        if on_candidate is not None:
-            on_candidate(True, defaults)
         write_config(path, config)
-        return ConfigSyncResult(config, True, defaults, True)
-
-    _, data = read_shared_config(path)
-    search = data.get("document_search")
-    if "document_search" not in data:
-        additions = defaults
-        search = defaults
-    elif isinstance(search, dict):
-        additions = {
-            name: value for name, value in defaults.items() if name not in search
-        }
-        search = {**search, **additions}
-    else:
-        raise _search_config_failure(
-            path, SearchConfigIssue("document_search", "object が必要です")
-        )
-    if on_candidate is not None:
-        on_candidate(False, additions)
-    candidate = {**data, "document_search": search}
-    config = _config_from_saved_data(path, candidate)
-    if additions:
-        write_config(path, config)
-    return ConfigSyncResult(config, False, additions, bool(additions))
+        return ConfigSyncResult(config, True)
+    return ConfigSyncResult(load_config(root), False)

@@ -2,7 +2,7 @@
 
 根拠:
 - 決定の相談・編集の実行手順 [SPC-000325]
-- {{work-root}}/spec/app_spec/document_search.md
+- 検索と原文の確認 [SPC-000150]
 - {{work-root}}/spec/app_spec/prompt_editor_input.md
 - reference/src/reference/request_builder/decision/assist/build_request.py の build_decision_assist_request
 """
@@ -47,7 +47,7 @@ def test_decision_assist_has_no_session_precondition(
     built_parameters: list[AgentCallParameter] = []
     events: list[str] = []
 
-    # 修復・索引同期は test_doctor_cli.py、共通 CLI との結合は test_cli_tui.py に残す。
+    # 修復は test_doctor_cli.py、共通 CLI との結合は test_cli_tui.py に残す。
     # ここでは assist 固有の呼び出し先・順序を検証し、履歴作成を省く。
     def record_run_doctor_preprocess(target_root: Path) -> None:
         """CLI invocation 内の doctor 呼び出し先と順序を記録する。"""
@@ -198,7 +198,6 @@ def test_decision_assist_has_no_session_precondition(
     assert parameter.structured_output_schema_path is None
     assert parameter.agent_call_cwd == root.resolve()
     assert parameter.enable_editor_input_handoff_mcp is True
-    assert parameter.enable_document_search_mcp is True
     assert kwargs["root"] == root
     assert kwargs["config"] is config
     assert kwargs["purpose"] == "decision assist"
