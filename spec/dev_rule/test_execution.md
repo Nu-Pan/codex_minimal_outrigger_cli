@@ -23,7 +23,7 @@
 
 ## [SPC-000613] repository root と Python interpreter を決定する
 
-検査対象は現在の worktree とする。Python interpreter は、現在の worktree、同じリポジトリの main worktree の順に、構築済み環境から選択する [DEC-000102]。
+検査対象は現在の worktree とする [DEC-000102]。Python interpreter は、現在の worktree、同じリポジトリの main worktree の順に、構築済み環境から選択する。
 
 次の例では、検査対象の root を `cmoc_work_root`、main の root を `cmoc_main_root` に絶対パスで設定しておく。cmoc の呼び出しでは作業先の定義 [DEC-000020] による `{{work-root}}` と `{{repo-root}}` を使う。
 
