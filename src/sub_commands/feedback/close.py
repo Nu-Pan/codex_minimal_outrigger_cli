@@ -402,7 +402,9 @@ def _render_close_report(
         feedback_report_summary(
             issues,
             "report 保存時点の記録です。close の対象・理由・更新後の generation を準備しました。",
-            scope=("人間による close の更新です。他の案件の再確認は行っていません。",),
+            verification=(
+                "対象案件が手動 close の条件を満たすことを確認しました。外部解決の検証や他の案件の再確認は行っていません。",
+            ),
             publication_pending=True,
             notices=notices,
         ),
@@ -465,6 +467,9 @@ def _already_closed_report(
             "完了（already_closed）。確定済みの close を確認しました。今回の state publication は行っていません。",
             scope=(
                 "今回の理由による更新はありません。元の close の理由・日時・履歴を維持しています。",
+            ),
+            verification=(
+                "対象案件の手動 close 履歴を確認しました。案件の再検証は行っていません。",
             ),
             notices=notices,
         ),

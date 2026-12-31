@@ -93,6 +93,7 @@ def assert_report_layout(content):
             start, end = token.map
             assert start == 0 or not lines[start - 1].strip(), lines[start]
             assert end == len(lines) or not lines[end].strip(), lines[start]
+    assert headings[1:5] == ["実行結果", "検証範囲", "要注意事項", "次の操作"]
     assert headings.index("次の操作") < headings.index("元の指示")
     assert headings.index("元の指示") < headings.index("詳細結果")
     assert headings.index("詳細結果") < headings.index("実行記録")

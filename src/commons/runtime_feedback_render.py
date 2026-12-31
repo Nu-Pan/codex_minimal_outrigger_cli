@@ -13,6 +13,7 @@ def feedback_report_summary(
     outcome: str,
     *,
     scope: tuple[str, ...] = (),
+    verification: tuple[str, ...] = (),
     publication_pending: bool = False,
     notices: tuple[str, ...] = (),
 ) -> ReportSummary:
@@ -56,6 +57,7 @@ def feedback_report_summary(
         ),
         tuple(attention),
         tuple(actions),
+        verification=verification,
     )
 
 

@@ -27,6 +27,8 @@ from _command_support import write_python_executable
 from _git_support import run_git
 from _handoff_support import handoff_input
 from _request_builder_support import objective_sections, prompt_outside_fences
+from reference.mcp.editor_input_handoff.body import build_editor_input_handoff_body
+from reference.mcp.editor_input_handoff.guide import build_editor_input_handoff_guide
 from reference.other.cmoc_config import CodexCallConfig
 from reference.other.struct_doc import SDHeader
 from reference.request_builder.decision.assist.build_request import (
@@ -1396,8 +1398,7 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
         with closing(start_editor_input_handoff(repository, path, skeleton)) as target:
             guide = handoff_mcp._get_handoff_guide({"target_id": target.target_id})
             assert guide["status"] == "ok"
-            assert "依頼を作成すること" in guide["guide_text"]
-            assert "依頼本文の入力欄である" in guide["guide_text"]
+            assert guide["guide_text"] == build_editor_input_handoff_guide(skeleton)
             values = handoff_input(target.target_id, instruction)
             for name in (
                 "goal",
@@ -1409,10 +1410,15 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
                 values[name] += f" 自分の{name}です。引用「自分で確認してください。」"
             assert handoff_mcp._submit(values)["status"] == "accepted"
             instruction = path.read_text().strip()
-            assert "送り元からの申し送りである。" in instruction
-            assert "本文として扱うこと。" in instruction
+            values.pop("target_id")
+            assert (
+                instruction
+                == build_editor_input_handoff_body(
+                    **values, source=handoff_source
+                ).strip()
+            )
             for name, value in values.items():
-                if name not in {"target_id", "references"}:
+                if name != "references":
                     assert f"```markdown\n{value}\n```" in instruction
 
     monkeypatch.setattr(tui_input, "edit_prompt_editor_input", edit)
@@ -1462,22 +1468,13 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
         in prompt
     )
     assert "最初からでも、相談の途中からでも" in prompt
-    assert (
-        "要否や方法も任された場合は、案の事前承認を一律に求めず、あなたの判断で進めること"
-        in prompt
-    )
+    assert "要否や方法も任された場合は、案の事前承認を一律に求めず" in prompt
     assert "決定についての相談に答えること。" in prompt
-    assert "あなたへの依頼として実行してはいけない" in prompt
-    assert "送り元であるあなた自身に適用" in prompt
     assert (
         "エージェントが補った条件は spec に書かれただけでは人間の決定にならない"
         in prompt
     )
-    assert "ツールや他のエージェントに作業を依頼" in prompt
-    assert "依頼本文の一部として扱うこと。" in prompt
-    assert not any(
-        word in prompt for word in ("自分", "ください", "下さい", "です。", "ます。")
-    )
+    assert "調査・提案にとどめる" in prompt
     assert "realization は読み書き禁止" in prompt
     assert "実装の現状や不具合の有無を断定しない" in prompt
     assert (

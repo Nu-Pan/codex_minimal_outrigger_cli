@@ -856,6 +856,16 @@ def _write_refactor_report(
         changed_unit_count=progress.changed_unit_count,
         unresolved_target_count=len(unresolved_targets),
     )
+    # 複数巡の確定分と、取り消した作業での未完了申告を混ぜない。
+    changed_units = sum(bool(unit.actual_paths) for unit in progress.units)
+    verification = [
+        f"調査を確定した起点は {len(latest)} 件です。変更を残した作業単位の検証完了報告は {changed_units} 件です。",
+        "未確定の作業は含みません。各単位の確認内容と結果は詳細結果を参照してください。",
+    ]
+    if progress.incomplete is not None:
+        verification.append(
+            "最後の作業は未完了の申告があり、必要な検証の完了を確認できません。"
+        )
     return write_workload_report(
         context,
         "realization/refactor",
@@ -881,6 +891,7 @@ def _write_refactor_report(
                     "終了処理の完了後、続ける場合は新しい `cmoc realization refactor` を開始してください。",
                 )
             ),
+            verification=tuple(verification),
         ),
         state_after=state_after,
         completion_reason=reason,

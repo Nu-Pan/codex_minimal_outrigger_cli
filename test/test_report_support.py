@@ -19,6 +19,9 @@ def test_report_helpers_keep_content_boundaries():
         details = f"{revision}\n\n### 内側の見出し\n\n詳細本文\n\n"
         content = (
             f"# report {revision}\n\n"
+            "## 実行結果\n\n完了\n\n"
+            "## 検証範囲\n\n確認範囲\n\n"
+            "## 要注意事項\n\nなし\n\n"
             "## 次の操作\n\n確認する\n\n"
             f"## 元の指示\n\n```text\n{original}\n```\n\n"
             f"## 詳細結果\n\n{details}"

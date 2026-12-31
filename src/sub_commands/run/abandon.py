@@ -133,6 +133,7 @@ def _cmoc_run_abandon_body() -> TerminalResult:
             state_after="ready",
             warnings=warnings,
             details={
+                "abandon_preconditions": "completed",
                 "process_stop": stopped,
                 "worktree_removed": worktree_removed,
                 "branch_removed": branch_removed,

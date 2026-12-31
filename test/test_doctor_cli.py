@@ -36,6 +36,7 @@ import pytest
 from _cli_support import run_doctor, runner, seed_search_config, terminal_primary_report
 from _command_support import write_python_executable
 from _git_support import init_repo, make_repo, run_git
+from _report_support import report_section
 
 import commons.runtime_cli as cli_module
 import commons.runtime_doctor as doctor_module
@@ -358,11 +359,16 @@ def test_doctor_checks_its_own_python(
 
     # 系列が違えば、処理先の設定を生成する前に修復方法を報告する。
     result = runner.invoke(app, ["doctor"], catch_exceptions=False)
+    report = terminal_primary_report(result).read_text()
+    checks = report_section(report, "検証範囲")
     if supported:
         assert result.exit_code == 0, result.output
+        assert "共通実行環境: 成功" in checks and "設定: 成功" in checks
+        assert "検索用コンポーネント: 成功" in checks
     else:
         assert result.exit_code == 1, result.output
-        report = terminal_primary_report(result).read_text()
+        assert "共通実行環境: 失敗" in checks and "設定: 未実行" in checks
+        assert "管理領域: 未実行" in checks
         assert "Python 3.14 系" in report
         assert version_text in report
         assert not doctor_module.config_path(initial_repository).exists()
@@ -1273,6 +1279,7 @@ def test_doctor_rejects_secret_before_saving_or_tracking(
     assert result.exit_code == 1, result.output
     report = terminal_primary_report(result).read_text()
     assert field in report and "手動" in report
+    assert "設定: 失敗" in report_section(report, "検証範囲")
     assert secret not in result.output + report
     for log in (root / ".cmoc/gu/log").rglob("*.jsonl"):
         assert secret not in log.read_text()

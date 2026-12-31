@@ -271,7 +271,7 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 
 ## [SPC-000630] 実行結果を報告する
 
-結果では、次の情報を区別して報告する。
+検証範囲の報告 [DEC-000052] では、Fake Codex CLI で確かめた cmoc の制御や呼び出し前後の動作と、Real Codex CLI で実際に確かめた範囲を区別する。次の情報を分けて報告する。
 
 - 使用した worktree root と Python interpreter
 - preflight の結果

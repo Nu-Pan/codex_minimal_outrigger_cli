@@ -16,6 +16,7 @@ from _report_support import (
     assert_report_layout,
     original_report_input,
     report_metadata,
+    report_section,
 )
 from test_feedback import (
     _context,
@@ -330,7 +331,7 @@ def test_close_publishes_immediately_keeps_pending_and_replay_reason(
     text = report_bytes.decode()
     assert_report_layout(text)
     assert original_report_input(text) == reason
-    assert "他の案件の再確認" in text.split("## 元の指示", 1)[0]
+    assert "他の案件の再確認" in report_section(text, "検証範囲")
     assert "未完了" in text.split("## 元の指示", 1)[0]
     assert report_metadata(text)["history_path"]
     pointer = canonical_json_bytes(state.current)
@@ -350,6 +351,7 @@ def test_close_publishes_immediately_keeps_pending_and_replay_reason(
     assert original_report_input(replay) == "別の理由"
     assert report_metadata(replay)["original_human_reason"] == reason
     assert "already_closed" in replay.split("## 元の指示", 1)[0]
+    assert "手動 close 履歴" in report_section(replay, "検証範囲")
     assert state_before == list((root / ".cmoc/gu/session").glob("*.json"))
 
 
