@@ -697,6 +697,8 @@ def _feedback_mcp_override_args(enable_feedback_reporting: bool) -> list[str]:
     server: dict[str, JsonTomlValue] = {
         "command": sys.executable,
         "args": ["-m", "commons.runtime_feedback_reporter"],
+        # 共有 venv でも collector と同じ版の申告検査を使う。
+        "env": {"PYTHONPATH": _mcp_python_path()},
         "env_vars": [
             FEEDBACK_CAPABILITY_ENV,
             FEEDBACK_COLLECTOR_PORT_ENV,

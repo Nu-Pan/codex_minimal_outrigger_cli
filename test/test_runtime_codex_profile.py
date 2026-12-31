@@ -96,6 +96,12 @@ def test_prepare_codex_overrides_use_call_defaults_without_home_config(
     assert parsed["mcp_servers"]["cmoc_feedback"] == {
         "command": sys.executable,
         "args": ["-m", "commons.runtime_feedback_reporter"],
+        "env": {
+            "PYTHONPATH": os.pathsep.join(
+                str(Path(__file__).resolve().parents[1] / source)
+                for source in ("src", "reference/src")
+            )
+        },
         "env_vars": [
             FEEDBACK_CAPABILITY_ENV,
             FEEDBACK_COLLECTOR_PORT_ENV,

@@ -378,6 +378,8 @@ def test_doctor_preprocess_repairs_git_state(
 
     root = initial_repository
     config_path = root / ".cmoc" / "gt" / "config.json"
+    credential = "sk-dummy-key-not-for-shared-config"
+    monkeypatch.setenv("OPENAI_API_KEY", credential)
 
     # 公開 doctor と実 collector の結合を、この初回修復ケースで一度検証する。
     monkeypatch.setattr(
@@ -430,6 +432,8 @@ def test_doctor_preprocess_repairs_git_state(
         ".cmoc/gt/config.json"
     )
     config = json.loads(config_path.read_text())
+    assert credential not in config_path.read_text()
+    assert credential not in run_git(root, "show", "HEAD:.cmoc/gt/config.json").stdout
     assert "num_try_falv_recovery" not in config["codex"]
     assert config["codex"]["model_providers"] == {"openai": {"settings": {}}}
     assert run_git(root, "ls-files", "--", ".cmoc/gu").stdout.strip() == ""
@@ -664,7 +668,14 @@ def test_doctor_sync_preserves_user_changes_and_correlates_logs_and_reports(
     # 設定保持も同じ CLI 起動で確認し、専用 repository と doctor 起動を重ねない。
     expected_config = config_to_dict(CmocConfig())
     expected_config["num_parallel"] = 3
-    expected_config["codex"]["model_providers"]["custom"] = {"settings": {}}
+    credential = "dummy-provider-credential"
+    monkeypatch.setenv("CUSTOM_AUTH", credential)
+    expected_config["codex"]["model_providers"]["custom"] = {
+        "settings": {
+            "env_key": "CUSTOM_AUTH",
+            "env_http_headers": {"Authorization": "CUSTOM_AUTH"},
+        }
+    }
     expected_config["codex"]["agent_calls"]["build_tui_request"] = {
         "model_provider": "custom",
         "model": "CUSTOM",
@@ -699,6 +710,7 @@ def test_doctor_sync_preserves_user_changes_and_correlates_logs_and_reports(
         # 初回の補完と再利用のいずれでも、明示値と残りの既定 call を保つ。
         saved_config = json.loads(config_path.read_text())
         assert saved_config == expected_config
+        assert credential not in config_path.read_text()
         assert "model" not in saved_config["codex"]
         assert "reasoning_effort" not in saved_config["codex"]
         assert "apply_fork" not in saved_config
@@ -791,6 +803,15 @@ def test_runtime_staging_reuses_unchanged_blobs_and_preserves_index_metadata(
             )
         # 無変更の runtime と未追跡の管理領域は一度の列挙で足り、rm は不要。
         assert git_calls <= 1
+        assert index_path.read_bytes() == before
+
+        # 同期後に内容が変わった場合も Git に登録する直前の原文を検査する。
+        # JSON の復元結果には残らない先行キーも対象にする。
+        secret = "sk-dummy-not-for-staging-12345"
+        config.write_text(f'{{"label":"{secret}","label":"safe"}}\n')
+        with pytest.raises(CmocError, match="秘密情報") as rejected:
+            doctor_module._stage_tracked_runtime_repair(root, index_path)
+        assert secret not in rejected.value.detail
         assert index_path.read_bytes() == before
 
         changed = '{"label": "変更"}\r\n'
@@ -1216,6 +1237,51 @@ def test_normal_preprocess_rejects_unset_search_without_rewriting_config(
     assert "document_search" in exc_info.value.detail
     assert "手動" in exc_info.value.next_actions[0]
     assert path.read_text() == original
+
+
+@pytest.mark.parametrize("repair", [True, False], ids=["supplement", "track"])
+def test_doctor_rejects_secret_before_saving_or_tracking(
+    committed_repository, monkeypatch, repair
+):
+    """設定の補完・追跡開始では既存のファイルと index を保ち、修正箇所だけを示す。"""
+    # 補完時は別の値をステージ済みにし、追跡開始時は未追跡のままにする。
+    root = committed_repository
+    path = doctor_module.config_path(root)
+    path.parent.mkdir(parents=True)
+    data = config_to_dict(CmocConfig())
+    if repair:
+        path.write_text(json.dumps(data))
+        run_git(root, "add", ".cmoc/gt/config.json")
+        del data["document_search"]
+        secret = "dummy-unprefixed-credential"
+        field = "codex.model_providers.openai.settings.http_headers.Authorization"
+        data["codex"]["model_providers"]["openai"]["settings"] = {
+            "http_headers": {"Authorization": secret}
+        }
+    else:
+        secret = "ghp_123456789012345678901234"
+        field = "codex.agent_calls.realization_edit.model"
+        data["codex"]["agent_calls"]["realization_edit"]["model"] = secret
+    original = json.dumps(data).encode()
+    path.write_bytes(original)
+    staged = run_git(root, "ls-files", "--stage", "--", ".cmoc/gt/config.json").stdout
+    head = run_git(root, "rev-parse", "HEAD").stdout
+    monkeypatch.chdir(root)
+
+    # 失敗時の出力・報告・ログにもダミー値を残さない。
+    result = runner.invoke(app, ["doctor"], catch_exceptions=False)
+    assert result.exit_code == 1, result.output
+    report = terminal_primary_report(result).read_text()
+    assert field in report and "手動" in report
+    assert secret not in result.output + report
+    for log in (root / ".cmoc/gu/log").rglob("*.jsonl"):
+        assert secret not in log.read_text()
+    assert path.read_bytes() == original
+    assert (
+        run_git(root, "ls-files", "--stage", "--", ".cmoc/gt/config.json").stdout
+        == staged
+    )
+    assert run_git(root, "rev-parse", "HEAD").stdout == head
 
 
 def test_doctor_rejects_null_search_without_filling_or_saving(

@@ -455,6 +455,20 @@ def test_explicit_doctor_adds_request_deadlines_without_replacing_validation_tim
     assert repaired.additions == {name: defaults[name] for name in names}
 
 
+def test_new_config_rejects_nested_secret_before_creation(tmp_path):
+    """新規生成時も、設定内の配列要素まで検査してからファイルを作る。"""
+    # provider 固有のキー名に依存せず、誤って渡された認証情報を検出する。
+    secret = "sk-dummy-credential-123456789"
+    config = CmocConfig()
+    config.codex.model_providers["openai"].settings["custom"] = [secret]
+    path = tmp_path / ".cmoc/gt/config.json"
+    with pytest.raises(CmocError, match="秘密情報") as error:
+        write_config(path, config)
+    assert not path.exists()
+    assert "settings.custom[0]" in error.value.detail
+    assert secret not in render_error(error.value)
+
+
 def test_explicit_doctor_does_not_save_inconsistent_candidate(tmp_path: Path) -> None:
     """既存 context と暫定 chunk が衝突しても候補を保存しない。"""
     root = tmp_path / "repo"

@@ -348,7 +348,7 @@ prompt の確定前後に行う処理は、次のように区別する。
 - 提供を無効にする call は、案件処理中の追加報告の制限 [SPC-000380] と、重要事項を確認するエージェントの責務 [SPC-000106] に従う。対象外の builder は、reporter と報告規定をともに有効にする既定の契約を維持する
 - 初回、Structured Output の補正、retry、および回復待ち後の再開を含む同一 agent call の全 Codex call で、この提供判断を維持する
 - 提供が有効な場合、cmoc は Codex call の開始前に、報告の収集と転送 [SPC-000214] が定める call context と capability を登録し、call-scoped な local stdio MCP reporter/client を利用可能にする。無効な場合は、その call 用の reporter/client を起動せず、reporter context と capability を登録しない
-- cmoc は call-scoped な Codex CLI の argv override により提供判断を反映する。有効な場合の MCP server namespace `cmoc_feedback`、公開 tool `submit_observation`、同 tool の approval behavior、および MCP process に必要な起動情報の設定には、Codex CLI 引数による設定の上書き [SPC-000011] を適用する
+- cmoc は call-scoped な Codex CLI の argv override により提供判断を反映する。有効な場合の MCP server namespace `cmoc_feedback`、公開 tool `submit_observation`、同 tool の approval behavior、および MCP process に必要な起動情報の設定には、Codex CLI 引数による設定の上書き [SPC-000011] を適用する。上書きする設定値にも報告用の認証情報の制限 [SPC-000216] が及ぶ
 - cmoc は、提供の有効・無効のどちらでも `cmoc_feedback` の effective configuration 全体を呼び出し単位で管理する。user config、`$CODEX_HOME/config.toml`、または project config にある次の情報には依存してはならない。また、これらの設定によって、別 tool の公開または reporter の置換を許してはならない
     - server 定義
     - tool 設定

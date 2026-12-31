@@ -55,6 +55,52 @@ def test_terminal_result_uses_only_short_required_fields(
     assert "secret-parent" not in rendered
 
 
+def test_sensitive_repository_label_is_safe_in_all_notifications(
+    tmp_path, monkeypatch, toast_clock
+):
+    """非対話・TUI の起動・応答・異常終了で同じ安全な識別子を使う。"""
+    # リポジトリ名と callback 本文の両方に通知できない文字列を置く。
+    calls = []
+    monkeypatch.setattr(
+        runtime_windows_toast,
+        "_run_windows_toast_transport",
+        lambda title, message: calls.append((title, message)) or True,
+    )
+    secret = "ghp_123456789012345678901234"
+    root = tmp_path / f"project-{secret}"
+    label = runtime_windows_toast.repository_label(root)
+    assert label and label != runtime_windows_toast.repository_label(tmp_path / secret)
+    assert secret not in label and str(tmp_path) not in label
+    runtime_windows_toast.notify_terminal_result("doctor", root, "completed")
+    callback = runtime_windows_toast.create_tui_notification_callback(
+        "tui", root, "session"
+    )
+    assert callback is not None
+    try:
+        # callback 起動時点でも、元のリポジトリ名を引数に含めない。
+        assert secret not in repr(callback.command)
+        runtime_windows_toast.notify_terminal_result("tui", root, "initial_completed")
+        payload = json.dumps(
+            {
+                "type": "agent-turn-complete",
+                "thread-id": "session",
+                "turn-id": "turn",
+                "input-messages": ["private request"],
+                "last-assistant-message": f"private answer {root}",
+            }
+        )
+        runtime_windows_toast.main([*callback.command[-5:], payload])
+        runtime_windows_toast.notify_terminal_result("tui", root, "failed")
+    finally:
+        callback.close()
+    assert calls == [
+        ("cmoc doctor", f"{label} — 完了"),
+        ("cmoc tui", f"{label} — 初回処理完了"),
+        ("cmoc tui", f"{label} — 応答完了"),
+        ("cmoc tui", f"{label} — エラー終了"),
+    ]
+
+
 def test_transport_passes_notification_as_json_stdin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

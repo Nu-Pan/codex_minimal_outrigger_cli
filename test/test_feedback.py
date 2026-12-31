@@ -26,6 +26,7 @@ import json
 import os
 import signal
 import socket
+import subprocess
 import threading
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -37,13 +38,21 @@ from unittest.mock import Mock
 import pytest
 import reference.other.path_model as path_model_module
 from _cli_support import runner, seed_search_config, terminal_primary_report
+from _codex_support import codex_override_config, script_codex_calls, setup_codex_home
 from _git_support import SESSION_ID, current_branch, make_repo, run_git
 from _report_support import assert_report_layout, report_metadata, report_section
-from _request_builder_support import objective_sections, reference_schema_path
+from _request_builder_support import (
+    objective_sections,
+    reference_schema_path,
+    successful_answer,
+)
 from markdown_it import MarkdownIt
 from reference.mcp.feedback.remediation import RemediationTool, build_remediation_tools
 from reference.other.struct_doc import render_sd_node_as_markdown
 from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
+from reference.request_builder.decision.apply.build_request import (
+    build_decision_apply_realization_request,
+)
 from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.feedback.report.normalize_issue import (
     build_feedback_issue_normalization_request as _build_canonical_normalize_parameter,
@@ -74,6 +83,7 @@ from acp.builder.feedback.remediate_issue import (
 )
 from basic.acp import AgentCallParameter, FileAccessMode
 from cmoc_runtime import CmocError, load_state_for_branch
+from commons.runtime_codex import run_codex_exec
 from commons.runtime_feedback import (
     FeedbackInvocation,
     ReporterAvailabilityError,
@@ -114,7 +124,9 @@ from commons.runtime_feedback_store import (
     validate_agent_payload,
 )
 from commons.runtime_logging import SubcommandLogger
+from commons.runtime_primary_report_render import execution_record_markdown
 from commons.runtime_state import state_path
+from config.cmoc_config import CmocConfig
 from main import app
 
 
@@ -460,6 +472,123 @@ def test_reporter_exposes_only_canonical_submission_tool(
     assert connected == [(FEEDBACK_COLLECTOR_HOST, 43210)]
     assert request["capability"] == "secret-capability"
     assert request["payload"] == _payload()
+
+    # 認証情報が申告に混入した場合は、マスキングに頼らず転送前に止める。
+    rejected = reporter_module._submit(_payload(text="failure: secret-capability"))
+    assert rejected["code"] == "suspected_secret"
+    assert "secret-capability" not in repr(rejected)
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    "outcome", ["accepted", "suspected_secret", "collector_unavailable"]
+)
+def test_feedback_credentials_and_evidence_across_reporter(
+    tmp_path, monkeypatch, collector_directory, feedback_prompt_directory, outcome
+):
+    """Fake の起動から実 reporter・保存・実行記録まで、認証情報と申告を分離する。"""
+    # 同じ秘密情報を使い、伏せた後も根拠が残るかどうかだけを変える。
+    root = collector_directory
+    run = feedback_prompt_directory
+    setup_codex_home(tmp_path, monkeypatch)
+    parameter = build_decision_apply_realization_request("base", "head", run)
+    logger = SubcommandLogger(root, "decision apply")
+    secret = "ghp_123456789012345678901234"
+    prefix = "" if outcome == "suspected_secret" else "operation failed (403) "
+    payload = _payload(kind="other", path=None, text=prefix + secret)
+    replies = []
+
+    def submit(_index, call):
+        # Fake が受け取った起動設定の通りに reporter を起動する。
+        server = codex_override_config(call["argv"])["mcp_servers"]["cmoc_feedback"]
+        assert server["enabled"]
+        argv = [server["command"], *server["args"]]
+        env = {name: call["env"][name] for name in server["env_vars"]}
+        capability = env[FEEDBACK_CAPABILITY_ENV]
+        request = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "submit_observation", "arguments": payload},
+        }
+        assert capability and capability not in repr(
+            (argv, call["argv"], call["prompt"], request)
+        )
+        # bind だけした専用ポートなら、ほかのサービスに接続せず失敗を作れる。
+        with socket.socket() as unavailable:
+            if outcome == "collector_unavailable":
+                unavailable.bind((FEEDBACK_COLLECTOR_HOST, 0))
+                env[FEEDBACK_COLLECTOR_PORT_ENV] = str(unavailable.getsockname()[1])
+            reply = subprocess.run(
+                argv,
+                cwd=run,
+                env={"HOME": call["env"]["HOME"], **server["env"], **env},
+                input=json.dumps(request) + "\n",
+                text=True,
+                capture_output=True,
+                timeout=10,
+                check=True,
+            )
+        assert capability not in reply.stdout + reply.stderr
+        replies.append(json.loads(reply.stdout)["result"]["structuredContent"])
+
+    # 申告本文は collector のマスキング前にも確認する。
+    invocation, token = start_feedback_invocation(root, run, "decision apply", logger)
+    try:
+        assert invocation is not None
+        received = Mock(wraps=invocation._submit_request)
+        monkeypatch.setattr(invocation, "_submit_request", received)
+        stdout = (
+            '{"type":"thread.started","thread_id":"11111111-1111-4111-8111-111111111111"}\n'
+            '{"type":"turn.completed"}\n'
+        )
+        calls = script_codex_calls(
+            monkeypatch, [(0, stdout, successful_answer(parameter))], on_call=submit
+        )
+        result = run_codex_exec(
+            parameter, root=root, config=CmocConfig(), subcommand_logger=logger
+        )
+    finally:
+        feedback_module.stop_feedback_invocation(invocation, token)
+
+    [call] = calls
+    capability = call["env"][FEEDBACK_CAPABILITY_ENV]
+    if outcome == "collector_unavailable":
+        received.assert_not_called()
+    else:
+        received.assert_called_once()
+        envelope = received.call_args.args[0]
+        assert envelope["capability"] == capability
+        assert envelope["payload"] == payload
+
+    # ログ、保存済みの申告、報告へ掲載する全文を実ファイルと照合する。
+    report = execution_record_markdown(logger)
+    logs = [logger.path, *result.call_log_path.parent.iterdir()]
+    assert capability not in report
+    for log in logs:
+        assert capability.encode() not in log.read_bytes()
+    [reply] = replies
+    observations = list(iter_observation_paths(root))
+    if outcome == "accepted":
+        assert reply["status"] == "accepted" and reply["redaction_count"] == 1
+        [path] = observations
+        assert path.stem == reply["observation_id"]
+        expected = _payload(
+            kind="other", path=None, text=prefix + "[REDACTED:credential]"
+        )
+        assert read_json_object(path)["payload"] == expected
+        assert capability not in path.read_text()
+        assert secret not in path.read_text() + report
+        [publication] = [
+            node.content
+            for node in MarkdownIt().parse(report.split(path.stem, 1)[1])
+            if node.type == "fence" and node.info == "json"
+        ]
+        assert json.loads(publication) == expected
+    else:
+        assert reply["status"] == "rejected" and reply["code"] == outcome
+        assert observations == []
+        assert secret not in report
 
 
 def test_reporter_discovery_supports_editable_namespace_package(
@@ -1767,6 +1896,15 @@ def test_collector_records_rejected_submission_as_degraded_warning(
             and event.get("message") == "feedback submission rejected (schema_invalid)"
             for event in logger.event_records()
         )
+        # reporter を経由しない異常な入力でも、認証情報を申告として保存しない。
+        rejected = _submit_to_feedback_collector(
+            invocation.collector_port,
+            call.capability,
+            _payload(text=f"failure Authorization: Bearer {call.capability}"),
+        )
+        assert rejected["code"] == "suspected_secret"
+        assert call.capability not in repr(rejected) + logger.path.read_text()
+        assert not list(iter_observation_paths(root))
         invocation.close_call(call)
     finally:
         invocation.stop()
@@ -3113,7 +3251,29 @@ def test_agent_payload_utf8_size_limit_after_redaction(
     assert canonical_json_bytes(payload) == original
 
 
-@pytest.mark.parametrize("text", ["Authorization:x", "[REDACTED:authorization]", " "])
+def test_agent_rejects_incomplete_key_outside_evidence(
+    feedback_directory, stored_feedback_context
+):
+    """根拠が残っても、別の項目で秘密鍵の範囲が不明なら申告を保存しない。"""
+    # schema を満たす申告で、鍵の終端だけを欠落させる。
+    payload = _payload()
+    payload["impact"] = "Authorization: -----BEGIN PRIVATE KEY-----\ndummy-material"
+    with pytest.raises(FeedbackRejected) as error:
+        store_agent_observation(feedback_directory, stored_feedback_context, payload)
+    assert error.value.code == "suspected_secret"
+    assert not list(iter_observation_paths(feedback_directory))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Authorization:x",
+        "[REDACTED:authorization]",
+        " ",
+        "Bearer dummy-value",
+        "api_key=dummy",
+    ],
+)
 def test_agent_payload_requires_meaningful_evidence(
     feedback_directory: Path, text: str
 ) -> None:

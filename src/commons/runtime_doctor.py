@@ -30,7 +30,7 @@ from .runtime_codex_recovery import (
     check_recovery_interruption,
     defer_recovery_interruption,
 )
-from .runtime_config import sync_config
+from .runtime_config import read_shared_config, sync_config
 from .runtime_document_search import DocumentSearch, SearchError, SyncResult
 from .runtime_document_search_setup import (
     prepare_document_search_materials,
@@ -970,7 +970,11 @@ def _stage_tracked_runtime_repair(
     encoding = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
     updates: list[tuple[str, str, str]] = []
     for relative, path in paths.items():
-        content = path.read_text()
+        # 設定同期後に人間が編集した場合にも、Git へ渡す原文自体を検査する。
+        if path == config_path(root):
+            content, _ = read_shared_config(path)
+        else:
+            content = path.read_text()
         existing = metadata.get(relative)
         if existing is not None and existing[2] == "0":
             blob = existing[1]

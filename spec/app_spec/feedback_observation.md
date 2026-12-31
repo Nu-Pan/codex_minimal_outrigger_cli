@@ -87,11 +87,11 @@ reporter と collector は、安全に保存できるかだけを検査する。
 - evidence が空ではない。
 - accepted observation は 1 Codex call あたり 8 件以下である。
 - accepted observation は同じ Codex call から 60 秒以内に 3 件以下である。
-- private key block、Authorization header、および既知 credential prefix を安全にマスキングできる。
+- 申告本文全体の秘密情報を安全にマスキングし、問題を再確認するための根拠を残せる [DEC-000143]。
 
 相対パスは観測時の `{{work-root}}` を基準とし、ファイルがなくても `{{repo-root}}` から探し直さない。絶対パス・相対パスとも、存在する親の symlink を含め、リンクと `..` を出現順に解決する。存在しない部分だけを字句的に扱い、`..` で既存部分に戻ったら再び実体を照合する。範囲内と確認できなければ `path_outside_repo` で拒否し、参照先の内容を取得しない。
 
-マスキング後も evidence の意味が残る場合は、`[REDACTED:{{kind}}]` へ置換して受理する。必須 evidence が空になる場合、または安全に部分置換できない場合は、`suspected_secret` として拒否する。entropy だけを根拠とする広範な secret 判定は行わない。
+private key block、Authorization header、既知 credential prefix を持つ値などの秘密情報は `[REDACTED:{{kind}}]` に置換する。置換後も evidence の意味が残り、ほかの受理条件も満たせば、その内容で受理する。安全に部分置換できない場合や、置換によって根拠を失う場合は `suspected_secret` で拒否する。必須の evidence が空になる場合や、置換記号しか残らない場合も拒否する。entropy だけを根拠とする広範な secret 判定は行わない。
 
 ## [SPC-000214] collector と transport
 
@@ -130,7 +130,9 @@ Codex MCP tool
 
 この収集経路では、collector だけが raw observation を `.cmoc/gu` へ書き込む。reporter/client と agent は feedback file を直接操作しない。machine observation は reporter/client を経由せず、detector から collector へ渡す。
 
-capability は Codex call ごとに一意とし、対象 repository、work-root、agent call、および Codex call へ拘束する。capability value を prompt、Codex argv、Codex call log、または submission payload に含めてはならない。agent や agent が実行する command から collector IPC へ直接接続させてはならない。
+capability は Codex call ごとに一意とし、対象 repository、work-root、agent call、および Codex call へ拘束する。agent や agent が実行する command から collector IPC へ直接接続させてはならない。
+
+capability の値を含む feedback 報告用の認証情報は、プロンプト、起動引数、ログ、申告本文に含めない [DEC-000143]。この制限は Codex CLI や reporter/client の起動引数、診断用サブコマンドログや Codex call log、拒否・失敗時の記録にも適用する。申告本文には受け入れ検査 [SPC-000213] でのマスキング前から適用する。
 
 この transport のために sandbox、permission profile、または network access の境界を広げてはならない。IPC framing、内部 module、capability の受け渡し方法、および環境変数名は、上記の境界を満たす限り実装裁量とする。
 
