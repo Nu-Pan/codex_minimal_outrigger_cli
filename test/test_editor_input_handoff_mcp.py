@@ -602,8 +602,11 @@ def test_handoff_uses_canonical_body_and_typed_references(
     reference_path = tmp_path / "src/worker.py"
     external_path = tmp_path.parent / "related-notes.md"
     fields = handoff_input(target_id, "本文を保持する <!-- コメント -->\n続き")
-    # 推測や採否を尋ねる提案が、受け手の決定事項に混ざらないことも確認する。
-    fields["background"] = "未読を見落としたくないのではないかと推測しています。"
+    # 推測・提案やエージェントが補った仕様を、人間の決定と分けて渡す。
+    fields["background"] = (
+        "未読を見落としたくないのではないかと推測しています。\n"
+        "未読を太字で示すのはエージェントが補った仕様です。"
+    )
     fields["decisions"] = "一覧の既読表示を維持する。"
     fields["open_questions"] = (
         "探す手間を減らすため未読だけの表示を提案します。切り替えを追加しますか？"
@@ -648,6 +651,11 @@ def test_handoff_uses_canonical_body_and_typed_references(
         sent = b"".join(call.args[0] for call in connection.sendall.call_args_list)
         request = json.loads(sent)
         assert request["payload"] == {"target_id": target_id, "content": expected}
+    background, rest = expected.split("# 決定事項と理由\n")
+    decisions, questions = rest.split("# 未確定事項\n")
+    assert fields["background"] in background
+    assert decisions.strip() == f"```markdown\n{fields['decisions']}\n```"
+    assert fields["open_questions"] in questions
     assert "<!-- コメント -->" in expected
     assert str(reference_path) in expected
     assert "Worker.run" in expected

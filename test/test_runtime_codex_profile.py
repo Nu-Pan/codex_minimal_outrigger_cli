@@ -18,6 +18,7 @@ from typing import cast
 
 import pytest
 from _codex_support import (
+    assert_agent_sandbox,
     codex_arg_value,
     codex_override_config,
     codex_parameter,
@@ -57,8 +58,7 @@ def test_codex_overrides_use_dedicated_sandbox_argument() -> None:
         args = build_codex_override_args(
             codex_parameter(mode, agent_call_cwd=agent_call_cwd), config
         )
-        assert args.count("--sandbox") == 1, mode
-        assert codex_arg_value(args, "--sandbox") == "workspace-write", mode
+        assert_agent_sandbox(args)
 
 
 def test_prepare_codex_overrides_use_call_defaults_without_home_config(
@@ -71,21 +71,14 @@ def test_prepare_codex_overrides_use_call_defaults_without_home_config(
     call_config = config.codex.agent_calls[parameter.agent_call_kind]
     args = prepare_codex_override_args(parameter, config)
 
-    assert args.count("--sandbox") == 1
-    assert codex_arg_value(args, "--sandbox") == "workspace-write"
+    assert_agent_sandbox(args)
     assert args.count("--no-daemon") == 1
     assert codex_arg_value(args, "--ask-for-approval") == "on-request"
-    assert "--approve-for-me" not in args
     assert codex_arg_value(args, "--model") == call_config.model
     parsed = codex_override_config(args)
     assert "approval_policy" not in parsed
     assert parsed["approvals_reviewer"] == "auto_review"
     assert parsed["model_reasoning_effort"] == call_config.reasoning_effort
-    assert "permissions" not in parsed
-    assert "default_permissions" not in parsed
-    assert parsed["sandbox_workspace_write"] == {"exclude_slash_tmp": False}
-    assert "sandbox_mode" not in parsed
-    assert "sandbox_workspace_write.exclude_slash_tmp=false" in args
     assert "features" not in parsed
     assert parsed["model_provider"] == call_config.model_provider
     assert "model_providers" not in parsed
@@ -132,8 +125,6 @@ def test_prepare_codex_overrides_use_call_defaults_without_home_config(
         EDITOR_INPUT_REPOSITORY_ENV: "exclude",
         EDITOR_INPUT_SOURCE_ENV: "exclude",
     }
-    assert "--profile" not in args
-    assert "-p" not in args
     assert not (codex_home / "config.toml").exists()
     assert not list(codex_home.glob("*.config.toml"))
 
@@ -233,9 +224,17 @@ def test_reserved_mcp_rejects_external_transport_collision(
         runtime_codex_profile._verify_mcp_server(
             argv, server_name=server_name, cwd=tmp_path, env={}
         )
-    assert len(calls) == 1
-    assert calls[0][:2] == ["codex", "--no-daemon"]
-    assert calls[0][-4:] == ["mcp", "get", server_name, "--json"]
+    # READONLY の agent と、agent を起動しない設定確認の sandbox を区別する。
+    assert_agent_sandbox(argv)
+    [check] = calls
+    assert check[:2] == ["codex", "--no-daemon"]
+    assert check[-4:] == ["mcp", "get", server_name, "--json"]
+    assert check.count("--sandbox") == 1
+    assert codex_arg_value(check, "--sandbox") == "read-only"
+    assert codex_arg_value(check, "--ask-for-approval") == "on-request"
+    expected = codex_override_config(argv)
+    del expected["sandbox_workspace_write"]
+    assert codex_override_config(check) == expected
 
 
 def test_feedback_call_context_values_are_not_written_to_codex_argv(

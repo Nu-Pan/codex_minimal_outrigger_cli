@@ -13,6 +13,7 @@ from unittest.mock import Mock
 import pytest
 import reference.other.path_model as path_model_module
 from _codex_support import (
+    assert_agent_sandbox,
     codex_override_config,
     script_codex_calls,
     setup_codex_home,
@@ -235,7 +236,8 @@ def test_reference_integrity_preserves_intent_within_scope(prompt_repository):
 
 
 # 初期入力の作業ごとの選択を、設定キーを共有する呼び出しでも別々に確認する。
-# 文書に関する指示 [SPC-000650] と報告基準の選択 [SPC-000210] が検査対象。
+# 文書に関する指示 [SPC-000650]、報告基準の選択 [SPC-000210]、
+# 作業別の制限と共通の sandbox 設定 [SPC-000642] が検査対象。
 _CLASSIFY = ("cmoc basic instruction",)
 _READ = (*_CLASSIFY, "文書の読み方")
 _CITE = (*_READ, "reference policy")
@@ -248,10 +250,11 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
 
 
 @pytest.mark.parametrize(
-    ("build_request", "documents", "editing", "feedback", "sections", "output"),
+    ("build_request", "mode", "documents", "editing", "feedback", "sections", "output"),
     [
         pytest.param(
             lambda root: build_tui_request(_QUOTE),
+            FileAccessMode.SPEC_AND_REALIZATION_WRITE,
             _WRITE,
             _EDIT_BOTH,
             "realization",
@@ -261,6 +264,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
         ),
         pytest.param(
             lambda root: build_decision_assist_request(_QUOTE),
+            FileAccessMode.DECISION_ASSIST,
             _WRITE,
             ("reference integrity policy",),
             "common",
@@ -270,6 +274,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
         ),
         pytest.param(
             lambda root: build_decision_format_request(root / "run"),
+            FileAccessMode.DECISION_WRITE,
             _CLASSIFY,
             (),
             "common",
@@ -281,6 +286,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
             lambda root: build_decision_apply_spec_request(
                 "before", "after", root / "run"
             ),
+            FileAccessMode.SPEC_WRITE,
             _WRITE,
             ("reference integrity policy", "spec policy"),
             "common",
@@ -292,6 +298,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
             lambda root: build_decision_apply_realization_request(
                 "before", "after", root / "run"
             ),
+            FileAccessMode.REALIZATION_WRITE,
             _CITE,
             ("reference integrity policy", "realization policy"),
             "realization",
@@ -303,6 +310,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
             lambda root: build_realization_refactor_request(
                 root / "run/src/example.py", root / "run"
             ),
+            FileAccessMode.REALIZATION_WRITE,
             _CITE,
             ("realization policy",),
             "realization",
@@ -319,6 +327,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
             lambda root: build_run_join_conflict_resolution_request(
                 "run", "session", root / "run", integration_issues=_QUOTE
             ),
+            FileAccessMode.JOIN_CONFLICT_RESOLUTION,
             _WRITE,
             _EDIT_BOTH,
             "realization",
@@ -330,6 +339,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
             lambda root: build_session_join_conflict_resolution_request(
                 "session", "home", root
             ),
+            FileAccessMode.JOIN_CONFLICT_RESOLUTION,
             _WRITE,
             _EDIT_BOTH,
             "realization",
@@ -339,6 +349,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
         ),
         pytest.param(
             lambda root: build_primary_report_review_request(root / "report.md", root),
+            FileAccessMode.READONLY,
             (),
             (),
             None,
@@ -350,6 +361,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
             lambda root: build_feedback_issue_normalization_request(
                 json.dumps({"summary": _QUOTE}, ensure_ascii=False), "[]", root / "run"
             ),
+            FileAccessMode.READONLY,
             _READ,
             (),
             None,
@@ -359,6 +371,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
         ),
         pytest.param(
             lambda root: build_feedback_issue_remediation_request(root / "run"),
+            FileAccessMode.SPEC_AND_REALIZATION_WRITE,
             _WRITE,
             _EDIT_BOTH,
             "recheck",
@@ -375,6 +388,7 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
         ),
         pytest.param(
             build_quota_availability_probe_request,
+            FileAccessMode.READONLY,
             (),
             (),
             "common",
@@ -389,6 +403,7 @@ def test_initial_prompt_and_output_at_fake_cli(
     monkeypatch,
     nonpersistent_codex_ids,
     build_request,
+    mode,
     documents,
     editing,
     feedback,
@@ -425,6 +440,8 @@ def test_initial_prompt_and_output_at_fake_cli(
     prompt = call["prompt"]
     assert prompt == expected_prompt
     assert call["cwd"] == request.agent_call_cwd
+    assert request.file_access_mode == mode
+    assert_agent_sandbox(call["argv"])
 
     # 依頼や検査結果の同名の見出しは、規定の数や順序に影響させない。
     instructions = prompt_outside_fences(prompt)
@@ -445,7 +462,6 @@ def test_initial_prompt_and_output_at_fake_cli(
 
     # 規定に対応する MCP が同じ呼び出しにだけ提供されることを確認する。
     servers = codex_override_config(call["argv"])["mcp_servers"]
-    mode = request.file_access_mode
     reporting = feedback in {"common", "realization"}
     handoff = "ユーザー指示" in sections or "オリジナルプロンプト" in sections
     validation = "decision policy" in sections or "決定の識別と検証" in sections
@@ -492,6 +508,13 @@ def test_initial_prompt_and_output_at_fake_cli(
     elif output == "common/primary_report_review.json":
         assert str(root / "report.md") in prompt
         assert "全文の確認未完了を区別" in objective["goal"]
+        assert (
+            "「確認対象 report のパス」が指すファイルの本文だけを読み"
+            in objective["scope"]
+        )
+        assert "追加調査しない" in objective["scope"]
+    elif build_request is build_quota_availability_probe_request:
+        assert "追加の調査や作業を行わない" in objective["scope"]
     assert "referenece format" not in instructions
 
     # 見出しだけが残った場合や、別の規定に本文が紛れた場合も検出する。
