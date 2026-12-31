@@ -90,6 +90,8 @@ run 成立前に終了した場合は、共通開始処理 [SPC-000342] と個�
 - 現在の branch が `{{cmoc-session-branch}}` または active な `{{cmoc-run-branch}}` のいずれかである。
 - 対応する `session.state` は、`session.state` の定義 [SPC-000301] が定める `active` である。
 
+手動の join・abandon では、どちらの branch から実行しても同じ session と run を特定する [DEC-000083]。現在の branch 名の session ID から状態ファイル [SPC-000293] を選び、保存された `run.branch` [SPC-000308] の session ID と照合する。run branch から実行した場合は branch 名全体も一致することを確認する。`ready` への初期化後に停止した join では、先に join の復旧手順 [SPC-000355] に従って未完了処理の有無と状態の復元の要否を確認する。
+
 ## [SPC-000346] `cmoc run join`
 
 ### [SPC-000347] active workload の解決と引数
