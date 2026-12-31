@@ -998,17 +998,17 @@ def test_complete_prompt_includes_feedback_instruction_exactly_once(
         1
     ].split("</cmoc_block>", 1)[0]
 
-    # 報告側では共通の見出しが reporting の下に一段ネストする。
-    criteria = render_sd_node_as_markdown(build_feedback_criteria())
+    # 形式修正には観測元を問わない条件だけを示す。
+    criteria = render_sd_node_as_markdown(
+        build_feedback_criteria(include_realization_criteria=False)
+    )
     assert prompt.count("## 問題の判定基準") == 1
     assert f"# feedback observation reporting\n\n#{criteria}" in fundamental_policy
     assert "再発を防止する" in criteria
     assert "反復的な浪費を減らす" in criteria
     assert "外部挙動について人間の判断が欠かせない要求を明確にする" in criteria
-    assert "realization の作業中" in criteria
-    assert "現行の spec の間、またはそれぞれの内部に矛盾がある" in criteria
-    assert "現行の spec の条件を実現できない" in criteria
-    assert "外部挙動について人間の判断が欠かせない具体的な理由がある" in criteria
+    assert "realization の作業中" not in prompt
+    assert "一般的な改善案だけでは報告対象にならない" in criteria
 
     procedure = fundamental_policy.split("## 報告手順", 1)[1].split("\n# ", 1)[0]
     assert [line for line in procedure.splitlines() if line.startswith("**")] == [
@@ -1042,7 +1042,17 @@ def test_feedback_remediate_builder_disables_reporting(
     assert prompt.count("# realization policy\n") == 1
     assert "報告形式の指定がある場合はそれに従う" in prompt
     assert "この報告規則は realization policy よりも優越する" not in prompt
-    assert prompt.count(render_sd_node_as_markdown(build_feedback_criteria())) == 1
+    # 再確認では観測元が実装作業だった場合の追加条件も必要になる。
+    criteria = render_sd_node_as_markdown(
+        build_feedback_criteria(include_realization_criteria=True)
+    )
+    assert prompt.count(criteria) == 1
+    assert "realization の作業中" in criteria
+    assert "現行の spec の間、またはそれぞれの内部に矛盾がある" in criteria
+    assert "現行の spec の条件を実現できない" in criteria
+    assert "参照切れや委任先の欠落を原文で確認" in criteria
+    assert "外部挙動について人間の判断が欠かせない具体的な理由がある" in criteria
+    assert "詳細の未指定、一般的な改善案だけでは報告対象にならない" in criteria
     assert "満たしていなかった場合は `not_actionable`" in prompt
     assert "すでに解消していた場合は `already_resolved`" in prompt
     scope = objective_sections(prompt)["scope"]

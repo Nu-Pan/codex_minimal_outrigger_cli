@@ -1,5 +1,18 @@
 from pathlib import Path
 
+from markdown_it import MarkdownIt
+
+
+def prompt_outside_fences(prompt: str) -> str:
+    """依頼本文や引用中の見出し・タグを共通規定と取り違えないようにする。"""
+    # 入力にはバッククォートも含まれるので、外側のフェンスの範囲を使う。
+    lines = prompt.split("\n")
+    for token in MarkdownIt().parse(prompt):
+        if token.type == "fence":
+            start, end = token.map
+            lines[start:end] = [""] * (end - start)
+    return "\n".join(lines)
+
 
 def objective_sections(prompt: str) -> dict[str, str]:
     """実行時入力に含まれる見出しを拾わず、冒頭の依頼を項目ごとに返す。"""

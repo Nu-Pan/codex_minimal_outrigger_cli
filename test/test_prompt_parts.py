@@ -38,6 +38,7 @@ from reference.prompt_builder.complete_prompt import build_complete_prompt
 from reference.prompt_builder.policy.editor_input_handoff import (
     build_editor_input_handoff_policy as _build_editor_input_handoff_policy,
 )
+from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
 from reference.prompt_builder.policy.file_access import (
     build_file_access_policy as _build_file_access_policy,
 )
@@ -112,7 +113,9 @@ def customized_prompt_markdown(path_context: AgentCallPathContext) -> str:
         dynamic_sections=[SDHeader("caller dynamic", "- dynamic")],
         additional_placeholders={"work-root": path_context.work_root},
         include_cmoc_basic_instruction=True,
+        include_document_reading_policy=True,
         include_reference_policy=True,
+        include_document_reference_policy=True,
         include_reference_integrity_policy=True,
         include_spec_policy=True,
         include_realization_policy=True,
@@ -150,7 +153,9 @@ def _render_policy(
 
 _POLICY_FLAG_HEADINGS = (
     ("include_cmoc_basic_instruction", "# cmoc basic instruction"),
+    ("include_document_reading_policy", "# 文書の読み方"),
     ("include_reference_policy", "# reference policy"),
+    ("include_document_reference_policy", "# decision・spec に残す参照"),
     ("include_spec_policy", "# spec policy"),
     ("include_realization_policy", "# realization policy"),
     ("include_reference_integrity_policy", "# reference integrity policy"),
@@ -187,6 +192,31 @@ def test_each_policy_flag_adds_only_its_block_once(
     rendered = render_sd_node_as_markdown(*prompt)
     for _, heading in _POLICY_FLAG_HEADINGS:
         assert rendered.count(heading) == (1 if heading == selected_heading else 0)
+
+
+@pytest.mark.parametrize(
+    "reporting, extra", [(False, True), (True, False), (True, True)]
+)
+def test_feedback_criteria_are_independent_of_editing_policy(
+    path_context: AgentCallPathContext, reporting: bool, extra: bool
+) -> None:
+    """追加条件を選んでも reporter が無効なら報告規定を挿入しない。"""
+    # 実際の作業では揃うことが多い二つの選択を逆にして伝達を検査する。
+    prompt = build_complete_prompt(
+        context="背景",
+        task="変更を調べること",
+        goal="影響が分かること",
+        file_access_mode=FileAccessMode.REALIZATION_WRITE,
+        path_context=path_context,
+        include_realization_policy=not extra,
+        include_realization_feedback_criteria=extra,
+        enable_feedback_reporting=reporting,
+    )
+    rendered = render_sd_node_as_markdown(*prompt)
+    criteria = build_feedback_criteria(include_realization_criteria=extra)
+    assert rendered.count("## 問題の判定基準\n") == reporting
+    assert rendered.count("#" + render_sd_node_as_markdown(criteria)) == reporting
+    assert rendered.count("## 報告手順\n") == reporting
 
 
 @pytest.mark.parametrize("enable_document_search_mcp", [False, True])
@@ -273,9 +303,13 @@ def test_complete_prompt_orders_objective_policies_and_caller_sections(
         assert rendered.count(f'<cmoc_block id="{name}">') == 1
         assert guide.count(f'<cmoc_ref target="{name}"/>') == 1
     markers = (
+        "# feedback observation reporting",
         "# file access policy (readonly)",
         "# fundamental policy",
+        "# cmoc basic instruction",
+        "# 文書の読み方",
         "# reference policy",
+        "# decision・spec に残す参照",
         "</cmoc_block>",
         "# reference integrity policy",
         "# spec policy",
@@ -319,15 +353,17 @@ def test_complete_prompt_renders_file_classification_boundaries(
         )
     for expected in (
         "分類の対象",
-        "四区分と役割",
-        "decision/**/*.md",
-        "spec/**/*.md",
-        "`{{work-root}}/reference` 配下",
-        "realization file（残りすべて）",
+        "## 四区分\n",
+        "`{{work-root}}` からの相対パス",
+        "`decision/**/*.md`",
+        "`spec/**/*.md`",
+        "`reference/` 配下",
+        "realization（実装・テスト・補助ファイル）　上記以外",
+        "分類は読み書きの許可を意味しない",
         "最も内側の Git working tree",
         "未追跡かつ無視されるもの",
         "git -C <owning-repository-root> check-ignore --quiet",
-        "実際に Git の管理情報と確認できた場合だけ",
+        "入れ子の `.git` は Git 管理情報と確認できた場合だけ",
         "追跡済みなら無視パターンに一致しても除外しない",
     ):
         assert expected in rendered
