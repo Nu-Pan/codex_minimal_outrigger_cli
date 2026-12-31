@@ -148,7 +148,8 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     assert "# file access policy (decision_write)" in prompt
     assert "reference, spec, realization は読み書き禁止" in prompt
     assert "Git metadata は配置先によらず変更禁止" in prompt
-    assert "`{{work-root}}/decision/**/*.md`" in prompt
+    assert "`{{work-root}}` からの相対パス" in prompt
+    assert "`decision/**/*.md`" in prompt
     # 検証の順序、修正の判断基準、報告を作業固有の固定部分で伝える。
     static = prompt.split("# 形式検証と修正の順序\n", 1)[1]
     procedure, rest = static.split("# decision policy\n", 1)
@@ -178,6 +179,8 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     assert "検証 MCP の合格を、参照先を選ぶ根拠にしてはいけない" in policy
     # 検証 MCP の引数と応答の形式は test_decision_validation_contract.py で検査する。
     objective = objective_sections(prompt)
+    assert "GitHub Flavored Markdown の見出し一つを一項目" in objective["context"]
+    assert "見出しの ID で各決定を参照" in objective["context"]
     scope = objective["scope"]
     criteria = objective["completion criteria"]
     assert "decision file すべて" in scope

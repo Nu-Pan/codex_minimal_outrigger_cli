@@ -101,12 +101,9 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     assert '<cmoc_ref target="original_prompt"/>' in task
     assert "その後の対話でユーザーが依頼した作業" in task
     assert "人間が定めた要求とこのセッションの規定を守り" in objective["goal"]
+    assert "作業は入力と対話で依頼された範囲に限る" in scope
     assert (
-        "入力と対話で受けた依頼の範囲で作業すること。各規定を根拠に範囲を広げてはいけない"
-        in scope
-    )
-    assert (
-        "reference integrity policy、spec policy、realization policy は、その作業範囲内で適用する"
+        "reference integrity policy、spec policy、realization policy などの規定を根拠に範囲を広げてはいけない"
         in scope
     )
     assert "spec だけの変更を依頼された場合は realization を変更しない" in scope

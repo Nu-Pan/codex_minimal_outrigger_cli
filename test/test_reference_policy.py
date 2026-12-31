@@ -1,4 +1,4 @@
-"""参照規定の独立した選択と、各 call への注入を検証する。
+"""参照規定の独立した選択と、Fake Codex CLI が受け取る作業ごとの規定を検証する。
 
 対応する正本:
 - {{work-root}}/reference/src/reference/prompt_builder/complete_prompt.py
@@ -6,20 +6,45 @@
 - {{work-root}}/reference/src/reference/prompt_builder/policy/spec.py
 """
 
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
 import pytest
 import reference.other.path_model as path_model_module
-from _request_builder_support import objective_sections
+from _codex_support import (
+    codex_arg_value,
+    codex_override_config,
+    script_codex_calls,
+    setup_codex_home,
+)
+from _request_builder_support import (
+    objective_sections,
+    prompt_outside_fences,
+    reference_schema_path,
+)
+from reference.mcp.feedback.remediation import REMEDIATION_MCP_SERVER, RemediationTool
 from reference.other.path_model import AgentCallPathContext
 from reference.other.struct_doc import render_sd_node_as_markdown
 from reference.prompt_builder.complete_prompt import build_complete_prompt
-from reference.request_builder.basic import FileAccessMode
-from reference.request_builder.common.conflict_resolution import (
-    build_merge_conflict_resolution_request,
+from reference.prompt_builder.policy.cmoc_basic import (
+    build_cmoc_basic_policy,
+    build_document_reading_policy,
 )
+from reference.prompt_builder.policy.feedback_reporting import (
+    build_feedback_criteria,
+    build_feedback_reporting_policy,
+)
+from reference.prompt_builder.policy.reference import (
+    build_document_reference_policy,
+    build_reference_policy,
+)
+from reference.request_builder.basic import FileAccessMode
 from reference.request_builder.common.primary_report_review import (
     build_primary_report_review_request,
 )
 from reference.request_builder.common.quota_probe import (
+    PROBE_RESPONSE,
     build_quota_availability_probe_request,
 )
 from reference.request_builder.decision.apply.build_request import (
@@ -39,7 +64,16 @@ from reference.request_builder.feedback.report.remediate_issue import (
 from reference.request_builder.realization.refactor.file_review_and_fix import (
     build_realization_refactor_request,
 )
+from reference.request_builder.run.join.conflict_resolution import (
+    build_run_join_conflict_resolution_request,
+)
+from reference.request_builder.session.join.conflict_resolution import (
+    build_session_join_conflict_resolution_request,
+)
 from reference.request_builder.tui.build_request import build_tui_request
+
+from commons.runtime_codex_exec import run_codex_exec
+from config.cmoc_config import CmocConfig
 
 
 @pytest.fixture
@@ -89,13 +123,13 @@ def test_reference_policy_is_selected_independently(
     }
     assert "referenece format" not in rendered
     for requirement in (
-        "何を指すかを短く説明し、その項目を一意に指す ID",
-        "decision では `[DEC-XXXXXX]`、spec では `[SPC-XXXXXX]`",
-        "ASCII 数字（0〜9）6 桁",
-        "ファイルパスや URL に加えて、見出し名や関数名",
+        "短い説明とその項目を一意に指す ID",
+        "パスや URL と、見出し名や関数名",
         "インラインコードやコードブロックの外",
     ):
         assert (requirement in rendered) == bool(reference_policy)
+    assert "[DEC-XXXXXX]" not in rendered
+    assert "表題内の参照" not in rendered
 
 
 @pytest.mark.parametrize("builder", [build_decision_assist_request, build_tui_request])
@@ -107,21 +141,28 @@ def test_reference_policy_distinguishes_evidence_from_location_reports(
         "保存期間を 90 日にする案と追記した削除期限を照合してください。"
     ).prompt
     assert prompt is not None
-    policy = prompt.split("# reference policy\n", 1)[1].split("</cmoc_block>", 1)[0]
-    required, rest = policy.split("**禁止**\n", 1)
-    prohibited, rest = rest.split("**例外**\n", 1)
-    exceptions, limits = rest.split("**補足情報**\n", 1)
+    # 文書を読む段階の制約は回答の書式の例外に左右されない。
+    policies = prompt.split("# 文書の読み方\n", 1)[1].split("</cmoc_block>", 1)[0]
+    reading, rest = policies.split("# reference policy\n", 1)
+    policy, limits = rest.split("# decision・spec に残す参照\n", 1)
+    assert "decision が対象箇所と委ねる事項を特定した範囲" in reading
+    assert "spec に書かれただけでは人間の決定にならない" in reading
+    assert "decision が `[DEC-XXXXXX]`、spec が `[SPC-XXXXXX]`" in reading
+    assert "ASCII 数字 6 桁" in reading
+    assert "読み取りを許されていない内容や特定できない参照先は推測で補わず" in reading
+    assert "確認した事実と判断できない点を区別" in reading
 
-    assert "原文や参照先を一意に特定できない場合" in required
-    assert "確認できた事実と判断できない点を区別" in required
-    assert "読み取りを許されていない内容や、特定できない参照先を推測" in prohibited
-    assert "ID が未付与・形式不正・重複" in exceptions
+    # 報告で使える例外と、文書に残す参照の条件を区別する。
+    _, exceptions = policy.split("**例外**\n", 1)
+    assert "ID の未付与・形式不正・重複" in exceptions
     assert "調査結果・提案・問題の報告に限り" in exceptions
-    assert "実際に確認した原文をパスと見出しや該当記述などで一意に特定" in exceptions
-    assert "ID を使えない理由を添えて根拠として示してよい" in exceptions
-    assert "読み取り制限などで、上記の形式では問題の発生箇所" in exceptions
+    assert "ID を使えない理由を添えて" in exceptions
+    assert "確認した原文をパスと見出しや該当記述で一意に" in exceptions
+    assert "読み取り制限などで問題の箇所を一意に示せない場合" in exceptions
     assert "その箇所の報告に限り、確認できたパス・branch・競合状態" in exceptions
-    assert "decision・spec 内に残す参照には、いずれの例外も適用しない" in limits
+    assert "reference policy の例外を一切適用しない" in limits
+    assert "表題内の参照にも本文と同じ形式" in limits
+    assert "見出しに ID を付けるときもインラインコードやコードブロックの外" in limits
     assert "記述を根拠として参照する場合には、この例外を適用しない" not in prompt
 
 
@@ -187,129 +228,288 @@ def test_reference_integrity_preserves_intent_within_scope(prompt_repository):
     assert "調査・編集範囲を広げてはいけない" in prohibited
 
 
+# 初期入力の作業ごとの選択を、設定キーを共有する呼び出しでも別々に確認する。
+# 文書に関する指示 [SPC-000650] と報告基準の選択 [SPC-000210] が検査対象。
+_CLASSIFY = ("cmoc basic instruction",)
+_READ = (*_CLASSIFY, "文書の読み方")
+_CITE = (*_READ, "reference policy")
+_WRITE = (*_CITE, "decision・spec に残す参照")
+_EDIT_BOTH = ("reference integrity policy", "spec policy", "realization policy")
+_QUOTE = "引用\n# reference policy\n```\n# 問題の判定基準\n## 報告手順\n# spec policy"
+_APPLY = ("Git での比較と読み取りの制限", "追従対象 git commit")
+_APPLY_OUTPUT = (
+    "decision/apply/build_request.json",
+    {"status": "completed", "report": "確認済み"},
+)
+_JOIN_OUTPUT = (
+    "common/conflict_resolution.json",
+    {"status": "resolved", "report": "統合済み"},
+)
+
+
 @pytest.mark.parametrize(
-    ("build_request", "reference_policies", "decision_validation_enabled"),
+    ("build_request", "documents", "editing", "feedback", "sections", "output"),
     [
         pytest.param(
-            lambda root: build_tui_request("task"),
-            ("reference", "reference integrity"),
-            False,
+            lambda root: build_tui_request(_QUOTE),
+            _WRITE,
+            _EDIT_BOTH,
+            "realization",
+            ("オリジナルプロンプト",),
+            None,
             id="tui",
         ),
         pytest.param(
-            lambda root: build_decision_assist_request("task"),
-            ("reference", "reference integrity"),
-            True,
+            lambda root: build_decision_assist_request(_QUOTE),
+            _WRITE,
+            ("reference integrity policy",),
+            "common",
+            ("相談と編集の判断基準", "決定の識別と検証", "ユーザー指示"),
+            None,
             id="decision-assist",
         ),
         pytest.param(
             lambda root: build_decision_format_request(root / "run"),
+            _CLASSIFY,
             (),
-            True,
+            "common",
+            ("形式検証と修正の順序", "decision policy", "形式検証の報告"),
+            None,
             id="decision-format",
         ),
         pytest.param(
             lambda root: build_decision_apply_spec_request(
                 "before", "after", root / "run"
             ),
-            ("reference", "reference integrity"),
-            False,
+            _WRITE,
+            ("reference integrity policy", "spec policy"),
+            "common",
+            _APPLY,
+            _APPLY_OUTPUT,
             id="decision-apply-spec",
         ),
         pytest.param(
             lambda root: build_decision_apply_realization_request(
                 "before", "after", root / "run"
             ),
-            ("reference", "reference integrity"),
-            False,
+            _CITE,
+            ("reference integrity policy", "realization policy"),
+            "realization",
+            _APPLY,
+            _APPLY_OUTPUT,
             id="decision-apply-realization",
         ),
         pytest.param(
             lambda root: build_realization_refactor_request(
                 root / "run/src/example.py", root / "run"
             ),
-            ("reference",),
-            False,
+            _CITE,
+            ("realization policy",),
+            "realization",
+            (
+                "改善の判断基準",
+                "変更後の検証",
+                "Structured Output の決定論的事後条件",
+                "作業上の注意点",
+            ),
+            (
+                "realization/refactor/file_review_and_fix.json",
+                {"status": "completed", "changed_paths": [], "report": "変更不要"},
+            ),
             id="realization-refactor",
         ),
         pytest.param(
-            lambda root: build_merge_conflict_resolution_request(
-                source_commit="source",
-                target_commit="target",
-                merge_worktree=root,
-                worktree_kind="any",
+            lambda root: build_run_join_conflict_resolution_request(
+                "run", "session", root / "run", integration_issues=_QUOTE
             ),
-            ("reference", "reference integrity"),
-            False,
-            id="merge-conflict",
+            _WRITE,
+            _EDIT_BOTH,
+            "realization",
+            ("conflict resolution policy", "統合結果の検査で見つかった問題"),
+            _JOIN_OUTPUT,
+            id="run-join",
+        ),
+        pytest.param(
+            lambda root: build_session_join_conflict_resolution_request(
+                "session", "home", root
+            ),
+            _WRITE,
+            _EDIT_BOTH,
+            "realization",
+            ("conflict resolution policy",),
+            _JOIN_OUTPUT,
+            id="session-join",
         ),
         pytest.param(
             lambda root: build_primary_report_review_request(root / "report.md", root),
-            ("reference",),
-            False,
+            (),
+            (),
+            None,
+            ("全文の読み取りと判断の基準", "確認対象 report のパス"),
+            (
+                "common/primary_report_review.json",
+                {"result": {"status": "no_findings", "findings": []}},
+            ),
             id="primary-report-review",
         ),
         pytest.param(
             lambda root: build_feedback_issue_normalization_request(
-                "{}", "[]", root / "run"
+                json.dumps({"summary": _QUOTE}, ensure_ascii=False), "[]", root / "run"
             ),
-            ("reference",),
-            False,
+            _READ,
+            (),
+            None,
+            ("同一性の判断", "query observation", "known issue"),
+            ("feedback/report/normalize_issue.json", {"existing_issue_id": None}),
             id="feedback-normalize",
         ),
         pytest.param(
             lambda root: build_feedback_issue_remediation_request(root / "run"),
-            ("reference", "reference integrity"),
-            False,
+            _WRITE,
+            _EDIT_BOTH,
+            "recheck",
+            (
+                "問題の判定基準",
+                "判定の根拠",
+                "作業結果の報告",
+                "提出前の確認",
+                "修正用 MCP での検査と提出",
+                "作業上の制約",
+            ),
+            None,
             id="feedback-remediate",
         ),
         pytest.param(
-            build_quota_availability_probe_request, (), False, id="quota-probe"
+            build_quota_availability_probe_request,
+            (),
+            (),
+            "common",
+            (),
+            None,
+            id="quota-probe",
         ),
     ],
 )
-def test_request_builders_select_reference_policy_and_decision_validation(
-    prompt_repository, build_request, reference_policies, decision_validation_enabled
+def test_initial_prompt_and_output_at_fake_cli(
+    prompt_repository,
+    monkeypatch,
+    nonpersistent_codex_ids,
+    build_request,
+    documents,
+    editing,
+    feedback,
+    sections,
+    output,
 ):
-    """作業ごとの依頼と規定を組み立て、選択した MCP と指示を一致させる。"""
-    # 入力と作業先を渡した最終文面で、共通の構成と呼び出しごとの選択を確かめる。
-    request = build_request(prompt_repository)
-    objective_sections(request.prompt)
-    _, rest = request.prompt.split('<cmoc_block id="fundamental_policy">')
-    fundamental, after = rest.split("</cmoc_block>", 1)
-    mode = request.file_access_mode.value
-    assert fundamental.count(f"# file access policy ({mode})\n") == 1
-    assert fundamental.count("# fundamental policy\n") == 1
-    for heading, enabled in (
-        ("reference policy", "reference" in reference_policies),
-        ("editor input handoff", request.enable_editor_input_handoff_mcp),
-        ("feedback observation reporting", request.enable_feedback_reporting),
-    ):
-        marker = f"# {heading}\n"
-        assert request.prompt.count(marker) == fundamental.count(marker) == enabled
-    uses_search = "cmoc_document_search.search" in fundamental
-    assert uses_search == request.enable_document_search_mcp
+    """Fake の stdin・起動引数で作業ごとの規定、出力先と MCP を照合する。"""
+    # schema を無効化せず、各作業で受理できる回答を一度だけ返す。
+    root = prompt_repository
+    setup_codex_home(root, monkeypatch)
+    request = build_request(root)
+    answer = json.dumps(output[1]) if output else "確認済み"
+    if build_request is build_quota_availability_probe_request:
+        answer = PROBE_RESPONSE
+    stdout = (
+        '{"type":"thread.started","thread_id":"11111111-1111-4111-8111-111111111111"}\n'
+        '{"type":"turn.completed"}\n'
+    )
+    calls = script_codex_calls(monkeypatch, [(0, stdout, answer)])
+    run_codex_exec(
+        request,
+        root=root,
+        config=CmocConfig(),
+        remediation=Mock(worktree=root / "run") if feedback == "recheck" else None,
+    )
+    [call] = calls
+    prompt = call["prompt"]
+    assert prompt == request.prompt
+    assert call["cwd"] == request.agent_call_cwd
+    schema = codex_arg_value(call["argv"], "--output-schema")
+    if output:
+        assert (
+            Path(schema).read_bytes() == reference_schema_path(output[0]).read_bytes()
+        )
+    else:
+        assert schema is None
 
-    # 基礎規定の後に、作業で使う規定だけを決まった順で置く。
-    edits_spec = request.file_access_mode in {
-        FileAccessMode.SPEC_WRITE,
-        FileAccessMode.SPEC_AND_REALIZATION_WRITE,
-        FileAccessMode.JOIN_CONFLICT_RESOLUTION,
-    }
-    edits_realization = request.file_access_mode in {
-        FileAccessMode.REALIZATION_WRITE,
-        FileAccessMode.SPEC_AND_REALIZATION_WRITE,
-        FileAccessMode.JOIN_CONFLICT_RESOLUTION,
-    }
-    policies = {
-        "# reference integrity policy": "reference integrity" in reference_policies,
-        "# spec policy": edits_spec,
-        "# realization policy": edits_realization,
-    }
-    for heading, enabled in policies.items():
-        assert request.prompt.count(f"{heading}\n") == enabled
-    assert [line for line in after.splitlines() if line in policies] == [
-        heading for heading, enabled in policies.items() if enabled
-    ]
-    assert "referenece format" not in request.prompt
-    assert request.enable_decision_validation_mcp is decision_validation_enabled
+    # 依頼や検査結果の同名の見出しは、規定の数や順序に影響させない。
+    instructions = prompt_outside_fences(prompt)
+    objective = objective_sections(instructions)
+    guide, rest = instructions.split("</cmoc_block>", 1)[1].split(
+        '<cmoc_block id="fundamental_policy">'
+    )
+    assert _headings(guide) == ["この依頼に適用する規定"]
+    for name in ("objective", "fundamental_policy"):
+        assert instructions.count(f'<cmoc_block id="{name}">') == 1
+        assert guide.count(f'<cmoc_ref target="{name}"/>') == 1
+    fundamental, after = rest.split("</cmoc_block>", 1)
+
+    # 規定に対応する MCP が同じ呼び出しにだけ提供されることを確認する。
+    servers = codex_override_config(call["argv"])["mcp_servers"]
+    mode = request.file_access_mode
+    reporting = feedback in {"common", "realization"}
+    handoff = "ユーザー指示" in sections or "オリジナルプロンプト" in sections
+    validation = "decision policy" in sections or "決定の識別と検証" in sections
+    search = "文書の読み方" in documents
+    assert servers["cmoc_decision_validation"]["enabled"] == validation
+    assert servers["cmoc_editor_input"]["enabled"] == handoff
+    assert servers["cmoc_document_search"]["enabled"] == search
+    assert ("cmoc_document_search.search" in fundamental) == search
+    assert servers["cmoc_feedback"]["enabled"] == reporting
+    assert servers[REMEDIATION_MCP_SERVER]["enabled"] == (feedback == "recheck")
+    if handoff or "統合結果の検査で見つかった問題" in sections:
+        assert _QUOTE in prompt and _QUOTE not in instructions
+
+    # 基礎規定の内外で、順序、未選択の混入、固定部と入力の前後を検査する。
+    expected = []
+    if reporting:
+        expected.append("feedback observation reporting")
+    if handoff:
+        expected.append("editor input handoff")
+    expected.extend((f"file access policy ({mode.value})", "fundamental policy"))
+    if search:
+        expected.append("routing policy")
+    expected.extend(documents)
+    assert _headings(fundamental) == expected
+    assert _headings(after) == [*editing, *sections, "place holder definition"]
+    definitions = after.split("# place holder definition\n")[1]
+    assert f"- {{{{repo-root}}}} = {root}" in definitions
+    assert f"- {{{{work-root}}}} = {call['cwd']}" in definitions
+    assert "referenece format" not in instructions
+
+    # 見出しだけが残った場合や、別の規定に本文が紛れた場合も検出する。
+    context = AgentCallPathContext(call["cwd"])
+    for _, header in (
+        build_cmoc_basic_policy(context),
+        build_document_reading_policy(),
+        build_reference_policy(),
+        build_document_reference_policy(),
+    ):
+        rendered = render_sd_node_as_markdown(header).rstrip()
+        selected = header.title in documents
+        assert instructions.count(rendered.split("\n\n", 1)[1]) == selected
+        assert (rendered in fundamental) == selected
+
+    # 追加条件と提出手順の有無を別々に検査し、委任先の本文と配置を照合する。
+    assert instructions.count("# 問題の判定基準\n") == (feedback is not None)
+    assert instructions.count("## 報告手順\n") == reporting
+    assert instructions.count("cmoc_feedback.submit_observation") == reporting
+    assert ("realization の作業中に見つかった仕様自体の問題" in instructions) == (
+        feedback in {"realization", "recheck"}
+    )
+    if reporting:
+        _, policy = build_feedback_reporting_policy(
+            context,
+            include_realization_criteria=feedback == "realization",
+        )
+        assert fundamental.lstrip().startswith(render_sd_node_as_markdown(policy))
+    elif feedback == "recheck":
+        criteria = build_feedback_criteria(include_realization_criteria=True)
+        assert render_sd_node_as_markdown(criteria) in after
+        assert RemediationTool.GET_ISSUE.qualified_name in objective["task"]
+        assert RemediationTool.VALIDATE_RESULT.qualified_name in after
+
+
+def _headings(text):
+    # 共通規定の小見出しは含めない。
+    return [line[2:] for line in text.splitlines() if line.startswith("# ")]
