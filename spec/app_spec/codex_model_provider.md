@@ -14,7 +14,7 @@
 - `decision assist` は `build_decision_assist_request`、`decision apply` の形式検証・修正は `build_decision_format_request` の設定を使う。汎用 TUI、feedback normalization、primary report の重要事項確認、および quota availability probe は、それぞれ独立した個別設定を持つ
 - `agent_calls` のキー集合は作業ごとの builder [DEC-000022] が返す `agent_call_kind` の集合と一致させる。共有設定を使う作業ごとに別の entry や上書きを設けない
 - 共有設定と各個別設定は、model provider ID、Model 名、および Reasoning Effort 名を必須の直接文字列として持つ
-- 共有設定、必要な個別設定、または provider 定義が欠落しているか、定められた構造・型・値の制約・参照整合性を満たさない場合は、値を推測せず Codex CLI の起動前にエラーとする。旧キーが残る場合も含め、キーの過不足や provider 定義の欠落には手動修正を案内する。`agent_call_kind` と異なるキーや既定値で代用しない
+- 共有設定、必要な個別設定、または provider 定義が欠落しているか、定められた構造・型・値の制約・参照整合性を満たさない場合は、値を推測せず Codex CLI の起動前にエラーとする。`agent_calls` に旧キーが残る場合も含め、キーの過不足や provider 定義の欠落には手動修正を案内する。`agent_call_kind` と異なるキーや既定値で代用しない
 - primary report の重要事項確認には、確認対象に含まれる本命 call の設定を流用しない。call の責務と builder は、重要事項の確認用呼び出し [SPC-000104] に従う
 - cmoc は、三つの直接文字列について、別名への解決、近い値への丸め、または fallback を行ってはならない
 - cmoc は、Model、Reasoning Effort、および model provider の組み合わせに対する互換性検査や allowlist を持たない
@@ -64,4 +64,4 @@
 - model provider の設定や設定の共有を理由に、各 workload の意味・権限・prompt・call 数、sandbox、file access policy、network access、または通知設定を変更することは目的としない
 - 編集できる区分から設定キーを推測しない。例えば、feedback の修正と join の競合解消は spec と realization を編集できるが、異なる設定を使う [SPC-000067]
 - 汎用 profile 機構は設けない
-- 旧設定との互換対応、移行、旧形式の読み込み、または旧 key 専用の検出・診断・案内は行わず、現行の設定構造だけを生成・検証する
+- `codex` 配下では旧設定との互換対応、移行、旧形式の読み込み、または旧 key 専用の検出・診断・案内は行わず、現行の設定構造だけを生成・検証する。ファイル直下の旧検索設定の扱いは保存済み設定の検証 [SPC-000127] に従う

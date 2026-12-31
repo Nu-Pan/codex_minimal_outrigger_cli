@@ -45,7 +45,7 @@ TUI process は対話型の Codex を起動し、端末の入出力を使用す�
 起動管理側は、TUI process の生成後はその終了を待つ。実際に会話を開いたか、入力可能になったか、終了時にどの会話を開いていたかという TUI の内部状態を監視・確認しない。管理する会話の識別は、TUI の固定 session ID [SPC-000083] に従う。
 
 - 検査済みの Codex session ID を明示して同じ会話を開く。初期 prompt は不在とし、過去の prompt、再構築した prompt、skeleton、空文字列、または再開を促す補助指示を送らない。prompt ファイルを捏造せず、prompt 用の stdin リダイレクトも行わない。
-- 再開パラメータは、元の workload の `agent_call_kind`、file access mode、および MCP の提供判断を維持する。保存された会話内の workload の規定を継続し、cmoc が規定を再送して新しい turn を開始する方式にしない。
+- 再開パラメータは、元の workload の `agent_call_kind` と file access mode を維持し、MCP はその workload の builder [DEC-000022] が指定するものを提供する。保存された会話内の workload の規定を継続し、cmoc が規定を再送して新しい turn を開始する方式にしない。
 
 対話 resume の具体的な argv 配列・入力経路を、未検証の Codex interface に基づいて固定しない。必要な検証は、TUI 実装前の外部契約の確認 [SPC-000085] に従う。内部の起動制御や設計理由を agent 向け prompt に追加しない。
 
@@ -53,7 +53,7 @@ TUI process は対話型の Codex を起動し、端末の入出力を使用す�
 
 共用するモデル設定値と、process ごとに準備する資源を区別する。起動管理側は、初回 exec、自動移行先の TUI、後日の公開 resume で、各 process 用の argv override、MCP の接続・capability・診断 context、および通知設定を準備する。終了済み process のものは再使用せず、初回失敗・取消・TUI 起動失敗でも作成済み資源を回収する。
 
-- 両 workload で feedback の報告と収集 [SPC-000032]、依頼の引き渡し用 MCP [SPC-000033]、文書検索 MCP [SPC-000034] を準備する。assist では同じ作業先の形式検証 MCP [SPC-000411] も毎回新しく接続する。
+- 両 workload で feedback の報告と収集 [SPC-000032] と依頼の引き渡し用 MCP [SPC-000033] を準備する。assist では同じ作業先の形式検証 MCP [SPC-000411] も毎回新しく接続する。
 - 通知の準備・終了処理は、通知の発火と Codex CLI の設定 [SPC-000530]、Windows 通知の送信処理 [SPC-000533] に従う。
 
 #### [SPC-000080] editor input handoff MCP の準備
@@ -61,10 +61,6 @@ TUI process は対話型の Codex を起動し、端末の入出力を使用す�
 汎用 TUI と assist の builder [DEC-000022] は、TUI 起動用の初回 exec と対話 resume の両方で MCP を有効にし、初回 exec の完全 prompt に handoff instruction を含める。
 
 接続と送信元情報の供給・記録・flush は、依頼の引き渡し用 MCP [SPC-000033] に従う。この準備を skeleton 構築の前提にはしない。送信元情報は、skeleton と入力確定後の完全 prompt のいずれの builder 引数にも含めず、転記用の情報を prompt へ注入しない。
-
-#### [SPC-000081] 文書検索 MCP の準備
-
-対話 resume では、検査済みの保存 cwd から導出した work-root と、今回の process に属する実行 ID・Codex call ID・サブコマンドログ保存先を使って接続を準備する。内部移行と公開 resume の ID の区別は TUI 起動・再開時の呼び出し ID [SPC-000075] に従う。検索索引の再利用と、終了済み process の接続・診断 context の再使用を混同しない。
 
 ### [SPC-000082] 会話の使用と排他
 

@@ -39,4 +39,4 @@ run が使用する branch、commit、および worktree の定義と命名は�
 - 実行ログの保存先はサブコマンドログファイル [SPC-000115]、session state の保存先は session の状態管理 [SPC-000293] を正本とする。
 - feedback observation と feedback state の保存先および lifecycle は、未加工の報告の保存 [SPC-000221] とリポジトリごとの feedback の状態 [SPC-000224] を正本とする。
 - run の join または abandon と feedback state の境界は、session のスキーマ設計 [SPC-000294] に従う。
-- 文書検索の配置、非公開化、および worktree 終了時の回収は、検索データの識別と保存先 [SPC-000154]、文書検索の排他・期限・終了 [SPC-000155] に従う。
+- run worktree の削除に伴って旧版の検索データ [SPC-000154] まで削除される場合は、worktree と branch の削除を保留し、対象パスと手動削除の手順を案内する。ほかの worktree や共有領域に保存物があるだけで run の後処理を止めない。
