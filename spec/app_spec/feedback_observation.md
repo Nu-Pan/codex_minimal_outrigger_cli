@@ -12,7 +12,9 @@
 
 ### [SPC-000209] 報告基準
 
-報告時と issue の処理時には、同じ `build_feedback_criteria` [DEC-000021] を使い、観測時点の根拠と作業範囲で判定する。realization の作業で仕様自体の問題を扱う場合の追加条件もこの定義に含む。仕様の具体化 [DEC-000082] や実装方法の選択 [DEC-000133] に裁量があるだけでは問題としない。
+新規報告と既存 issue の修正・再確認では、観測時点の根拠と作業範囲に共通の判定基準 [DEC-000021] を適用する。修正・再確認では、現在も問題が残っているかを別に判断する [DEC-000064]。仕様の具体化 [DEC-000082] や実装方法の選択 [DEC-000133] に裁量があるだけでは問題としない。
+
+realization の作業中に見つかった仕様自体の問題に限り、共通条件に加えて追加条件のいずれかを満たす必要がある。例えば、汎用 TUI で spec だけの変更を依頼された場合 [SPC-000501] は、指示文に追加条件があっても共通条件だけで判定する。エージェントの報告を再確認するときも、観測元の作業・段階と当時の権限 [SPC-000215] を申告された制約と照らし合わせる。
 
 参照切れや委任先の欠落で従うべき条件が分からない場合 [DEC-000088] は、観測元で確認した参照元、欠けた参照先、判断できない条件を根拠に含める。例えば spec から削除済みの決定へ参照が残っている場合には、参照元の項目と本文に書かれた ID を示す。検索の成功ゼロ件や権限による未確認だけで欠落と判定しない [DEC-000012]。
 
@@ -22,7 +24,13 @@
 
 ### [SPC-000210] prompt instruction
 
-報告を有効にした呼び出しでは判定基準と提出手順 [DEC-000021] を組み込む。既存 issue の修正では判定基準だけを組み込み、新たな報告を求めない [DEC-000072]。完全 prompt への配置はプロンプトの組み立て [DEC-000020] に従う。
+報告基準 [SPC-000209] の文面には、共通の指示文の委任先 [DEC-000021] である `reference/src/reference/prompt_builder/policy/feedback_reporting.py` の `build_feedback_criteria` を使う。作業ごとの builder [DEC-000022] に従い、次のように組み込む。
+
+- reporter を提供する場合は、同ファイルの `build_feedback_reporting_policy` で判定基準と提出手順を組み立て、基礎規定に置く。プロンプトを組み立てる `build_complete_prompt` [DEC-000020] から、`include_realization_feedback_criteria` の値を報告規定の引数 `include_realization_criteria` に渡す。
+    - apply の realization 追従、refactor、汎用 TUI、run・session join の競合解消では、共通条件と追加条件を示す。
+    - assist、apply の形式検証・修正と spec 同期、回復確認 probe では、共通条件だけを示す。
+- 既存 issue の修正・再確認 [SPC-000387] では、どの観測元にも対応できるよう、`build_feedback_criteria(include_realization_criteria=True)` の結果を作業固有の固定部分の先頭に置く。新規報告の手順は含めず、reporter も提供しない [DEC-000072]。
+- 同一性判定 [SPC-000384] と primary report の重要事項確認 [SPC-000106] には、observation の報告基準も提出手順も含めない。
 
 ### [SPC-000211] MCP interface
 
