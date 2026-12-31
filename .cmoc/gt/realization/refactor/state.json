@@ -65,9 +65,6 @@
   "reference/src/reference/mcp/decision_validation.py": {
     "last_investigated_at": null
   },
-  "reference/src/reference/mcp/document_search.py": {
-    "last_investigated_at": null
-  },
   "reference/src/reference/mcp/editor_input_handoff/body.py": {
     "last_investigated_at": null
   },
