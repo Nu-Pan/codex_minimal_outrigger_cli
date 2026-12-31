@@ -64,7 +64,9 @@ def cmoc_session_join_impl() -> None:
 
 def _cmoc_session_join_body(codex_exec: CodexExecCallable) -> TerminalResult:
     """準備前は session、取り込み確定後は home から同じ join を再開する。"""
+    # state の読み込みも検査に含め、取り込み済みと確認できたら再開条件へ切り替える。
     root, work = repo_root(), work_root()
+    update_primary_report_fields(session_join_preconditions="not_confirmed")
     branch = current_branch(work)
     pending = pending_session_join(root, work)
     source_branch = pending.context.source_branch if pending else branch
@@ -114,6 +116,7 @@ def _cmoc_session_join_body(codex_exec: CodexExecCallable) -> TerminalResult:
                 if not branch_exists(root, home):
                     raise CmocError("session home branch が存在しません。", [], home)
                 require_clean_worktree(work)
+                update_primary_report_fields(session_join_preconditions="completed")
                 # doctor の管理更新も共通の準備変更として記録し、失敗時に元へ戻す。
                 if record is None:
                     record = SessionJoinRecord(
@@ -140,7 +143,12 @@ def _cmoc_session_join_body(codex_exec: CodexExecCallable) -> TerminalResult:
                 )
             else:
                 # 取り込み済みの復旧で doctor・同期・merge を繰り返さない。
+                update_primary_report_fields(
+                    session_join_preconditions=None,
+                    session_recovery_preconditions="not_confirmed",
+                )
                 require_clean_worktree(work)
+                update_primary_report_fields(session_recovery_preconditions="completed")
                 if current_branch(work) != home:
                     run_git(["switch", "--no-guess", home], work)
             update_primary_report_fields(

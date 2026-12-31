@@ -48,6 +48,7 @@ def _cmoc_session_fork_body() -> TerminalResult:
     with session_fork_lock(root):
         from commons.runtime_session_join import require_no_pending_session_join
 
+        update_primary_report_fields(session_fork_preconditions="not_confirmed")
         require_no_pending_session_join(root, work)
         start_subcommand_step(2, "現在の local branch を取得", "get current branch")
         branch = current_branch(work)
@@ -77,7 +78,9 @@ def _cmoc_session_fork_body() -> TerminalResult:
             )
         start_subcommand_step(3, "現在の HEAD commit を取得", "get HEAD commit")
         start_commit = head_commit(work)
-        update_primary_report_fields(session_fork_commit=start_commit)
+        update_primary_report_fields(
+            session_fork_commit=start_commit, session_fork_preconditions="completed"
+        )
         start_subcommand_step(4, "session-id を生成", "generate session id")
         session_id = _new_session_id(root)
         session_branch = f"cmoc/session/{session_id}"

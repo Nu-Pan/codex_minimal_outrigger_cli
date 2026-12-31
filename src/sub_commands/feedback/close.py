@@ -81,10 +81,13 @@ def cmoc_feedback_close_impl(case_id: str | None, reason: str | None) -> None:
 def cmoc_feedback_close_parse_error_impl(arguments: list[str], detail: str) -> None:
     """CLI parser が拒否した close の入力も共通 invocation report に残す。"""
 
-    # 未受理の引数を対象案件への更新に使わない。
+    # 解析で止まった場合も、入力検査の結果を共通の報告経路に渡す。
     def failed_input() -> None:
+        # 未受理の引数を対象案件への更新に使わない。
         update_primary_report_fields(
-            rejected_arguments=arguments, publication_status="not_started"
+            rejected_arguments=arguments,
+            publication_status="not_started",
+            close_input_validation="failed",
         )
         raise CmocError(
             "feedback close の CLI 引数が不正です。",
@@ -117,6 +120,7 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
         or not isinstance(reason, str)
         or not reason.strip()
     ):
+        update_primary_report_fields(close_input_validation="failed")
         raise CmocError(
             "feedback close の案件 ID と非空の --reason が必要です。",
             [
@@ -125,6 +129,10 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
             "feedback close",
         )
     assert case_id is not None
+    # 入力の受理、案件の照合、publication の成否を別々に残す。
+    update_primary_report_fields(
+        close_input_validation="completed", close_preconditions="not_confirmed"
+    )
     with feedback_writer_lock(repository):
         fixed_update: dict[str, Any] | None = None
         cleanup_completed = False
@@ -152,6 +160,7 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
                         ],
                         str(close_work_path(repository)),
                     )
+                update_primary_report_fields(close_preconditions="completed")
                 path, state = complete_close(repository, work, state)
                 cleanup_completed = True
                 return _completed(
@@ -180,6 +189,7 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
                         ],
                         "feedback close",
                     )
+                update_primary_report_fields(close_preconditions="completed")
                 path = _already_closed_report(repository, state, history, event, reason)
                 return _completed(
                     state,
@@ -213,6 +223,7 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
                     ],
                     "feedback close",
                 )
+            update_primary_report_fields(close_preconditions="completed")
             fixed = _prepare_close(repository, state, target, reason)
             fixed_update = fixed
             write_immutable_json(close_work_path(repository), fixed)

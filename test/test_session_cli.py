@@ -228,6 +228,7 @@ def test_session_fork_and_abandon_update_branch_state_and_reports(
     assert f'session_branch: "{session_branch}"' in rendered_report
     assert f'home_branch: "{home_branch}"' in rendered_report
     assert 'session_state_after: "active"' in rendered_report
+    assert "session の開始条件: 完了" in report_section(rendered_report, "検証範囲")
 
     # 検証済みの session をそのまま破棄し、別 repository と fork の再準備を省く。
     # linked worktree の session 固有 commit と失敗時の rollback は専用ケースに残す。
@@ -253,6 +254,7 @@ def test_session_fork_and_abandon_update_branch_state_and_reports(
     assert f'session_branch: "{session_branch}"' in rendered_report
     assert f'home_branch: "{home_branch}"' in rendered_report
     assert 'session_state_after: "abandoned"' in rendered_report
+    assert "session の破棄条件: 完了" in report_section(rendered_report, "検証範囲")
 
 
 @pytest.fixture
@@ -408,6 +410,8 @@ def test_session_fork_rolls_back_when_state_save_fails(
     assert "session fork の作成に失敗しました。" in result.stderr
     assert "session_branch_exists: False" in result.stderr
     assert "session_state_file_exists: False" in result.stderr
+    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    assert "session の開始条件: 完了" in checks
 
 
 def test_session_fork_rollback_does_not_guess_remote_home_branch(
@@ -697,6 +701,9 @@ def test_session_abandon_report_keeps_known_state_on_dirty_precondition(
     assert f'abandoned_branch_start_commit: "{session_commit}"' in rendered_report
     assert 'session_state_before: "active"' in rendered_report
     assert "session_state_after: null" in rendered_report
+    assert "session の破棄条件: 成立を確認できません" in report_section(
+        rendered_report, "検証範囲"
+    )
 
 
 def test_session_abandon_does_not_guess_remote_home_branch_after_validation_race(
@@ -887,6 +894,9 @@ def test_session_completion_rejects_missing_state_fields(
     assert "session state file が不正です。" in result.stderr
     assert "必須 field" in result.stderr
     assert current_branch(root) == session_branch
+    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    target = "破棄" if command == "abandon" else "取り込み"
+    assert f"session の{target}条件: 成立を確認できません" in checks
 
 
 @pytest.fixture
@@ -1441,6 +1451,9 @@ def test_session_fork_and_join_repair_linked_worktree_before_failure_and_complet
     assert f'session_branch: "{session_branch}"' in rendered_report
     assert f'home_branch: "{home_branch}"' in rendered_report
     assert 'session_state_after: "joined"' in rendered_report
+    checks = report_section(rendered_report, "検証範囲")
+    assert "session の取り込み条件: 完了" in checks
+    assert "session の後処理の再開条件" not in checks
     assert "merge_commit:" in rendered_report
     assert "## 事前検証" in rendered_report
     assert "## branch 切替と merge" in rendered_report
@@ -1562,6 +1575,8 @@ def test_session_join_rejects_missing_home_branch_before_remote_guess(
     assert current_branch(root) == session_branch
     assert "session home branch が存在しません。" in result.stderr
     assert result.stdout == ""
+    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    assert "session の取り込み条件: 成立を確認できません" in checks
     assert (
         run_git(
             root,
@@ -1726,6 +1741,8 @@ def test_session_join_resumes_post_join_after_partial_completion(
     assert result.exit_code == 0, result.output
     assert session_preprocess == [root]
     checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    assert "session の後処理の再開条件: 完了" in checks
+    assert "session の取り込み条件" not in checks
     assert "準備済みの成果の一致を確認" in checks
     assert "doctor の検査" not in checks
     assert current_branch(root) == home

@@ -45,6 +45,7 @@ def _cmoc_session_abandon_body() -> TerminalResult:
     with session_fork_lock(repo):
         from commons.runtime_session_join import require_no_pending_session_join
 
+        update_primary_report_fields(session_abandon_preconditions="not_confirmed")
         require_no_pending_session_join(repo, work)
         branch = current_branch(work)
         update_primary_report_fields(
@@ -86,6 +87,7 @@ def _cmoc_session_abandon_body() -> TerminalResult:
                 ["session state file と git branch の状態を確認してください。"],
                 f"session_home_branch: {home}",
             )
+        update_primary_report_fields(session_abandon_preconditions="completed")
         start_subcommand_step(3, "session をクリーンアップ", "cleanup session")
         try:
             # {{work-root}}/spec/branch_model.md

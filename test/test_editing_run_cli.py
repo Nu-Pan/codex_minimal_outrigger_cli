@@ -828,6 +828,8 @@ def test_decision_apply_automatically_joins_changes_and_noop(
         assert metadata["cleanup"] == "completed"
         assert metadata["merge_status"] == ("merged" if index == 0 else "no_op")
         checks = report_section(report.read_text(), "検証範囲")
+        assert "編集 run の開始条件: 完了" in checks
+        assert "取り込みの事前条件: 完了" in checks
         assert "取り込み対象の差分検査: 完了" in checks
         for label in ("spec 同期", "realization 追従"):
             assert f"{label}に必要な確認・検証: 完了（エージェントの報告）" in checks
@@ -1095,6 +1097,8 @@ def test_run_abandon_requires_process_stop_confirmation(
 
     assert result.exit_code != 0
     assert "process 停止を確認できません" in result.output
+    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    assert "破棄条件の検査: 未完了" in checks
     assert _state(state_path)["run"]["state"] == "running"
     assert context.run_worktree.exists()
     assert run_git(root, "branch", "--list", context.run_branch).stdout.strip()
@@ -1341,7 +1345,9 @@ def test_run_abandon_preserves_resources_and_reports_stop_on_cleanup_retries(
         report_path = terminal_primary_report(result)
         assert report_path not in reports
         reports.add(report_path)
-        assert 'process_stop: "stopped"' in report_path.read_text(encoding="utf-8")
+        report = report_path.read_text(encoding="utf-8")
+        assert 'process_stop: "stopped"' in report
+        assert "破棄条件の検査: 完了" in report_section(report, "検証範囲")
 
 
 @pytest.mark.usefixtures("apply_after_preprocess")
@@ -2156,6 +2162,8 @@ def test_workload_start_failure_does_not_recover_existing_error_run(
 
     assert result.exit_code == 1, result.output
     assert "editing run を開始できる session state ではありません。" in result.output
+    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    assert "編集 run の開始条件: 成立を確認できません" in checks
     recover.assert_not_called()
     assert path.read_bytes() == state_before
     assert (worktree / "README.md").read_text() == "existing error run\n"
@@ -2439,6 +2447,9 @@ def test_run_join_rejects_incomplete_non_search_config_without_rewriting(
     assert run_git(root, "branch", "--list", context.run_branch).stdout.strip()
     assert config.is_file()
     assert "num_parallel" not in json.loads(config.read_text())
+    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    assert "取り込みの事前条件: 未完了" in checks
+    assert "取り込み対象の差分検査: 未実行" in checks
 
 
 def test_ready_session_reuses_root_queries_but_refreshes_conditions(
@@ -4282,9 +4293,9 @@ def test_join_rejects_abandon_after_noop_during_stop(ready_abandon_run, monkeypa
     monkeypatch.setattr(run_abandon_module, "_stop_joinable_run", import_while_stopping)
     result = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
     assert result.exit_code == 1 and "取り込み済み" in result.output
-    assert "cmoc run join" in report_section(
-        terminal_primary_report(result).read_text(), "次の操作"
-    )
+    report = terminal_primary_report(result).read_text()
+    assert "cmoc run join" in report_section(report, "次の操作")
+    assert "破棄条件の検査: 成立を確認できません" in report_section(report, "検証範囲")
     assert context.run_worktree.is_dir()
     assert _state(context.state_path)["run"]["branch"] == context.run_branch
 
@@ -5467,6 +5478,7 @@ def test_join_recovers_import_after_missing_receipt_and_partial_cleanup(
     assert joined.exit_code == 0, joined.output
     report = terminal_primary_report(joined).read_text()
     checks = report_section(report, "検証範囲")
+    assert "取り込みの事前条件: 以前の実行で完了" in checks
     assert "取り込み対象の差分検査: 以前の検査結果を使用" in checks
     assert "準備済みの成果の一致を確認" in checks
     metadata = report_metadata(report)

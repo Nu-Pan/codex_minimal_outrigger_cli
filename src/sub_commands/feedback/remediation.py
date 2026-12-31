@@ -131,6 +131,7 @@ def run_feedback_report() -> TerminalResult:
         # doctor の修復を完了してから clean を判定する。
         update_primary_report_fields(feedback_stage="doctor preprocess")
         doctor_preprocess_for_join(rollback_on_interruption=True)
+        update_primary_report_fields(feedback_preconditions="not_confirmed")
         branch = current_branch(session_worktree)
         update_primary_report_fields(session_branch=branch)
         if not branch.startswith("cmoc/session/"):
@@ -144,6 +145,7 @@ def run_feedback_report() -> TerminalResult:
             from commons.runtime_feedback_close_state import require_no_pending_close
 
             require_no_pending_close(repository)
+            update_primary_report_fields(feedback_preconditions="completed")
             recovered = recover_finalization(repository, branch)
             if recovered is not None:
                 return recovered
@@ -197,6 +199,7 @@ def run_feedback_report() -> TerminalResult:
                         _recover_join(context, manifest)
                     result = _publish(context, manifest, manifest_path, state)
                     return finish_feedback_run(context, manifest, result)
+            update_primary_report_fields(run_start_preconditions="not_confirmed")
             require_clean_worktree(session_worktree)
             if session.run.state != "ready":
                 raise _failure(
@@ -216,6 +219,8 @@ def run_feedback_report() -> TerminalResult:
             # 自動 join に必要な doctor の機械更新を seal 前に確定する。
             warnings: list[str] = []
             validate_run_join(context)
+            # 封印後の再検査まで終えた場合だけ、取り込み対象の検査を完了とする。
+            update_primary_report_fields(join_diff_validation="preliminary")
             check_recovery_interruption()
             with (
                 primary_report_finalization_lock(repository, context.session_id),
@@ -230,6 +235,7 @@ def run_feedback_report() -> TerminalResult:
                 _update_progress(context, manifest, "joinable")
                 record = join_record(context)
                 # merge 時点にも doctor を実行し、開始時の成功で代用しない。
+                update_primary_report_fields(join_preconditions="incomplete")
                 doctor_preprocess_for_join()
                 update_primary_report_fields(
                     feedback_stage="join preconditions", join_status="started"

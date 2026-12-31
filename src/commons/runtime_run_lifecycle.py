@@ -41,6 +41,7 @@ from .runtime_paths import (
     repo_root,
     work_root,
 )
+from .runtime_primary_report import update_primary_report_fields
 from .runtime_run import (
     delete_run_process_id,
     expected_run_worktree,
@@ -142,6 +143,8 @@ def session_run_was_ready() -> bool:
 
 def start_editing_run(kind: str) -> EditingRunContext:
     """session HEAD から isolated run branch/worktree を作り state を公開する。"""
+    # lock 内の再検査までを、run 作成の成否とは別に記録する。
+    update_primary_report_fields(run_start_preconditions="not_confirmed")
     (
         repository,
         session_worktree,
@@ -174,6 +177,7 @@ def start_editing_run(kind: str) -> EditingRunContext:
             )
         require_clean_worktree(session_worktree)
         fork_commit = head_commit(session_worktree)
+        update_primary_report_fields(run_start_preconditions="completed")
         run_branch, run_worktree = new_run_target(repository, session_id)
         published_context = EditingRunContext(
             repo=repository,

@@ -259,6 +259,24 @@ def test_changed_basis_after_publication_failure_discards_only_staged_artifacts(
     assert calls == ["repair"]
 
 
+def test_feedback_seal_failure_reports_only_preliminary_diff_check(
+    feedback_publication_session, monkeypatch
+):
+    """封印前の検査を、取り込み直前の再検査と区別する。"""
+
+    # 差分検査とエラー報告は実際の処理を通す。
+    def fail_seal(*_args):
+        # 最初の検査が済んだ直後、join の準備に入る前に停止する。
+        raise OSError("seal failed")
+
+    monkeypatch.setattr(remediation, "_seal", fail_seal)
+    result = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
+    assert result.exit_code == 1, result.output
+    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    assert "取り込み対象の差分検査: 封印前の検査のみ完了" in checks
+    assert "取り込み対象の差分検査: 完了" not in checks
+
+
 def test_unexpected_feedback_diff_keeps_run_and_limits_recovery_guidance(
     feedback_publication_session, monkeypatch
 ):

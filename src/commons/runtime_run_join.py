@@ -369,6 +369,7 @@ def join_editing_run(
 ) -> TerminalResult:
     """自動・明示 join の検査、取り込み、結果保存、state と資源回収を行う。"""
     # 本命作業の成功と join の成功を分け、同じ run の失敗だけを回収する。
+    update_primary_report_fields(join_preconditions="not_confirmed")
     original = (
         context
         or resolve_active_run({"joinable", "error"}, allow_missing_run_worktree=True)[0]
@@ -386,7 +387,7 @@ def join_editing_run(
     report: Path | None = None
     details: dict[str, object] = {
         "join_status": "started",
-        "join_preconditions": "not_run",
+        "join_preconditions": "incomplete",
         "join_diff_validation": "not_run",
         "merge_status": "not_run",
         "run_join_commit": None,
@@ -524,7 +525,10 @@ def join_editing_run(
             if not recovered_import:
                 require_clean_worktree(active.session_worktree)
                 require_clean_worktree(active.run_worktree)
-            details["join_preconditions"] = "completed"
+            # 後処理だけの復旧では、削除済みの run に取り込み前の条件を課さない。
+            details["join_preconditions"] = (
+                "previously_completed" if recovered_import else "completed"
+            )
             phase = "join diff validation"
             if not recovered_import:
                 record.target_head = head_commit(active.session_worktree)
