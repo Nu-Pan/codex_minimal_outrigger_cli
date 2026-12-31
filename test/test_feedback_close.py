@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from _cli_support import runner, seed_search_config, terminal_primary_report
+from _cli_support import runner, seed_config, terminal_primary_report
 from _git_support import (
     RUN_BRANCH,
     SESSION_BRANCH,
@@ -109,7 +109,7 @@ def reported_case(ready_content_session, monkeypatch):
 def close_repository(committed_repository, nonpersistent_feedback_ids, monkeypatch):
     # close 固有の検査には session を作らず、report を実行するケースだけで準備する。
     # report から close への結合と入力消費は reported_case の検査に残す。
-    # doctor 内部の修復・索引同期は専用 test と reported_case で検証する。
+    # doctor 内部の修復は専用 test と reported_case で検証する。
     # close が前処理の失敗を越えて更新しないことは、この file の失敗 test に残す。
     monkeypatch.setattr(close_module, "run_doctor_preprocess", lambda _root: None)
     # 同期の順序・失敗・再保存は test_feedback_store.py、close と実同期の結合は
@@ -121,7 +121,7 @@ def close_repository(committed_repository, nonpersistent_feedback_ids, monkeypat
     root = committed_repository
     (root / "README.md").write_text("# repo\n")
     monkeypatch.chdir(root)
-    seed_search_config(root)
+    seed_config(root)
     monkeypatch.setattr(
         report_module,
         "run_codex_exec",
@@ -559,7 +559,7 @@ def test_close_input_failures_save_invocation_reports(open_case, monkeypatch):
     # 入力は有効でも案件が見つからない場合を、入力自体の拒否と区別する。
     unknown_case = ["fbc_zzzzzz_2026-10-08_00-00", "--reason", "external fix"]
     root, _ = open_case
-    # CLI 解析エラーは共通 wrapper の doctor を通る。修復・索引同期の
+    # CLI 解析エラーは共通 wrapper の doctor を通る。修復の
     # 検査は reported_case と test_doctor_cli.py に残す。
     monkeypatch.setattr(runtime_cli, "run_doctor_preprocess", lambda _root: None)
     before = feedback_state.load_active_state(root)

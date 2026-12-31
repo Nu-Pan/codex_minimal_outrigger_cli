@@ -62,7 +62,6 @@ def quota_control_root(
             prompt="quota probe",
             structured_output_schema_path=None,
             agent_call_cwd=base.agent_call_cwd,
-            enable_document_search_mcp=False,
         )
 
     monkeypatch.setattr(
@@ -168,6 +167,10 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
     )
 
     assert len(call_records) == 3
+    for call in call_records:
+        servers = codex_override_config(call["argv"])["mcp_servers"]
+        assert "cmoc_document_search" not in servers
+        assert servers["cmoc_feedback"]["enabled"]
     argv_calls = [record["argv"][1:] for record in call_records]
     assert all(args.count("--no-daemon") == 1 for args in argv_calls)
     assert argv_calls[0][-1] == "-"
@@ -424,7 +427,6 @@ def test_quota_probe_uses_canonical_complete_prompt(
     assert "non-goals" not in objective
     assert "completion criteria" not in objective
     assert probe.structured_output_schema_path is None
-    assert probe.enable_document_search_mcp is False
     assert probe.agent_call_cwd == base.agent_call_cwd
 
 

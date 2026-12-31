@@ -29,7 +29,7 @@ from unittest.mock import Mock
 import pytest
 from _cli_support import (
     runner,
-    seed_search_config,
+    seed_config,
     terminal_primary_report,
 )
 from _codex_support import script_codex_calls, setup_codex_home
@@ -104,7 +104,7 @@ def _seed_session_management_files(root: Path) -> None:
     # tracked 管理物も揃え、前処理の修復 commit で検査対象の HEAD を進めない。
     # 履歴の準備はこの seed commit だけで足りるため、呼出元では未 commit の root を使う。
     (root / ".gitignore").write_text("/.cmoc/gu/\n")
-    seed_search_config(root)
+    seed_config(root)
     agents = root / ".agents"
     agents.mkdir()
     (agents / ".gitkeep").touch()
@@ -191,7 +191,7 @@ def test_session_fork_and_abandon_update_branch_state_and_reports(
     root = committed_repository
     monkeypatch.chdir(root)
     home_branch = current_branch(root)
-    seed_search_config(root)
+    seed_config(root)
 
     result = runner.invoke(app, ["session", "fork"], catch_exceptions=False)
 
@@ -572,9 +572,6 @@ def test_session_fork_rejects_corrupt_state_without_active_session_message(
     assert current_branch(root) == home_branch
 
 
-# 索引同期は通常 worktree の fork→abandon と test_doctor_cli.py に残す。
-# linked ケースでは管理物修復と session lifecycle を検査し、未参照の索引は作らない。
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_session_abandon_repairs_linked_worktree_before_failure_and_completion(
     cli_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1038,7 +1035,6 @@ def session_conflict_parameter(
         prompt="conflict resolution",
         structured_output_schema_path=None,
         agent_call_cwd=session_conflict_repository[0],
-        enable_document_search_mcp=True,
     )
     builder = Mock(return_value=parameter)
     monkeypatch.setattr(
@@ -1363,7 +1359,6 @@ def test_session_join_checks_staged_merge(tmp_path: Path) -> None:
     assert not merge_validation.check_staged_merge(tmp_path)
 
 
-@pytest.mark.usefixtures("doctor_without_index_sync")
 def test_session_fork_and_join_repair_linked_worktree_before_failure_and_completion(
     cli_repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2060,7 +2055,7 @@ def test_session_join_modify_delete_without_markers(
     root, home = session_completion_repository
     monkeypatch.chdir(root)
     setup_codex_home(tmp_path, monkeypatch)
-    seed_search_config(root)
+    seed_config(root)
     write_refactor_state(root, {})
     readme = root / "README.md"
     readme.unlink()

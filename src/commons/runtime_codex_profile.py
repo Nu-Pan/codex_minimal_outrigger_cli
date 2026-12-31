@@ -23,7 +23,7 @@ import time
 import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 from types import FrameType
@@ -33,18 +33,15 @@ from reference.mcp.decision_validation import (
     VALIDATION_MCP_SERVER,
     VALIDATION_TOOL_NAME,
 )
-from reference.mcp.document_search import SEARCH_MCP_SERVER, SEARCH_TOOL_NAME
 from reference.mcp.feedback.remediation import REMEDIATION_MCP_SERVER, RemediationTool
 
 from basic.acp import AgentCallParameter, FileAccessMode
-from basic.path_model import AgentCallPathContext
 from config.cmoc_config import CmocConfig, JsonTomlValue
 
 from .runtime_codex_logging import format_codex_call_error
 from .runtime_codex_recovery import CodexOutcome
 from .runtime_config import validate_json_toml_value
 from .runtime_content import write_hashed_file
-from .runtime_document_search_observation import mcp_tool_timeout_seconds
 from .runtime_editor_input_handoff_protocol import (
     EDITOR_INPUT_REPOSITORY_ENV,
     EDITOR_INPUT_SOURCE_ENV,
@@ -57,7 +54,6 @@ from .runtime_feedback_protocol import (
 )
 from .runtime_feedback_remediation_mcp import REMEDIATION_CONNECTION_ENV
 from .runtime_json_schema import reject_non_json_constant
-from .runtime_logging import SubcommandLogger, current_subcommand_logger
 from .runtime_paths import schema_store_dir
 
 RUN_PROCESS_TRACKING_ENV = "CMOC_RUN_PROCESS_ID_PATH"
@@ -806,73 +802,6 @@ def _editor_input_handoff_mcp_override_args(enabled: bool) -> list[str]:
     return args
 
 
-def document_search_mcp_override_args(
-    parameter: AgentCallParameter,
-    config: CmocConfig,
-    *,
-    path_context: AgentCallPathContext | None = None,
-    codex_call_id: str | None = None,
-    logger: SubcommandLogger | None = None,
-) -> list[str]:
-    """同名の外部設定を遮断し、call 固定の検索接続だけを注入する。"""
-    if not parameter.enable_document_search_mcp:
-        server: dict[str, JsonTomlValue] = {
-            "command": sys.executable,
-            "args": ["-m", "commons.runtime_document_search_mcp", "{}"],
-            "enabled": False,
-            "required": False,
-            "enabled_tools": [],
-            "disabled_tools": [SEARCH_TOOL_NAME],
-        }
-    else:
-        # runtime が確定した context を使い、単独の argv 構築時だけ root を導出する。
-        context = path_context or AgentCallPathContext(parameter.agent_call_cwd)
-        search_config = config.document_search
-        caller = logger or current_subcommand_logger()
-        log_context = (
-            {
-                "path": str(caller.path.resolve()),
-                "command": caller.command,
-                "execution_id": caller.execution_id,
-                "codex_call_id": codex_call_id,
-            }
-            if caller is not None and codex_call_id is not None
-            else None
-        )
-        server = {
-            "command": sys.executable,
-            "args": [
-                "-m",
-                "commons.runtime_document_search_mcp",
-                json.dumps(
-                    {
-                        "work_root": str(context.work_root),
-                        "config": asdict(search_config) if search_config else None,
-                        "log_context": log_context,
-                    },
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                ),
-            ],
-            "cwd": str(context.work_root),
-            "env": {"PYTHONPATH": _mcp_python_path()},
-            "enabled": True,
-            "required": True,
-            "enabled_tools": [SEARCH_TOOL_NAME],
-            "disabled_tools": [],
-            "default_tools_approval_mode": "approve",
-            "tools": {SEARCH_TOOL_NAME: {"approval_mode": "approve"}},
-        }
-        if search_config is not None:
-            server["startup_timeout_sec"] = search_config.startup_timeout_seconds
-            # 0.159.2 は接続設定の期限を call_tool へ渡し、要求側の期限があれば短い方を使う。
-            # https://github.com/openai/codex/blob/ff6aec96948b70d94983af2641a6b67c94faeff5/codex-rs/codex-mcp/src/connection_manager.rs#L1014-L1028
-            # 実際の待機は同版 rmcp-client の active_time_timeout で計測する。
-            # https://github.com/openai/codex/blob/ff6aec96948b70d94983af2641a6b67c94faeff5/codex-rs/rmcp-client/src/rmcp_client.rs#L1470-L1492
-            server["tool_timeout_sec"] = mcp_tool_timeout_seconds(search_config)
-    return _config_override(f"mcp_servers.{SEARCH_MCP_SERVER}", _toml_value(server))
-
-
 def _mcp_python_path() -> str:
     # 開発中は同じ checkout、配布後は同じ installation のみを優先する。
     src = Path(__file__).resolve().parents[1]
@@ -934,9 +863,7 @@ def build_codex_override_args(
     parameter: AgentCallParameter,
     config: CmocConfig,
     *,
-    path_context: AgentCallPathContext | None = None,
     notification_command: Sequence[str] | None = None,
-    include_document_search: bool = True,
     validation_record_path: Path | None = None,
 ) -> list[str]:
     """agent call の直接設定を sandbox と config argv にする。"""
@@ -977,13 +904,6 @@ def build_codex_override_args(
             parameter.enable_editor_input_handoff_mcp
         ),
     ]
-    # call 固有の検索 context を後で付ける runtime では、汎用設定を重ねない。
-    if include_document_search:
-        args.extend(
-            document_search_mcp_override_args(
-                parameter, config, path_context=path_context
-            )
-        )
     args.extend(_model_provider_override_args(call_config.model_provider, config))
     return args
 
@@ -1023,9 +943,7 @@ def prepare_codex_override_args(
     parameter: AgentCallParameter,
     config: CmocConfig | None = None,
     *,
-    path_context: AgentCallPathContext | None = None,
     notification_command: Sequence[str] | None = None,
-    include_document_search: bool = True,
     validation_record_path: Path | None = None,
 ) -> list[str]:
     """CmocConfig と任意の invocation-local callback から Codex argv を返す。"""
@@ -1033,9 +951,7 @@ def prepare_codex_override_args(
     return build_codex_override_args(
         parameter,
         resolved_config,
-        path_context=path_context,
         notification_command=notification_command,
-        include_document_search=include_document_search,
         validation_record_path=validation_record_path,
     )
 
@@ -1075,7 +991,6 @@ def _verify_mcp_server(
     if argv[:1] != ["codex"]:
         return
     label = {
-        SEARCH_MCP_SERVER: "文書検索",
         VALIDATION_MCP_SERVER: "decision 検証",
         REMEDIATION_MCP_SERVER: "feedback 修正",
     }[server_name]
@@ -1167,7 +1082,6 @@ def run_codex_subprocess(
         raise KeyboardInterrupt
     try:
         for server_name in (
-            SEARCH_MCP_SERVER,
             VALIDATION_MCP_SERVER,
             REMEDIATION_MCP_SERVER,
         ):

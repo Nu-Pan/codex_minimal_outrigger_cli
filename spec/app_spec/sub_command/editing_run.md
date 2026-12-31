@@ -67,8 +67,6 @@ workload は、write 権限を持つ最初の本命 agent call の開始前に�
 - 続行不能な失敗では、成立済みの run を `error` にする。失敗した単位を確定せず、先に確定した成果を保つ。書き込み得るプロセスの停止と変更の帰属を確認して、その単位の未確定差分だけを戻す。安全に戻せなければ作業先を保ち、取り込みを止める。
 - editing run と feedback data の境界は、既存の作業と feedback の境界 [SPC-000203] と session のスキーマ設計 [SPC-000294] を正本とする。
 
-各 workload と join の call に提供する文書検索は、文書検索 MCP [SPC-000034] に従う。検索の管理物は、検索データの識別と保存先 [SPC-000154] に従って成果差分から分離し、cleanup 時は同節の回収責務を適用する。
-
 ## [SPC-000344] 正常終了時の自動 join
 
 run を作る workload は、個別仕様に従って本命処理の成果を確定した後、`run.state=joinable` にして、同じ invocation 内で自動 join する。正常系として定義されたユーザー中断では、子 process の停止と未確定処理単位の整合化を終えてから、この境界へ進む。本命処理の続行不能な失敗では自動 join しない。
@@ -199,7 +197,7 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 次の条件をすべて確認できた場合だけ、`{{cmoc-run-branch}}` と `{{cmoc-run-worktree}}` を削除してよい。
 
 - `run.state` が `ready` である。
-- 残存資源の帰属 [SPC-000290] を確認できる。
+- 残存資源の帰属 [SPC-000290] を確認でき、旧版の保存物の保護 [SPC-000291] を満たす。
 - 取り込み成立を確認でき、記録された準備完了 run HEAD が `{{cmoc-session-branch}}` から到達可能である。残存する run branch・worktree はその成果を指し、新しい未確定差分を持たない。
 - 必要な後処理の結果と report が保存済みであり、隔離資源を削除しても取り込みと未完了処理を判別できる復旧情報が保持される。
 
@@ -228,7 +226,7 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 - session branch、その commit、session home branch、保存済み report、session state file 自体を破棄してはいけない。
 - `run.state` が `running` の場合は対象を照合して対応する process を停止し、停止を確認してから cleanup する [SPC-000506]。停止失敗後の run も、`error` であることを理由に停止確認を省略しない。realization refactor 固有の停止確認は、refactor のエラー処理 [SPC-000447] に従う。
 - 停止確認後、破棄に入る前に、対象が同じ run で未取り込みのままであること [DEC-000042] と破棄の事前条件 [SPC-000360] を再確認する。途中で自動 join に移った場合は破棄しない。
-- 削除対象の外から、対象を再確認して run worktree、run branch の順で取り除く。未 merge の成果や対象 run の未確定差分は破棄してよい。
+- 削除対象の外から、対象を再確認して run worktree、run branch の順で取り除く。未 merge の成果や対象 run の未確定差分は破棄してよい。旧版の保存物の保護 [SPC-000291] で削除を保留した場合は cleanup 未完了として扱う。
 - cleanup 後に `run.state` を `ready` にして active run 情報を初期化する。
 - 破棄作業そのものに agent call を使わない。primary report の重要事項確認 [SPC-000104] は共通規則に従う。
 - 対象 run の資源がすでに削除済みと確認できた場合は warning を記録し、再作成せずに残りの cleanup を進めてよい。帰属を確認できない資源は削除しない [SPC-000290]。cleanup または `ready` への初期化に失敗したらエラー終了し、復旧に必要な記録を残す。

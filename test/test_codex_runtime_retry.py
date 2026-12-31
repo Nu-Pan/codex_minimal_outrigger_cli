@@ -15,7 +15,6 @@ from _codex_support import (
 )
 from _git_support import init_repo, run_git
 from _request_builder_support import reference_schema_path
-from reference.other.cmoc_config import DocumentSearchConfig
 from reference.request_builder.common.quota_probe import PROBE_RESPONSE
 
 import cmoc_runtime
@@ -39,7 +38,6 @@ def failure_control_root(
     root = tmp_path / "repo"
     root.mkdir()
     setup_codex_home(tmp_path, monkeypatch)
-    stub_codex_overrides(monkeypatch)
     # cwd・linked worktree の解決は test_codex_runtime_paths.py、
     # probe の実結合は quota_retry に残す。
     # 成果物の差分取得・復元を検査するケースは実 Git の cli_repository を使う。
@@ -106,7 +104,6 @@ def test_run_codex_exec_corrects_schema_output_in_same_session(
         "prompt",
         schema,
         root,
-        enable_document_search_mcp=True,
     )
     logger = SubcommandLogger(root, "test")
 
@@ -114,7 +111,7 @@ def test_run_codex_exec_corrects_schema_output_in_same_session(
         parameter,
         root=root,
         transient_poll_interval_sec=0,
-        config=CmocConfig(document_search=DocumentSearchConfig()),
+        config=CmocConfig(),
         subcommand_logger=logger,
     )
 
@@ -131,22 +128,9 @@ def test_run_codex_exec_corrects_schema_output_in_same_session(
     assert len({log["agent_call_id"] for log in call_logs}) == 1
     assert len({log["codex_call_id"] for log in call_logs}) == 2
     for call in call_logs:
-        server = codex_override_config(call["argv"])["mcp_servers"][
-            "cmoc_document_search"
-        ]
-        context = json.loads(server["args"][-1])
-        assert context["log_context"] == {
-            "path": str(logger.path.resolve()),
-            "command": logger.command,
-            "execution_id": logger.execution_id,
-            "codex_call_id": call["codex_call_id"],
-        }
-        assert context["work_root"] == str(root)
-        assert server["cwd"] == str(root)
-        tuning = DocumentSearchConfig()
-        assert server["tool_timeout_sec"] > (
-            tuning.search_request_timeout_seconds + tuning.shutdown_grace_seconds
-        )
+        servers = codex_override_config(call["argv"])["mcp_servers"]
+        assert "cmoc_document_search" not in servers
+        assert servers["cmoc_feedback"]["enabled"]
     assert [Path(log["output_path"]).read_text() for log in call_logs] == [
         '{"bad": "自分の引用です。"}',
         '{"ok": true}',
@@ -699,6 +683,9 @@ def test_run_codex_exec_logs_capacity_recovery_calls(
     prompts = []
 
     def fake_run(argv, **kwargs):
+        servers = codex_override_config(argv)["mcp_servers"]
+        assert "cmoc_document_search" not in servers
+        assert servers["cmoc_feedback"]["enabled"]
         prompts.append(kwargs["stdin"].read())
         if len(prompts) == 1:
             return subprocess.CompletedProcess(

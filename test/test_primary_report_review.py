@@ -145,7 +145,8 @@ def test_review_accepts_schema_results_and_preserves_frozen_full_input(
     assert "resume" not in calls[0]["argv"]
     assert "--output-schema" in calls[0]["argv"]
     overrides = codex_override_config(calls[0]["argv"])
-    for server in ("cmoc_feedback", "cmoc_document_search", "cmoc_editor_input"):
+    assert "cmoc_document_search" not in overrides["mcp_servers"]
+    for server in ("cmoc_feedback", "cmoc_editor_input"):
         assert overrides["mcp_servers"][server]["enabled"] is False
         assert overrides["mcp_servers"][server]["command"]
         assert overrides["mcp_servers"][server]["enabled_tools"] == []
@@ -416,7 +417,7 @@ def test_review_process_start_failure_is_incomplete(review_runtime, monkeypatch)
     parameter = parameter_builder(
         mechanical_report_path=root / "input.md", agent_call_cwd=root
     )
-    context = profile_module.AgentCallPathContext(root)
+    context = exec_module.AgentCallPathContext(root)
     monkeypatch.setattr(profile_module.subprocess, "Popen", denied)
     monkeypatch.setattr(
         review_module,

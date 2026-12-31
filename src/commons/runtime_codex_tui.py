@@ -21,7 +21,6 @@ from .runtime_codex_exec import TUI_REQUEST_BUILDERS, run_codex_exec
 from .runtime_codex_logging import format_codex_call_error
 from .runtime_codex_profile import (
     codex_subprocess_env,
-    document_search_mcp_override_args,
     inspect_codex_call,
     prepare_codex_override_args,
     reserve_validation_record,
@@ -218,9 +217,7 @@ def _run_codex_tui_process(
                 overrides = prepare_codex_override_args(
                     parameter,
                     config,
-                    path_context=paths,
                     notification_command=callback.command,
-                    include_document_search=False,
                     validation_record_path=validation_record,
                 )
         except Exception:
@@ -230,19 +227,8 @@ def _run_codex_tui_process(
             overrides = prepare_codex_override_args(
                 parameter,
                 config,
-                path_context=paths,
-                include_document_search=False,
                 validation_record_path=validation_record,
             )
-        overrides.extend(
-            document_search_mcp_override_args(
-                parameter,
-                config,
-                path_context=paths,
-                codex_call_id=codex_call_id,
-                logger=logger,
-            )
-        )
         # 0.180.0 は今回の override と指定 ID を使い、ID が見つからなければ終了する。
         # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/cli/src/main.rs#L2727-L2755
         # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/tui/src/lib.rs#L1801-L1829

@@ -178,7 +178,7 @@ MCP tool によるファイルの読み取りと書き込みには、agent の f
 - ユーザーやプロジェクトが追加した第三者の MCP tool の読み書き先を cmoc は検査・制限しない。第三者の tool による制限の迂回の検査・防止は cmoc の責任範囲外とする。
 - tool の利用によって agent が直接読み書きできる範囲を広げない。ほかの policy、各機能の利用条件、workload の目的と作業範囲は引き続き適用する。
 
-Structured Output の受け取り側による保存・更新と、cmoc 自身のログ保存、report 保存、索引同期などの管理処理にも agent の file access policy を適用しない。各機能が定める出力契約と受理条件に従う。Structured Output 自体がファイルを書き込むわけではない。
+Structured Output の受け取り側による保存・更新と、cmoc 自身のログ保存、report 保存などの管理処理にも agent の file access policy を適用しない。各機能が定める出力契約と受理条件に従う。Structured Output 自体がファイルを書き込むわけではない。
 
 `{{work-root}}/.cmoc` は cmoc の管理領域とする。agent から必要な更新を依頼する場合は、各機能が提供する MCP を使用する。cmoc 自身の管理処理を MCP 経由へ変更する必要はない。
 
@@ -297,14 +297,14 @@ prompt literal には cmoc 自身の仕様を定義する文を含めない。�
 
 初期入力を伴う呼び出しでは、`AgentCallParameter.prompt` に完全 prompt 本文を設定する。cmoc は、builder が生成して確定した値を変更せず、初回 Codex call に渡す。realization implementation は、prompt 本文に独自の指示、注意書き、説明、整形、要約、補完、翻訳、補助文脈、モデル・reasoning effort 情報、その他の意味変更を加えてはならない。
 
-作業ごとの builder [DEC-000022] は、共通の組み立てと Markdown 表現 [DEC-000020] に従い、`build_complete_prompt` で各部分を統合し、`render_sd_node_as_markdown` で Markdown に変換する。`include_*` の各引数は対応する規定の文面を独立に選択する。`enable_document_search_mcp` と `enable_feedback_reporting` には、それぞれ文書検索 MCP と feedback reporter の提供状態を渡す。
+作業ごとの builder [DEC-000022] は、共通の組み立てと Markdown 表現 [DEC-000020] に従い、`build_complete_prompt` で各部分を統合し、`render_sd_node_as_markdown` で Markdown に変換する。`include_*` の各引数は対応する規定の文面を独立に選択する。`enable_feedback_reporting` には feedback reporter の提供状態を渡す。
 
 各 root、作業固有の追加分 `additional_placeholders`、各規定のプレースホルダ定義は、共通の型 `PlaceholderMap` [DEC-000020] で受け渡す。同名の定義は置換値の文字列表現が一致する場合だけ統合し、異なれば起動前に止める。
 
 作業先と入力を組み込んだ最終 prompt で、次の順序と参照先を確認する。
 
 1. 先頭に依頼を示す `objective` [SPC-000027] があり、「この依頼に適用する規定」から、その依頼と直後の基礎規定 `fundamental_policy` の両方を参照できる。
-2. 基礎規定の順序は、feedback の報告 [SPC-000210]、依頼の引き渡し [SPC-000033]、ファイルアクセス制限 [SPC-000020]、作業の基本規定、検索と原文の確認 [SPC-000150]、文書の分類・読み方・参照形式 [SPC-000650] とする。ファイルアクセス制限と作業の基本規定は必ず含め、ほかは選択したものだけを置く。
+2. 基礎規定の順序は、feedback の報告 [SPC-000210]、依頼の引き渡し [SPC-000033]、ファイルアクセス制限 [SPC-000020]、作業の基本規定、文書の探索・分類・読み方・参照形式 [SPC-000650] とする。ファイルアクセス制限と作業の基本規定は必ず含め、ほかは選択したものだけを置く。
 3. 基礎規定の後には、参照整合性、spec、realization の各 policy のうち選択したものだけがこの順に並ぶ。
 4. 規定の後には、指定があれば作業固有の固定部分 `static_sections`、実行時入力 `dynamic_sections` がこの順に続く。冒頭では依頼本文や比較対象などの変動する入力を参照で示し、固定部分に値を埋め込まない。
 5. 統合したプレースホルダ定義は末尾にまとめる。
@@ -316,10 +316,11 @@ prompt の確定前後に行う処理は、次のように区別する。
 
 プロンプト本文を argv に載せてはならない。argv に載せてよいのは、フラグ、モデル名、設定上書き値、Codex session ID、短い固定文字列、短いファイルパスのみとする。
 
-### [SPC-000650] 文書の分類・読み方・参照に関する指示
+### [SPC-000650] 文書の探索・分類・読み方・参照に関する指示
 
-調査に必要な説明と成果物に求める書式を分けて、共通の文面 [DEC-000021] を選ぶ。`build_complete_prompt` [DEC-000020] は、次の 4 種類のうち選択したものだけを、この順に基礎規定の末尾に置く。
+調査に必要な説明と成果物に求める書式を分けて、共通の文面 [DEC-000021] を選ぶ。`build_complete_prompt` [DEC-000020] は、次の 5 種類のうち選択したものだけを、この順に基礎規定の末尾に置く。
 
+- **検索と原文の確認**（`include_routing_policy`）は、関連箇所の探し方と原文の確認方法 [SPC-000150] を伝える。
 - **分類**（`include_cmoc_basic_instruction`）は、本文を読む前にファイル種別と作業先からの相対パスで四区分を判別するために使う。分類結果 [SPC-000275] は読み書きの許可を意味しない。
 - **文書の読み方**（`include_document_reading_policy`）は、人間の要求とエージェントが補った仕様の区別 [SPC-000265]、委任の範囲 [SPC-000267]、見出し・ID・参照の読み方 [DEC-000001] を伝える。読めない原文や特定できない参照先を推測で補わず、確認した事実と判断できない点を分ける。
 - **回答・成果物の参照形式**（`include_reference_policy`）は、出典の示し方と、ID を使えない場合や問題箇所を一意に示せない場合の報告用の例外を伝える。例外は同じ規定の書式に限る [SPC-000029]。
@@ -329,15 +330,15 @@ prompt の確定前後に行う処理は、次のように区別する。
 
 作業ごとの builder [DEC-000022] が選んだ組み合わせを、初期 prompt で次のように確認する。○ はその共通規定を含み、― は含まないことを示す。規定の有無で依頼の範囲や編集権限 [DEC-000006] を変えない。
 
-| 作業 | 分類 | 文書の読み方 | 回答・成果物の参照形式 | decision・spec に残す参照 | 参照整合性 |
-|---|---|---|---|---|---|
-| apply の形式検証・修正 [DEC-000003] | ○ | ― | ― | ― | ― |
-| feedback の同一性判定 [SPC-000384] | ○ | ○ | ― | ― | ― |
-| assist の相談・編集 [SPC-000329]、apply の spec 同期 [SPC-000315] | ○ | ○ | ○ | ○ | ○ |
-| apply の realization 追従 [SPC-000315] | ○ | ○ | ○ | ― | ○ |
-| refactor の調査・改善 [SPC-000429] | ○ | ○ | ○ | ― | ― |
-| 汎用 TUI [SPC-000501]、両 join の競合解消 [SPC-000262]、feedback の修正・再確認 [SPC-000387] | ○ | ○ | ○ | ○ | ○ |
-| primary report の重要事項確認 [SPC-000106]、回復確認 probe [SPC-000057] | ― | ― | ― | ― | ― |
+| 作業 | 検索と原文の確認 | 分類 | 文書の読み方 | 回答・成果物の参照形式 | decision・spec に残す参照 | 参照整合性 |
+|---|---|---|---|---|---|---|
+| apply の形式検証・修正 [DEC-000003] | ― | ○ | ― | ― | ― | ― |
+| feedback の同一性判定 [SPC-000384] | ○ | ○ | ○ | ― | ― | ― |
+| assist の相談・編集 [SPC-000329]、apply の spec 同期 [SPC-000315] | ○ | ○ | ○ | ○ | ○ | ○ |
+| apply の realization 追従 [SPC-000315] | ○ | ○ | ○ | ○ | ― | ○ |
+| refactor の調査・改善 [SPC-000429] | ○ | ○ | ○ | ○ | ― | ― |
+| 汎用 TUI [SPC-000501]、両 join の競合解消 [SPC-000262]、feedback の修正・再確認 [SPC-000387] | ○ | ○ | ○ | ○ | ○ | ○ |
+| primary report の重要事項確認 [SPC-000106]、回復確認 probe [SPC-000057] | ― | ― | ― | ― | ― | ― |
 
 形式検証・修正では、GitHub Flavored Markdown の見出し一つを一項目とし、ID で決定を参照する前提を `context` で伝える。ID と関連する参照の修正には decision 固有の規定を使う。
 
@@ -391,21 +392,6 @@ editor input handoff の提供対象、利用条件、および agent の責務�
     - cmoc はこの呼び出しに属する最後の結果を検証対象全体のパスと内容に対応付ける。保存済みの最終状態と一致し、検証 tool の出力 schema [DEC-000023] に適合し、形式検証の指示 [DEC-000022] が定める合格条件（`status == "ok"` かつ `problems == []`）を満たす場合だけ spec 同期へ進む。
     - 未実行、通信・検査の失敗、違反の残存、検証後の追加・削除・変更、結果と対象の対応が不明な場合はいずれも未完了とする。assist を含む別の呼び出しの結果、以前の合格、CLI の正常終了やエージェントの申告で代用しない。
     - 未完了の理由と判明した問題箇所を記録して人間に示す。失敗した単位の取り消し規則 [SPC-000343] に従う。
-
-## [SPC-000034] 文書検索 MCP
-
-検索の対象、信頼境界、同期、結果、失敗、および資源管理は、cmoc 専用文書検索 [SPC-000147] を正本とする。本節は call と MCP 接続の責務を所有する。
-
-- 検索 MCP の有効化を `AgentCallParameter` [DEC-000020] で呼び出し単位に指定する。builder が完全 prompt を構築する場合は、検索の有効状態を起動パラメータと一致させる。
-- `decision assist` と汎用 TUI の初回 exec・対話・再開、`decision apply` の spec 同期と realization 追従、refactor の調査・改善、feedback の normalization・remediation、および run/session join の競合解消では、関連原文への到達のため検索を提供する。apply の形式検証・修正、短い応答だけで可用性を確認する回復 probe、固定した report 本文だけを読む重要事項確認用 call では検索を無効にする。
-- 各 call では検索要求時の自動同期を使う。起動時の検索設定・検索用コンポーネントの検査と索引同期は、doctor 前処理の実行手順 [SPC-000128]、検索索引の同期 [SPC-000141] に従う。Structured Output の補正・retry・再開でも検索の有効状態と work-root を維持する。
-- 有効な各 Codex process に local stdio MCP 接続を設ける。検索 server の cwd、実行ファイル、引数、許可 tool、approval behavior、起動・tool 期限、および信頼された context の供給を、呼び出し単位の argv override で管理する。設定の符号化には Codex CLI 引数による設定の上書き [SPC-000011] を使う。
-- 起動管理側は、内側の検索要求の全体上限に停止・回収・返送の余裕を加えて、外側の MCP tool 期限を設定する。有効な設定変更時も、実行途中の動的延長に依存せずこの関係を保つ。内側の期限と停止は、文書検索の排他・期限・終了 [SPC-000155] に従う。余裕の具体値は実装に委ね、文書検索の受入条件 [SPC-000158] で連携を検証する。
-- 起動管理側は、検索の診断記録を呼出し元のサブコマンドログへ届け、実行 ID・Codex call・対象 work-root と対応付ける信頼された context を供給する。context は MCP 引数や agent の申告から決めない。記録と相関の要件は、索引同期の診断記録 [SPC-000119] に従う。
-- server namespace と公開 tool の正確な名前は、検索 tool の公開定義 [DEC-000023] の `SEARCH_MCP_SERVER` と `SEARCH_TOOL_NAME` を使う。この namespace の user/project 設定に依存せず、別 server・tool・work-root への差替えを許さない。無効な call では同名の外部設定を残して検索を提供してはならない。
-- 通常の検索 tool は human approval、auto-review、command escalation を要求せず利用できるよう設定する。これは sandbox、permission profile、network access、file access mode の拡張を意味しない。
-- `$CODEX_HOME/config.toml` を書き換えない。同じ呼び出しで有効な feedback reporter・feedback 修正用 MCP [SPC-000645]・handoff・decision 形式検証 MCP の設定と接続を保持して共存させ、検索設定の注入で上書き・無効化しない。
-- Codex process の終了時は起動管理側が接続を閉じ、検索側の子 process 回収まで確認する。TUI と `codex exec` のどちらにも同じ接続境界を適用する。
 
 ## [SPC-000035] Codex CLI 呼び出し情報の保存
 

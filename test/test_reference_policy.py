@@ -46,6 +46,7 @@ from reference.prompt_builder.policy.reference import (
     build_document_reference_policy,
     build_reference_policy,
 )
+from reference.prompt_builder.policy.routing import build_routing_policy
 from reference.prompt_builder.policy.spec import build_spec_policy
 from reference.request_builder.basic import FileAccessMode
 from reference.request_builder.common.primary_report_review import (
@@ -239,7 +240,7 @@ def test_reference_integrity_preserves_intent_within_scope(prompt_repository):
 # 文書に関する指示 [SPC-000650]、報告基準の選択 [SPC-000210]、
 # 作業別の制限と共通の sandbox 設定 [SPC-000642] が検査対象。
 _CLASSIFY = ("cmoc basic instruction",)
-_READ = (*_CLASSIFY, "文書の読み方")
+_READ = ("routing policy", *_CLASSIFY, "文書の読み方")
 _CITE = (*_READ, "reference policy")
 _WRITE = (*_CITE, "decision・spec に残す参照")
 _EDIT_BOTH = ("reference integrity policy", "spec policy", "realization policy")
@@ -465,11 +466,11 @@ def test_initial_prompt_and_output_at_fake_cli(
     reporting = feedback in {"common", "realization"}
     handoff = "ユーザー指示" in sections or "オリジナルプロンプト" in sections
     validation = "decision policy" in sections or "決定の識別と検証" in sections
-    search = "文書の読み方" in documents
     assert servers["cmoc_decision_validation"]["enabled"] == validation
     assert servers["cmoc_editor_input"]["enabled"] == handoff
-    assert servers["cmoc_document_search"]["enabled"] == search
-    assert ("cmoc_document_search.search" in fundamental) == search
+    assert "cmoc_document_search" not in servers
+    assert "cmoc_document_search" not in instructions
+    assert "ベクトル検索" not in instructions
     assert servers["cmoc_feedback"]["enabled"] == reporting
     assert servers[REMEDIATION_MCP_SERVER]["enabled"] == (feedback == "recheck")
     if handoff or "統合結果の検査で見つかった問題" in sections:
@@ -482,8 +483,6 @@ def test_initial_prompt_and_output_at_fake_cli(
     if handoff:
         expected.append("editor input handoff")
     expected.extend((f"file access policy ({mode.value})", "fundamental policy"))
-    if search:
-        expected.append("routing policy")
     expected.extend(documents)
     assert _headings(fundamental) == expected
     assert _headings(after) == [*editing, *sections, "place holder definition"]
@@ -528,6 +527,7 @@ def test_initial_prompt_and_output_at_fake_cli(
         render_sd_node_as_markdown(handoff_policy).rstrip() in fundamental
     ) == handoff
     for _, header in (
+        build_routing_policy(),
         build_cmoc_basic_policy(context),
         build_document_reading_policy(),
         build_reference_policy(),

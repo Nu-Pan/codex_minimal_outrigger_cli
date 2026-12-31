@@ -69,10 +69,8 @@ def _stdio(call):
     servers = codex_override_config(call["argv"])["mcp_servers"]
     server = servers[REMEDIATION_MCP_SERVER]
     assert server["enabled"] and server["required"] and server["command"] != "external"
-    assert (
-        servers["cmoc_document_search"]["enabled"]
-        and not servers["cmoc_feedback"]["enabled"]
-    )
+    assert "cmoc_document_search" not in servers
+    assert not servers["cmoc_feedback"]["enabled"]
     assert "--output-schema" not in call["argv"]
     assert server["cwd"] == str(call["cwd"])
     env = {name: call["env"][name] for name in server["env_vars"]}

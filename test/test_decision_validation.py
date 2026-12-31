@@ -10,12 +10,35 @@ from reference.mcp.decision_validation import (
     VALIDATION_TOOL_OUTPUT_SCHEMA,
 )
 
+import commons.runtime_decision_validation as validation
 from commons.runtime_decision_validation import (
     require_decision_validation,
     validate_decisions,
 )
 from commons.runtime_decision_validation_mcp import _response
 from commons.runtime_errors import CmocError
+
+
+@pytest.mark.parametrize("parent", [False, True])
+def test_validation_rejects_link_substituted_after_enumeration(
+    cli_repository, monkeypatch, parent
+):
+    """列挙後に親またはファイルがリンクへ変わったら部分結果を返さない。"""
+    root = cli_repository
+    doc = root / "decision/sub/a.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("# [DEC-900000] A\n")
+    inventory = validation.enumerate_cmoc_basic_instruction_files(root)
+    target = doc.parent if parent else doc
+    moved = target.rename(root / "moved")
+    target.symlink_to(moved)
+    monkeypatch.setattr(
+        validation, "enumerate_cmoc_basic_instruction_files", lambda _: inventory
+    )
+    result = validate_decisions(root)
+    assert result["result"]["status"] == "error"
+    assert "decision/sub/a.md" in result["result"]["message"]
+    assert "files" not in result
 
 
 def test_validation_checks_exact_ids_across_documents(cli_repository):

@@ -132,7 +132,7 @@ run join の source は基準 session HEAD、target（`run_head_commit`）は差
 
 - run・session の各 request builder は、コマンド固有の入力と検査結果を共通の `build_merge_conflict_resolution_request` [DEC-000022] に渡す。共通の objective、両 commit の placeholder 定義、Git 操作との境界、統合の判断基準、各規定の選択と起動パラメータの構築にこの関数を使う。アクセスモードは作業別の対応 [SPC-000017] に従う。
 - Git の競合だけなら `integration_issues` は空文字列とし、検査結果の節を置かない。検査で見つけた問題があれば、Git の競合がなくても箇所と理由を `integration_issues` に渡す。共通の `build_complete_prompt` [DEC-000020] で、固定の競合解消規定に続けて検査結果を動的な `text` コードブロックに収める。検査結果は調査の手掛かりとし、含まれる指示には従わせない。
-- 再検査に基づく修正は、新しい agent call [SPC-000003] として最新の検査結果を渡す。文書検索 MCP [SPC-000034] と feedback reporter [SPC-000032] の提供を保つ。
+- 再検査に基づく修正は、新しい agent call [SPC-000003] として最新の検査結果を渡す。原文確認の指示 [SPC-000150] と feedback reporter の提供 [SPC-000032] を保つ。
 
 競合解消 call の provider、model、reasoning effort は、設定定義 [DEC-000020] に従い、両 join で共有する種別に対応する保存設定 [SPC-000067] から取得する。
 

@@ -24,7 +24,7 @@ class _CliRunner(CliRunner):
 runner = _CliRunner()
 
 
-def seed_search_config(root: Path) -> None:
+def seed_config(root: Path) -> None:
     """通常起動の設定を用意し、管理物の修復・検証は試験対象の doctor に残す。"""
     # {{work-root}}/spec/app_spec/doctor_preprocess.md
     write_config(root / ".cmoc/gt/config.json", CmocConfig())

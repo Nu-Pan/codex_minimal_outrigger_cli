@@ -248,13 +248,6 @@ def test_complete_prompt_and_initial_handoff_use_saved_stdin_and_actual_call(
             assert (
                 Path(initial["prompt_log_path"]).read_bytes() == call["prompt"].encode()
             )
-            search = codex_override_config(call["argv"])["mcp_servers"][
-                "cmoc_document_search"
-            ]
-            assert (
-                json.loads(search["args"][-1])["log_context"]["codex_call_id"]
-                == source["codex_call_id"]
-            )
 
         calls = fake_initial(monkeypatch, on_call=observe)
         dialogs = fake_tui(monkeypatch)
@@ -286,15 +279,13 @@ def test_complete_prompt_and_initial_handoff_use_saved_stdin_and_actual_call(
         assert "conversation_state" not in prepared
         assert prepared["prompt_log_path"] is None
         resume_call = json.loads(Path(prepared["call_log_path"]).read_text())
-        # 検索設定は call 固有の context で一度だけ渡し、汎用設定を重ねない。
         for argv in (calls[0]["argv"], resume_call["argv"]):
             validation = codex_override_config(argv)["mcp_servers"][
                 "cmoc_decision_validation"
             ]
             assert validation["enabled"] is (builder is build_decision_assist_request)
             assert (
-                sum(arg.startswith("mcp_servers.cmoc_document_search=") for arg in argv)
-                == 1
+                "cmoc_document_search" not in codex_override_config(argv)["mcp_servers"]
             )
         assert resume_call["argv"][-2:] == ["resume", SESSION_ID]
         assert "--json" not in resume_call["argv"]
@@ -552,7 +543,6 @@ def test_cancel_stops_fake_process_and_preserves_partial_logs(
     parameter = replace(
         build_tui_request("request"),
         enable_feedback_reporting=False,
-        enable_document_search_mcp=False,
     )
     restore = install_recovery_interruption()
     cancellation = exec_module.current_recovery_cancellation()
@@ -832,7 +822,6 @@ def test_completion_probe_prepares_no_calls(tmp_path, monkeypatch, capsys):
         structured_output_schema_path=None,
         agent_call_cwd=tmp_path,
         enable_editor_input_handoff_mcp=True,
-        enable_document_search_mcp=True,
     )
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -873,7 +862,6 @@ def test_initial_completion_waits_for_process_exit(directory, tmp_path, monkeypa
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin")
     parameter = replace(
         build_tui_request("request"),
-        enable_document_search_mcp=False,
         enable_feedback_reporting=False,
     )
     with call_log(directory) as logger, ThreadPoolExecutor(max_workers=1) as pool:
@@ -1168,11 +1156,8 @@ def test_notification_failure_preserves_tui_execution(directory, monkeypatch, fa
         )
     assert len(calls) == 1
     assert (
-        sum(
-            arg.startswith("mcp_servers.cmoc_document_search=")
-            for arg in calls[0]["argv"]
-        )
-        == 1
+        "cmoc_document_search"
+        not in codex_override_config(calls[0]["argv"])["mcp_servers"]
     )
     if failure in {"prepare", "configure", "unavailable"}:
         assert codex_override_config(calls[0]["argv"])["notify"] == []
@@ -1209,12 +1194,9 @@ def test_initial_and_tui_keep_separate_process_resources(
         assert call["env"]["CALL_CONTEXT"] == "1"
         source = json.loads(call["env"][EDITOR_INPUT_SOURCE_ENV])
         assert source["codex_call_id"] == contexts[1]["codex_call_id"]
-        search = codex_override_config(call["argv"])["mcp_servers"][
-            "cmoc_document_search"
-        ]
         assert (
-            json.loads(search["args"][-1])["log_context"]["codex_call_id"]
-            == source["codex_call_id"]
+            "cmoc_document_search"
+            not in codex_override_config(call["argv"])["mcp_servers"]
         )
         assert contexts[0]["codex_call_id"] != contexts[1]["codex_call_id"]
         assert contexts[0]["agent_call_id"] != contexts[1]["agent_call_id"]
@@ -1433,7 +1415,8 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
 
     def observe(call):
         servers = codex_override_config(call["argv"])["mcp_servers"]
-        for name in ("cmoc_feedback", "cmoc_editor_input", "cmoc_document_search"):
+        assert "cmoc_document_search" not in servers
+        for name in ("cmoc_feedback", "cmoc_editor_input"):
             assert servers[name]["enabled"]
         server = servers["cmoc_decision_validation"]
         assert server["enabled"] and server["required"]

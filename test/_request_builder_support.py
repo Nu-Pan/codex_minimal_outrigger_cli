@@ -137,7 +137,7 @@ def assert_join_call(call, root, source, target):
     }
     assert {
         name for name, server in overrides["mcp_servers"].items() if server["enabled"]
-    } == {"cmoc_document_search", "cmoc_feedback"}
+    } == {"cmoc_feedback"}
     assert_output_schema(
         argv,
         root,

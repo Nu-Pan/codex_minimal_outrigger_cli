@@ -39,7 +39,7 @@ from _command_support import write_python_executable
 from _git_support import current_branch, make_repo, run_git
 from _report_support import report_metadata
 
-from commons.runtime_config import load_config, write_config
+from commons.runtime_config import write_config
 from commons.runtime_editor_input_handoff import start_editor_input_handoff
 from commons.runtime_editor_input_handoff_protocol import (
     EDITOR_INPUT_REPOSITORY_ENV,
@@ -303,7 +303,7 @@ def _source_codex_home() -> Path:
 
 @pytest.fixture(scope="module")
 def isolated_cmoc_installation(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """実経路の共有資材を他の cmoc installation から隔離する。"""
+    """実経路テスト用の cmoc 配置を開発中の worktree から隔離する。"""
     existing = os.environ.get("CMOC_REAL_PATH_INSTALLATION")
     if existing is not None:
         installation = Path(existing).resolve()
@@ -526,35 +526,12 @@ def _assert_real_codex_call(path: Path, *, tui: bool = False) -> dict[str, objec
     else:
         assert "--enable" not in argv
     assert override["model_reasoning_effort"] == call_config.reasoning_effort
-    search_server = override["mcp_servers"]["cmoc_document_search"]
+    assert "cmoc_document_search" not in override["mcp_servers"]
     validation = override["mcp_servers"]["cmoc_decision_validation"]
     assert validation["enabled"] is (
         agent_call_kind
         in {"build_decision_format_request", "build_decision_assist_request"}
     )
-    if agent_call_kind in {
-        "build_decision_format_request",
-        "build_primary_report_review_request",
-        "build_quota_availability_probe_request",
-    }:
-        assert search_server["enabled"] is False
-    else:
-        assert search_server["enabled"] is True
-        search_context = json.loads(search_server["args"][-1])
-        caller_log = (
-            path.parents[2] / "sub_command" / f"{payload['execution_id']}.jsonl"
-        )
-        caller = json.loads(caller_log.read_text().splitlines()[0])
-        assert search_context["log_context"] == {
-            "path": str(caller_log.resolve()),
-            "command": caller["command"],
-            "execution_id": payload["execution_id"],
-            "codex_call_id": payload["codex_call_id"],
-        }
-        tuning = search_context["config"]
-        assert search_server["tool_timeout_sec"] > (
-            tuning["search_request_timeout_seconds"] + tuning["shutdown_grace_seconds"]
-        )
     provider_id = call_config.model_provider
     assert override["model_provider"] == provider_id
     providers = override.get("model_providers", {})
@@ -864,10 +841,10 @@ def _run_cmoc_tui(
 # {{work-root}}/spec/dev_rule/test_rule.md
 # 複数の実推論と外部 provider の応答時間を case timeout に含める。
 @pytest.mark.timeout(_PRODUCTION_CASE_TIMEOUT)
-def test_doctor_prepares_real_search_materials_in_isolated_installation(
+def test_doctor_generates_config_in_isolated_installation(
     tmp_path: Path, isolated_cmoc_installation: Path
 ) -> None:
-    """起動基盤だけの installation で実モデル検証し、再実行と通常同期で再利用する。"""
+    """初回の設定生成・report の表示と再実行時の設定保持を検査する。"""
     root = make_repo(tmp_path)
     cmoc, environment, _codex_home = _production_environment(
         tmp_path, isolated_cmoc_installation
@@ -876,9 +853,8 @@ def test_doctor_prepares_real_search_materials_in_isolated_installation(
     first = _run_with_report_review(cmoc, root, environment, "doctor")
     first_report_path = terminal_primary_report(first.stdout)
     first_report = first_report_path.read_text(encoding="utf-8")
-    assert "照合と実モデル検証: `成功`" in first_report
-    assert "文書 embedding: `成功`" in first_report
-    assert "query embedding: `成功`" in first_report
+    assert "新規生成" in first_report
+    assert "document_search" not in first_report
     report_open_log = tmp_path / "editor-bin/report-open.log"
     for _ in range(100):
         if report_open_log.is_file():
@@ -892,8 +868,8 @@ def test_doctor_prepares_real_search_materials_in_isolated_installation(
     repeated_report = terminal_primary_report(repeated.stdout).read_text(
         encoding="utf-8"
     )
-    assert "準備・再利用: `reused`" in repeated_report
-    assert "実行状態: `unchanged`" in repeated_report
+    assert "既存ファイル" in repeated_report
+    assert "保存: `False`" in repeated_report
 
 
 # {{work-root}}/spec/dev_rule/test_rule.md
@@ -1120,20 +1096,6 @@ def test_tui_leaf_commands_and_resume_use_real_codex_response_over_production_pt
         tmp_path, isolated_cmoc_installation
     )
     _run_with_report_review(cmoc, root, environment, "doctor")
-    # component 検証と doctor 同期の期限は維持し、MCP 全体期限だけを短くする。
-    config = load_config(root)
-    assert config.document_search is not None
-    write_config(
-        root / ".cmoc/gt/config.json",
-        replace(
-            config,
-            document_search=replace(
-                config.document_search, search_request_timeout_seconds=0.000001
-            ),
-        ),
-    )
-    run_git(root, "add", ".cmoc/gt/config.json")
-    run_git(root, "commit", "-m", "exercise MCP deadline over live TUI connection")
     head_before = run_git(root, "rev-parse", "HEAD").stdout.strip()
     status_before = run_git(root, "status", "--short").stdout
     calls_before = _codex_call_logs(root)
@@ -1175,8 +1137,6 @@ def test_tui_leaf_commands_and_resume_use_real_codex_response_over_production_pt
         "goal と instructions は CMOC_HANDOFF_REQUEST、background は受け渡しの動作確認、"
         "decisions と open_questions は該当なし、references は空配列です。\n"
         "instructions にはガイドが指定する受信側の識別子も含めてください。\n"
-        "handoff 後に cmoc_document_search.search を query『期限の動作確認』で一度呼び、"
-        "期限超過の結果も短く報告してください。\n"
         "リポジトリのファイルは変更せず、tool の結果を短く報告してください。"
     )
     write_python_executable(
@@ -1223,7 +1183,6 @@ def test_tui_leaf_commands_and_resume_use_real_codex_response_over_production_pt
     body = work.read_text()
     assert "CMOC_GUIDE_CONFIRMED" in body, response
     assert initial_payload["codex_call_id"] in body
-    # 終了済み process のログを一度だけ解析し、送信元・検索・期限の検証で共有する。
     subcommand_events = {
         path: [json.loads(line) for line in path.read_text().splitlines()]
         for path in (root / ".cmoc/gu/log/sub_command").glob("*.jsonl")
@@ -1250,27 +1209,6 @@ def test_tui_leaf_commands_and_resume_use_real_codex_response_over_production_pt
     assert source["execution_id"] in body
     assert str(log_path.resolve()) in body
     assert source["execution_id"] in transcript
-    search_events = [
-        event
-        for event in subcommand_events[log_path]
-        if event["event"].startswith("document_search_request_")
-    ]
-    assert len(search_events) == 3
-    assert all(
-        event["codex_call_id"] == initial_payload["codex_call_id"]
-        and event["execution_id"] == source["execution_id"]
-        and event["command"] == " ".join(command)
-        for event in search_events
-    )
-    assert len({event["request_id"] for event in search_events}) == 1
-    assert search_events[-1]["failure_code"] == "DEADLINE_EXCEEDED"
-    deadline = next(
-        event
-        for event in subcommand_events[log_path]
-        if event["event"] == "document_search_deadline_exceeded"
-    )
-    assert deadline["request_id"] == search_events[-1]["request_id"]
-    assert deadline["deadline_kinds"] == ["search_request"]
     notifications = [json.loads(line) for line in toast_path.read_text().splitlines()]
     assert notifications == [
         {"title": f"cmoc {' '.join(command)}", "message": f"{root.name} — 初回処理完了"}
@@ -1294,10 +1232,7 @@ def test_tui_leaf_commands_and_resume_use_real_codex_response_over_production_pt
         codex_home,
         *RESUME_COMMAND,
         str(tui_payload["execution_id"]),
-        input_message=(
-            "続きの入力です。cmoc_document_search.search を query『再開後の期限確認』で"
-            "一度呼び、結果を短く報告してください。ファイルは変更しないでください。"
-        ),
+        input_message="続きの入力です。直前の作業結果を短く説明してください。ファイルは変更しないでください。",
     )
     assert response.strip()
     assert "Shutting down" in transcript
@@ -1321,23 +1256,6 @@ def test_tui_leaf_commands_and_resume_use_real_codex_response_over_production_pt
     assert resumed_payload["subcommand"] == "resume"
     assert resumed_payload["process_state"] == "exited"
     assert resumed_payload["returncode"] == 0
-    resumed_log = (
-        root / ".cmoc/gu/log/sub_command" / f"{resumed_payload['execution_id']}.jsonl"
-    )
-    resumed_events = [json.loads(line) for line in resumed_log.read_text().splitlines()]
-    resumed_search_events = [
-        event
-        for event in resumed_events
-        if event["event"].startswith("document_search_request_")
-    ]
-    assert len(resumed_search_events) == 3
-    assert all(
-        event["codex_call_id"] == resumed_payload["codex_call_id"]
-        and event["execution_id"] == resumed_payload["execution_id"]
-        and event["command"] == "resume"
-        for event in resumed_search_events
-    )
-    assert resumed_search_events[-1]["failure_code"] == "DEADLINE_EXCEEDED"
     assert [json.loads(line) for line in toast_path.read_text().splitlines()] == [
         *notifications,
         {"title": "cmoc resume", "message": f"{root.name} — 応答完了"},

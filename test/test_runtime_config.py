@@ -20,14 +20,9 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from reference.mcp.document_search import (
-    SEARCH_CANDIDATE_COUNT_MAX,
-    SEARCH_CANDIDATE_COUNT_MIN,
-)
 from reference.other.cmoc_config import (
     CodexCallConfig,
     CodexModelProviderConfig,
-    DocumentSearchConfig,
     JsonTomlValue,
 )
 
@@ -40,7 +35,6 @@ from cmoc_runtime import (
     sync_config,
     write_config,
 )
-from commons.runtime_config import SearchConfigIssue
 from config.cmoc_config import CmocConfig
 
 
@@ -82,28 +76,20 @@ def test_config_defaults_define_direct_settings_for_every_agent_call() -> None:
 
 def test_config_json_preserves_reference_member_order() -> None:
     """config の JSON 化で agent call 直接設定の定義順を保つ。"""
-    config = CmocConfig(document_search=DocumentSearchConfig(chunk_tokens=256))
+    config = CmocConfig()
     data = config_to_dict(config)
 
     assert list(data) == [
         "num_parallel",
         "codex",
-        "document_search",
     ]
     assert list(data["codex"]) == [
         "model_providers",
         "agent_calls",
     ]
     assert list(data["codex"]["agent_calls"]) == list(config.codex.agent_calls)
-    assert list(data["document_search"]) == list(asdict(config.document_search))
-
-    # 保存済み object の順序が異なっても、値を保持して正本の定義順へ戻す。
-    data["document_search"] = dict(reversed(data["document_search"].items()))
-    restored = config_from_dict(data)
-    assert restored.document_search == config.document_search
-    assert list(config_to_dict(restored)["document_search"]) == list(
-        asdict(config.document_search)
-    )
+    assert list(data) == list(asdict(config))
+    assert config_from_dict(dict(reversed(data.items()))) == config
 
 
 @pytest.mark.parametrize("legacy_config", [False, True])
@@ -118,9 +104,8 @@ def test_load_config_missing_points_to_doctor(
     with pytest.raises(CmocError) as exc_info:
         load_config(root)
 
-    assert exc_info.value.summary == "文書検索の設定が不足または不正です。"
+    assert "設定ファイルが存在しません" in exc_info.value.summary
     assert str(root / ".cmoc/gt/config.json") in exc_info.value.detail
-    assert "document_search" in exc_info.value.detail
     assert "cmoc doctor" in exc_info.value.next_actions[0]
     assert not (root / ".cmoc/gt/config.json").exists()
 
@@ -143,73 +128,6 @@ def test_config_round_trips_through_json_file(tmp_path: Path, config_data) -> No
     write_config(config_path, config)
 
     assert config_to_dict(load_config(root)) == config_to_dict(config)
-
-
-def test_saved_search_config_is_not_filled_by_deserialization_defaults(
-    tmp_path: Path,
-) -> None:
-    """通常起動はメモリ内既定値で保存済み設定の不足を隠さない。"""
-    root = tmp_path / "repo"
-    path = root / ".cmoc/gt/config.json"
-    path.parent.mkdir(parents=True)
-    path.write_text('{"num_parallel": 3}\n')
-
-    with pytest.raises(CmocError):
-        config_from_dict({"num_parallel": 3})
-    with pytest.raises(CmocError) as exc_info:
-        sync_config(root)
-
-    assert str(path) in exc_info.value.detail
-    assert "document_search" in exc_info.value.detail
-    assert "cmoc doctor" in exc_info.value.next_actions[0]
-    assert path.read_text() == '{"num_parallel": 3}\n'
-
-
-def test_normal_startup_rejects_partial_saved_search_config(tmp_path: Path) -> None:
-    """検索 object の一部だけがある場合も通常起動では補完しない。"""
-    root = tmp_path / "repo"
-    path = root / ".cmoc/gt/config.json"
-    path.parent.mkdir(parents=True)
-    original = '{"document_search": {"chunk_tokens": 256}}\n'
-    path.write_text(original)
-
-    with pytest.raises(CmocError) as exc_info:
-        load_config(root)
-
-    assert "document_search.batch_tokens" in exc_info.value.detail
-    assert "cmoc doctor" in exc_info.value.next_actions[0]
-    assert path.read_text() == original
-
-
-def test_explicit_doctor_fills_only_missing_search_fields(tmp_path: Path) -> None:
-    """人間が指定した値を保ち、不足項目だけを補完して再実行で書き換えない。"""
-    root = tmp_path / "repo"
-    path = root / ".cmoc/gt/config.json"
-    path.parent.mkdir(parents=True)
-    data = config_to_dict(CmocConfig())
-    data["num_parallel"] = 3
-    data["document_search"] = {"chunk_tokens": 256}
-    path.write_text(json.dumps(data) + "\n")
-
-    repaired = sync_config(root, repair_missing=True)
-
-    assert repaired.generated is False
-    assert repaired.saved is True
-    assert repaired.additions == {
-        name: value
-        for name, value in asdict(DocumentSearchConfig()).items()
-        if name != "chunk_tokens"
-    }
-    assert repaired.config.num_parallel == 3
-    assert repaired.config.document_search.chunk_tokens == 256
-    saved = path.read_bytes()
-    mtime = path.stat().st_mtime_ns
-
-    repeated = sync_config(root, repair_missing=True)
-    assert repeated.saved is False
-    assert repeated.additions == {}
-    assert path.read_bytes() == saved
-    assert path.stat().st_mtime_ns == mtime
 
 
 def test_saved_agent_call_settings_require_all_call_kinds_and_provider_definitions(
@@ -240,11 +158,10 @@ def test_saved_agent_call_settings_require_all_call_kinds_and_provider_definitio
 def test_saved_config_rejects_missing_call_without_doctor_completion(
     tmp_path, config_data, kind
 ):
-    """共有設定も個別設定も必須とし、検索の補完候補があっても保存しない。"""
+    """共有設定も個別設定も必須とし、既存の設定を補完しない。"""
     path = tmp_path / ".cmoc/gt/config.json"
     path.parent.mkdir(parents=True)
     del config_data["codex"]["agent_calls"][kind]
-    del config_data["document_search"]["chunk_tokens"]
     original = json.dumps(config_data) + "\n"
     path.write_text(original)
 
@@ -358,103 +275,6 @@ def test_config_rejects_missing_provider_without_inserting_builtin(
         assert path.read_text() == original
 
 
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("chunk_tokens", None),
-        ("chunk_tokens", True),
-        ("startup_timeout_seconds", 0),
-        ("resource_wait_timeout_seconds", True),
-        ("sync_no_progress_timeout_seconds", 0),
-        ("post_sync_search_timeout_seconds", -1),
-        ("search_request_timeout_seconds", "3600"),
-        ("chunk_overlap_tokens", 512),
-        ("embedding_context_tokens", 512),
-        ("reranker_context_tokens", 512),
-        ("candidate_count", 0),
-        ("candidate_count", -1),
-        ("candidate_count", 8),
-        ("candidate_count", 19),
-        ("candidate_count", 51),
-        ("candidate_count", 20.5),
-        ("candidate_count", True),
-    ],
-)
-def test_saved_search_config_rejects_invalid_explicit_values(
-    tmp_path: Path, field: str, value: object
-) -> None:
-    """null・bool・値域外・項目間不整合を黙って既定値に置換しない。"""
-    root = tmp_path / "repo"
-    path = root / ".cmoc/gt/config.json"
-    path.parent.mkdir(parents=True)
-    search = asdict(DocumentSearchConfig())
-    search[field] = value
-    path.write_text(json.dumps({"document_search": search}) + "\n")
-
-    original = path.read_text()
-    for repair_missing in (False, True):
-        with pytest.raises(CmocError) as exc_info:
-            sync_config(root, repair_missing=repair_missing)
-
-        assert str(path) in exc_info.value.detail
-        assert f"document_search.{field}" in exc_info.value.detail
-        assert "手動で修正" in exc_info.value.next_actions[0]
-        if field == "candidate_count":
-            reason = exc_info.value.detail.split("\nreason:", 1)[1]
-            assert str(SEARCH_CANDIDATE_COUNT_MIN) in reason
-            assert str(SEARCH_CANDIDATE_COUNT_MAX) in reason
-        assert path.read_text() == original
-
-
-def test_saved_search_config_rejects_same_size_field_replacement(tmp_path, config_data):
-    """欠落と未知項目が同時にあっても未知項目の除去を案内し、保存しない。"""
-    search = config_data["document_search"]
-    del search["chunk_tokens"]
-    search["reranker_context_tokens"] = 512
-    path = tmp_path / ".cmoc/gt/config.json"
-    path.parent.mkdir(parents=True)
-    original = json.dumps(config_data) + "\n"
-    path.write_text(original)
-
-    for repair_missing in (False, True):
-        with pytest.raises(CmocError) as error:
-            sync_config(tmp_path, repair_missing=repair_missing)
-        assert "item: document_search.reranker_context_tokens\n" in error.value.detail
-        assert "手動で修正" in error.value.next_actions[0]
-        assert path.read_text() == original
-
-
-def test_explicit_doctor_adds_request_deadlines_without_replacing_validation_timeout(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path / "repo"
-    path = root / ".cmoc/gt/config.json"
-    path.parent.mkdir(parents=True)
-    data = config_to_dict(CmocConfig())
-    names = (
-        "resource_wait_timeout_seconds",
-        "sync_no_progress_timeout_seconds",
-        "post_sync_search_timeout_seconds",
-        "search_request_timeout_seconds",
-    )
-    for name in names:
-        data["document_search"].pop(name)
-    data["document_search"]["request_timeout_seconds"] = 37
-    original = json.dumps(data) + "\n"
-    path.write_text(original)
-    with pytest.raises(CmocError):
-        load_config(root)
-    with pytest.raises(CmocError):
-        sync_config(root, repair_missing=False)
-    assert path.read_text() == original
-    repaired = sync_config(root, repair_missing=True)
-    saved = json.loads(path.read_text())
-    assert repaired.config.document_search.request_timeout_seconds == 37
-    defaults = asdict(DocumentSearchConfig())
-    assert all(saved["document_search"][name] == defaults[name] for name in names)
-    assert repaired.additions == {name: defaults[name] for name in names}
-
-
 def test_new_config_rejects_nested_secret_before_creation(tmp_path):
     """新規生成時も、設定内の配列要素まで検査してからファイルを作る。"""
     # provider 固有のキー名に依存せず、誤って渡された認証情報を検出する。
@@ -467,23 +287,6 @@ def test_new_config_rejects_nested_secret_before_creation(tmp_path):
     assert not path.exists()
     assert "settings.custom[0]" in error.value.detail
     assert secret not in render_error(error.value)
-
-
-def test_explicit_doctor_does_not_save_inconsistent_candidate(tmp_path: Path) -> None:
-    """既存 context と暫定 chunk が衝突しても候補を保存しない。"""
-    root = tmp_path / "repo"
-    path = root / ".cmoc/gt/config.json"
-    path.parent.mkdir(parents=True)
-    original = '{"document_search": {"embedding_context_tokens": 256}}\n'
-    path.write_text(original)
-
-    with pytest.raises(CmocError) as exc_info:
-        sync_config(root, repair_missing=True)
-
-    assert "chunk_tokens=512" in exc_info.value.detail
-    assert "embedding_context_tokens=256" in exc_info.value.detail
-    assert "手動で修正" in exc_info.value.next_actions[0]
-    assert path.read_text() == original
 
 
 @pytest.mark.parametrize(
@@ -816,24 +619,6 @@ def test_config_to_dict_rejects_invalid_in_memory_provider_setting() -> None:
 
     with pytest.raises(TypeError):
         config_to_dict(config)
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("chunk_tokens", True),
-        ("startup_timeout_seconds", float("nan")),
-        ("chunk_overlap_tokens", 512),
-    ],
-)
-def test_config_to_dict_rejects_invalid_in_memory_search_config(field, value) -> None:
-    """検索 dataclass も JSON 化の前に型・有限性・項目間制約を検証する。"""
-    config = CmocConfig(document_search=DocumentSearchConfig(**{field: value}))
-
-    with pytest.raises(SearchConfigIssue) as exc_info:
-        config_to_dict(config)
-
-    assert f"document_search.{field}" in exc_info.value.field
 
 
 @pytest.mark.parametrize("model", ["\x00", "\ud800"])

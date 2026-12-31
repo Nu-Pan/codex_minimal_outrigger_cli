@@ -3,12 +3,16 @@
 import json
 import os
 import shutil
+import subprocess
+import sys
+import urllib.request
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from _command_support import write_python_executable
 from _git_support import SESSION_BRANCH, SESSION_ID, current_branch, init_repo, run_git
 from reference.mcp.editor_input_handoff.body import EditorInputHandoffSource
 
@@ -16,9 +20,6 @@ import commons.prompt_editor_input as prompt_editor_input_module
 import commons.runtime_cli as runtime_cli
 import commons.runtime_codex_exec as runtime_codex_exec
 import commons.runtime_doctor as runtime_doctor
-import commons.runtime_document_search as runtime_document_search
-import commons.runtime_document_search_observation as observation_module
-import commons.runtime_download_asset_cache as asset_cache_module
 import commons.runtime_editor_input_handoff_protocol as handoff_protocol
 import commons.runtime_feedback as runtime_feedback
 import commons.runtime_feedback_run_state as feedback_run_state
@@ -30,7 +31,7 @@ import commons.runtime_run_lifecycle as run_lifecycle
 import commons.runtime_windows_toast as runtime_windows_toast
 import sub_commands.feedback.remediation as remediation_module
 from commons.runtime_config import write_config
-from commons.runtime_document_search_types import SEARCH_MATERIALS
+from commons.runtime_doctor import _check_common_environment
 from commons.runtime_editor_input_handoff_protocol import EDITOR_INPUT_SOURCE_ENV
 from commons.runtime_refactor import sync_refactor_state, write_refactor_state
 from commons.runtime_state import SessionPart, SessionState, state_path, write_state
@@ -171,7 +172,7 @@ def ready_content_session(
 @pytest.fixture(scope="session")
 def _ready_join_session_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """join の前提となる初期履歴・管理物・state を一度だけ作る。"""
-    # fixture では doctor 全体を実行しない。修復・索引同期は CLI 本処理と
+    # fixture では doctor 全体を実行しない。修復は CLI 本処理と
     # test_doctor_cli.py に残し、join 前後の HEAD と state の比較条件を保つ。
     return _prepare_run_session(
         tmp_path_factory.mktemp("join-session-seed"),
@@ -321,87 +322,6 @@ def handoff_start(monkeypatch: pytest.MonkeyPatch) -> Mock:
     return start
 
 
-@pytest.fixture(autouse=True)
-def _isolate_download_asset_cache(request, monkeypatch):
-    """固定 cache パスをテスト内に置換し、実ユーザーの保存物に触れない。"""
-    # 保存先を使うまで tmp_path を作らず、ファイルを使わない test の準備を省く。
-    monkeypatch.setattr(
-        asset_cache_module,
-        "asset_cache_directory",
-        lambda: request.getfixturevalue("tmp_path") / "asset-cache",
-    )
-
-
-@pytest.fixture
-def unsynced_search_storage(monkeypatch):
-    """耐久性を判定しない検索 test では、初期化・更新時のディスク同期を省く。"""
-    # 実 sqlite-vec、ファイルへの保存、commit/rollback は維持する。
-    # 途中保存・再開・別 worktree での再利用は、この fixture を使わず検査する。
-    sqlite = runtime_document_search.sqlite3
-
-    def connect_unsynced(*args, **kwargs):
-        connection = sqlite.connect(*args, **kwargs)
-        # 索引・cache のテーブル作成も同期を伴うため、作成前の接続で設定する。
-        connection.execute("pragma synchronous = off")
-        return connection
-
-    # 他 module の採番 DB や、test が直接開く検証用 connection には適用しない。
-    monkeypatch.setattr(
-        runtime_document_search,
-        "sqlite3",
-        SimpleNamespace(**(vars(sqlite) | {"connect": connect_unsynced})),
-    )
-
-
-@pytest.fixture
-def document_repository(tmp_path, monkeypatch):
-    """Git 検査以外の検索契約に、検証済みの root・文書集合を渡す。"""
-    root = tmp_path / "repo"
-    docs = root / "spec"
-    docs.mkdir(parents=True)
-    (docs / "allowed.md").write_text("# 許可された原文\n最初の内容\n")
-
-    def repository_root(work_root):
-        assert work_root == root
-        return root
-
-    def enumerate_documents(work_root):
-        assert work_root == root
-        from commons.runtime_git import FileInventory
-
-        return FileInventory([], [], sorted(docs.glob("*.md")), [])
-
-    # Git 分類・root 解決・非追跡検査は実 repository の同期・再利用 test に残す。
-    # 本文・位置の再確認、索引 identity・lease・保存・検索と MCP 応答は製品経路を通す。
-    monkeypatch.setattr(runtime_document_search, "repo_root", repository_root)
-    monkeypatch.setattr(
-        runtime_document_search, "require_cmoc_ignored", lambda _root: None
-    )
-    monkeypatch.setattr(
-        runtime_document_search,
-        "enumerate_cmoc_basic_instruction_files",
-        enumerate_documents,
-    )
-    return root
-
-
-@pytest.fixture
-def document_search_clock(monkeypatch):
-    """検索の時計だけを操作し、process の停止待ちには実時間を使う。"""
-
-    class Clock:
-        now = 0.0
-
-        def advance(self, seconds):
-            self.now += seconds
-
-    clock = Clock()
-    monkeypatch.setattr(
-        observation_module, "time", SimpleNamespace(monotonic=lambda: clock.now)
-    )
-    return clock
-
-
 @pytest.fixture
 def toast_clock(monkeypatch):
     """callback drain の時計だけを進め、process と thread の待機は実時間に保つ。"""
@@ -492,84 +412,42 @@ def primary_report_review_builder(primary_report_review_runner, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _isolate_document_search_materials(
+def _isolate_doctor_environment(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """一般 CLI test では大容量モデルと installation の共有領域に触れない。"""
-    monkeypatch.setattr(runtime_doctor, "_installation_root", lambda root: root)
+    """実際の配置先と外部コマンドをテスト環境から分離する。"""
     monkeypatch.setattr(
-        runtime_document_search,
-        "cmoc_root",
-        lambda: request.getfixturevalue("tmp_path"),
+        runtime_doctor, "cmoc_root", lambda: request.getfixturevalue("tmp_path")
     )
     monkeypatch.setattr(runtime_doctor, "_check_common_environment", lambda: None)
-    monkeypatch.setattr(
-        runtime_doctor,
-        "prepare_document_search_materials",
-        lambda root, _config: {
-            "status": "validated",
-            "path": str(root / ".cmoc/gu/document_search/materials"),
-            "models": "reused",
-        },
-    )
-    monkeypatch.setattr(
-        runtime_doctor,
-        "require_document_search_materials",
-        lambda root, _config: root / ".cmoc/gu/document_search/materials",
-    )
-
-    class _DoctorInference:
-        """doctor 経路では実モデルを使わず、索引同期自体は実行する。"""
-
-        def stream_chunks(
-            self,
-            documents,
-            resumes,
-            on_event,
-            *,
-            reusable_hashes,
-            deadline,
-            residency_fd,
-            cancelled,
-        ):
-            vector = [1.0] + [0.0] * (SEARCH_MATERIALS.embedding_dimensions - 1)
-            for path, source in documents.items():
-                if resumes[path] == 0:
-                    on_event(
-                        {
-                            "kind": "chunk",
-                            "path": path,
-                            "ordinal": 0,
-                            "start": 0,
-                            "end": len(source),
-                            "embedding": vector,
-                        }
-                    )
-                on_event({"kind": "document_complete", "path": path, "chunk_count": 1})
-
-    def doctor_search(root, config, *, installation_root, use_saved_config):
-        return runtime_document_search.DocumentSearch(
-            root,
-            config,
-            worker=_DoctorInference(),
-            installation_root=installation_root,
-            use_saved_config=use_saved_config,
-        )
-
-    monkeypatch.setattr(runtime_doctor, "DocumentSearch", doctor_search)
 
 
 @pytest.fixture
-def doctor_without_index_sync(monkeypatch: pytest.MonkeyPatch) -> None:
-    """配置先・Git 修復・停止・reporter の検査では、参照しない索引の生成を省く。"""
-    # 実同期との結合は test_doctor_cli.py の初回修復と worktree 分離に残す。
-    # 更新・削除・再利用とログ/report は
-    # test_doctor_sync_preserves_user_changes_and_correlates_logs_and_reports、
-    # 失敗・取消の進捗は test_doctor_reports_persisted_chunks_when_sync_fails で検査する。
-    # 設定・state の同期、Git index の退避・復元と修復 commit は実処理を通す。
-    monkeypatch.setattr(
-        runtime_doctor, "_synchronize_document_search_index", lambda *_args: None
+def without_search_runtime(tmp_path, monkeypatch):
+    """検索依存のない共通環境を検査し、取得や推論の試行も検出する。"""
+    # 共通検査を有効に戻し、Codex CLI は --version 専用の fake に限定する。
+    write_python_executable(
+        tmp_path / "codex", ["import sys", "assert sys.argv[1:] == ['--version']"]
     )
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.setattr(
+        runtime_doctor, "_check_common_environment", _check_common_environment
+    )
+    monkeypatch.setitem(sys.modules, "sqlite_vec", None)
+    original = subprocess.Popen
+
+    def launch(args, *rest, **options):
+        if isinstance(args, (tuple, list)):
+            executable = Path(args[0]).name
+            if executable in {"node", "npm", "curl", "wget"}:
+                pytest.fail(f"unexpected command: {executable}")
+        return original(args, *rest, **options)
+
+    def reject_download(*args, **kwargs):
+        pytest.fail("unexpected asset download")
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", reject_download)
 
 
 @pytest.fixture
