@@ -163,8 +163,8 @@ def test_run_codex_exec_injects_provider_overrides_and_keeps_invalid_utf8_output
             "    'stdin': sys.stdin.read(),",
             "    'stdin_fd': os.readlink('/proc/self/fd/0'),",
             "}))",
-            "print(json.dumps({'type': 'turn.completed'}))",
-            "print('private stderr', file=sys.stderr)",
+            r"""sys.stdout.buffer.write(b'{"type": "turn.completed"}\r\n')""",
+            r"sys.stderr.buffer.write(b'private stderr\xff\r\n')",
         ],
     )
     monkeypatch.setenv("PATH", f"{bin_dir}:{Path('/usr/bin')}")
@@ -254,7 +254,7 @@ def test_run_codex_exec_injects_provider_overrides_and_keeps_invalid_utf8_output
     assert result.output_json is None
     assert result.output_text == "done\n\ufffd"
     # 補正の検査と共用する実 process の出力捕捉を、この代表起動で保証する。
-    assert result.stdout_log_path.read_text() == '{"type": "turn.completed"}\n'
-    assert result.stderr_log_path.read_text() == "private stderr\n"
+    assert result.stdout_log_path.read_bytes() == b'{"type": "turn.completed"}\r\n'
+    assert result.stderr_log_path.read_bytes() == b"private stderr\xff\r\n"
     captured = capfd.readouterr()
     assert captured.out == captured.err == ""

@@ -192,11 +192,11 @@ def fake_initial(
             stream = stdout.replace(
                 SESSION_ID, str(uuid5(NAMESPACE_URL, source["codex_call_id"]))
             )
-        kwargs["stdout"].write(stream)
+        kwargs["stdout"].write(stream.encode(errors="surrogateescape"))
         kwargs["stdout"].flush()
         for line in stream.splitlines():
-            kwargs["stdout_line_callback"](line)
-        kwargs["stderr"].write("diagnostic only")
+            kwargs["stdout_line_callback"](line.encode(errors="surrogateescape"))
+        kwargs["stderr"].write(b"diagnostic only")
         if output is not None:
             Path(codex_arg_value(argv, "--output-last-message")).write_text(output)
         if on_call is not None:
@@ -374,12 +374,6 @@ def test_initial_terminal_failure_never_retries_or_transitions(
         (json.dumps({"type": "turn.completed"}) + "\n", "reply"),
         (SUCCESS.replace(SESSION_ID, "not-a-uuid"), "reply"),
         (SUCCESS, None),
-        (
-            json.dumps({"type": "thread.started", "thread_id": SESSION_ID})
-            + "\n"
-            + SUCCESS,
-            "reply",
-        ),
     ],
 )
 def test_initial_success_requires_saved_output_and_unique_uuid(
@@ -398,6 +392,38 @@ def test_initial_success_requires_saved_output_and_unique_uuid(
         )
     assert len(calls) == 1
     transition.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "not-json",
+        "[]",
+        "\udcff",
+        '{"type":"thread.started","thread_id":"019efe07-4886-7423-b252-625febbe31ec"}',
+    ],
+)
+def test_invalid_initial_stream_keeps_evidence_without_transition(
+    directory, monkeypatch, initial_request, line
+):
+    # UUID、成功終端、回答があっても、壊れた中間行を無視して対話を開かない。
+    stub_codex_overrides(monkeypatch)
+    stdout = SUCCESS.replace("\n", f"\n{line}\n", 1)
+    initial = fake_initial(monkeypatch, stdout=stdout)
+    dialogs = fake_tui(monkeypatch)
+    with call_log(directory, initial_command(initial_request)) as logger:
+        with pytest.raises(CmocError, match="Codex CLI 呼び出しが失敗"):
+            tui_module.run_codex_tui(
+                initial_request, root=directory, config=CmocConfig()
+            )
+    assert len(initial) == 1 and not dialogs
+    [event] = logger.codex_call_records()
+    assert "line 2:" in event["error"]
+    assert Path(event["stdout_log_path"]).read_bytes() == stdout.encode(
+        errors="surrogateescape"
+    )
+    assert Path(event["output_path"]).read_text() == "initial answer"
 
 
 def test_prompt_save_failure_starts_no_process(directory, monkeypatch, initial_request):
@@ -1024,7 +1050,8 @@ def test_public_resume_accepts_fixed_id_after_initial_success(
     # 終了状態ごとの再開適格性では、既存 helper で起動設定の再構築を省く。
     stub_codex_overrides(monkeypatch)
     write_config(directory / ".cmoc/gt/config.json", CmocConfig())
-    fake_initial(monkeypatch)
+    # 同じ UUID の再通知なら一意な初回会話として移行・公開再開できる。
+    fake_initial(monkeypatch, stdout=SUCCESS.splitlines()[0] + "\n" + SUCCESS)
     notifications = []
 
     def notify(name, root, state):
@@ -1077,6 +1104,15 @@ def test_public_resume_accepts_fixed_id_after_initial_success(
             "not_started" if outcome == "preparation" else "spawn_failed"
         )
         assert record["tui_returncode"] is None
+        if outcome == "spawn":
+            [failure] = [row for row in rows if row["event"] == "tui_process_finished"]
+            call = json.loads(Path(failure["call_log_path"]).read_text())
+            assert failure["error"] == call["error"] == "spawn failed"
+            assert (
+                call["process_state"] == "spawn_failed" and call["returncode"] is None
+            )
+            for key in ("agent_call_id", "codex_call_id", "fixed_session_id"):
+                assert call[key] == failure[key]
     if outcome != "completed":
         expected.append((command, directory, "failed"))
     assert notifications == expected

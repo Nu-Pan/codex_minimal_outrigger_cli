@@ -20,13 +20,16 @@ from basic.acp import AgentCallParameter
 from basic.path_model import AgentCallPathContext
 from config.cmoc_config import CmocConfig
 
-from .runtime_codex_logging import format_codex_call_error, write_codex_prompt_log
+from .runtime_codex_logging import (
+    codex_process_start_failed,
+    format_codex_call_error,
+    write_codex_prompt_log,
+)
 from .runtime_codex_profile import (
-    classify_codex_call,
-    codex_error_text,
+    CodexCallInspection,
     codex_subprocess_env,
     document_search_mcp_override_args,
-    extract_resume_token,
+    inspect_codex_call,
     prepare_codex_override_args,
     prepare_schema,
     reserve_validation_record,
@@ -81,17 +84,21 @@ TUI_REQUEST_BUILDERS = {
 }
 
 
+def _save_process_log(path: Path, content: bytes | str) -> None:
+    # 標準出力・標準エラーの改行と不正バイトを含む原文をそのまま保存する。
+    path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+
+
 def _save_interrupted_process_logs(
     error: BaseException, stdout_path: Path, stderr_path: Path
 ) -> None:
     # 停止時に回収できた診断を、通常の call と同じ保存先へ残す。
-    for name, path in (
-        ("cmoc_process_stdout", stdout_path),
-        ("cmoc_process_stderr", stderr_path),
-    ):
-        content = getattr(error, name, None)
-        if isinstance(content, str):
-            path.write_text(content, encoding="utf-8")
+    for name, path in (("stdout", stdout_path), ("stderr", stderr_path)):
+        content = getattr(error, f"cmoc_process_{name}", None)
+        if content is None and isinstance(error, subprocess.TimeoutExpired):
+            content = getattr(error, name)
+        if isinstance(content, (bytes, str)):
+            _save_process_log(path, content)
 
 
 def _read_optional_output(path: Path) -> tuple[str, Any]:
@@ -247,15 +254,25 @@ def _build_output_correction_prompt(
     )
 
 
-def _extract_session_id_from_stdout_log(path: Path) -> str | None:
-    """Codex call の stdout JSONL log から session ID を取り出す。"""
-    # {{work-root}}/spec/app_spec/codex_exec_rule.md
-    # session ID を取得できない場合の扱いは、quota 再開と出力補正で異なるため、
-    # 呼び出し側が判断できるよう None を返す。
+def _inspect_stdout_log(
+    path: Path, returncode: int, resume_session_id: str | None = None
+) -> CodexCallInspection:
+    """保存記録を読み取れない失敗と、正常な記録に ID 通知がない場合を区別する。"""
+    # 本命と probe のどちらでも、会話と終端を同じ保存本文から判定する。
     try:
-        return extract_resume_token(path.read_text(encoding="utf-8"))
-    except OSError, UnicodeError:
-        return None
+        stdout = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        number = exc.object.count(b"\n", 0, exc.start) + 1
+        return CodexCallInspection("failed", None, f"line {number}: invalid UTF-8")
+    except OSError as exc:
+        return CodexCallInspection("failed", None, f"cannot read stdout log: {exc}")
+    return inspect_codex_call(stdout, returncode, resume_session_id=resume_session_id)
+
+
+def _call_diagnostics(stderr_path: Path, inspection: CodexCallInspection) -> str:
+    # 端末に本文を流さず、診断用の文字列に限って不正バイトを置換する。
+    stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
+    return "\n".join((stderr, inspection.diagnostics))
 
 
 def _base_exec_argv(override_args: list[str], agent_call_cwd: Path) -> list[str]:
@@ -432,6 +449,8 @@ def run_codex_exec(
     active_agent_call_id = agent_call_id
     active_agent_call_kind = parameter.agent_call_kind
     active_codex_call_id: str | None = None
+    requested_session_id: str | None = None
+    observed_session_id: str | None = None
     initial_process_state = "not_started"
 
     def _call_data(
@@ -541,7 +560,7 @@ def run_codex_exec(
         run_agent_call_cwd: Path = agent_call_cwd,
         run_codex_env: dict[str, str] = codex_env,
         timeout: float | None = None,
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> subprocess.CompletedProcess[bytes]:
         """prompt logをstdinとしてCodex subprocessを起動する。"""
         # {{work-root}}/spec/app_spec/codex_exec_rule.md
         # prompt log file は `codex exec ... -` の stdin source である。
@@ -549,34 +568,36 @@ def run_codex_exec(
         with run_prompt_path.open(encoding="utf-8", newline="") as prompt_file:
             if tui_initial:
                 # 中断時も CLI が既に出した診断を保持し、本文を console へ流さない。
+                leased_session_id = None
+
                 def process_started() -> None:
                     # Popen の成功後だけ、起動準備から起動確認へ進める。
                     nonlocal initial_process_state
                     initial_process_state = "started"
                     _record_tui_initial("started")
 
-                def observe_stdout(line: str) -> None:
-                    # 非対話 JSONL だけを観測し、取得した ID を移行まで確保する。
+                def observe_stdout(line: bytes) -> None:
+                    # 最初の ID だけを確保し、後続の矛盾は保存した全行で診断する。
+                    nonlocal leased_session_id
+                    if leased_session_id is not None:
+                        return
                     try:
-                        event = json.loads(line)
-                    except ValueError:
+                        text = line.decode("utf-8")
+                    except UnicodeDecodeError:
+                        # 終了後に保存済み原文で行番号を特定して失敗にする。
                         return
-                    if (
-                        not isinstance(event, dict)
-                        or event.get("type") != "thread.started"
-                    ):
-                        return
-                    session_id = event.get("thread_id")
-                    if not isinstance(session_id, str):
+                    session_id = inspect_codex_call(text, 0).session_id
+                    if session_id is None:
                         return
                     if tui_session_lease is not None:
                         tui_session_lease.acquire(session_id)
                         tui_session_lease.process_started()
+                    leased_session_id = session_id
                     _record_tui_initial("started", codex_session_id=session_id)
 
                 with (
-                    stdout_path.open("w", encoding="utf-8") as stdout_file,
-                    stderr_path.open("w", encoding="utf-8") as stderr_file,
+                    stdout_path.open("wb") as stdout_file,
+                    stderr_path.open("wb") as stderr_file,
                 ):
                     try:
                         result = run_codex_subprocess(
@@ -585,8 +606,6 @@ def run_codex_exec(
                             stdin=prompt_file,
                             stdout=stdout_file,
                             stderr=stderr_file,
-                            text=True,
-                            encoding="utf-8",
                             env=run_codex_env,
                             start_new_session=True,
                             cancellation=current_recovery_cancellation(),
@@ -602,18 +621,11 @@ def run_codex_exec(
                     if tui_session_lease is not None:
                         tui_session_lease.process_stopped()
                 initial_process_state = "exited"
-                return subprocess.CompletedProcess(
-                    run_argv,
-                    result.returncode,
-                    stdout_path.read_text(encoding="utf-8"),
-                    stderr_path.read_text(encoding="utf-8"),
-                )
+                return result
             return run_codex_subprocess(
                 run_argv,
                 cwd=run_agent_call_cwd,
                 stdin=prompt_file,
-                text=True,
-                encoding="utf-8",
                 capture_output=True,
                 env=run_codex_env,
                 timeout=timeout,
@@ -676,10 +688,19 @@ def run_codex_exec(
         returncode: int | None,
         status: str,
         error: str | None = None,
+        start_failed: bool = False,
         run_codex_home: Path = codex_home,
     ) -> None:
         """Codex call の結果を subcommand log へ記録する。"""
+        # プロセスを生成できなかった場合、出力に残らない失敗段階と原因を対応付ける。
         elapsed_sec = time.perf_counter() - started_at
+        if start_failed:
+            record = json.loads(run_call_path.read_text(encoding="utf-8"))
+            record.update(failure_stage="process_start", error=error)
+            run_call_path.write_text(
+                json.dumps(record, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
         if logger is None:
             return
         payload: dict[str, Any] = {
@@ -700,11 +721,15 @@ def run_codex_exec(
         }
         if error is not None:
             payload["error"] = error
+        if start_failed:
+            payload["failure_stage"] = "process_start"
         payload.update(
             {
                 "agent_call_id": active_agent_call_id,
                 "agent_call_kind": active_agent_call_kind,
                 "codex_call_id": active_codex_call_id,
+                "resume_session_id": requested_session_id,
+                "codex_session_id": observed_session_id,
             }
         )
         logger.event("codex_call", **payload)
@@ -821,6 +846,7 @@ def run_codex_exec(
     ) -> CodexOutcome:
         # probe は独立した agent call。元の session や output correction を使わない。
         nonlocal active_agent_call_id, active_agent_call_kind, active_codex_call_id
+        nonlocal requested_session_id, observed_session_id
         nonlocal quota_polls
         check_recovery_interruption()
         probe_parameter = _quota_availability_probe_parameter(parameter)
@@ -854,6 +880,7 @@ def run_codex_exec(
         active_agent_call_id = new_id(root, "ac")
         active_agent_call_kind = probe_parameter.agent_call_kind
         active_codex_call_id = new_id(root, "cc")
+        requested_session_id = observed_session_id = None
         probe_ts, probe_prompt, probe_stdout, probe_stderr, probe_output, probe_call = (
             _new_log_paths(active_codex_call_id)
         )
@@ -891,6 +918,7 @@ def run_codex_exec(
         outcome: CodexOutcome = "failed"
         returncode = None
         error = None
+        start_failed = False
         try:
             if reason == "quota":
                 quota_polls += 1
@@ -901,10 +929,12 @@ def run_codex_exec(
                 run_codex_env=probe_feedback.subprocess_env(codex_env),
                 timeout=probe_timeout_sec,
             )
-            probe_stdout.write_text(poll.stdout, encoding="utf-8")
-            probe_stderr.write_text(poll.stderr, encoding="utf-8")
+            _save_process_log(probe_stdout, poll.stdout)
+            _save_process_log(probe_stderr, poll.stderr)
             returncode = poll.returncode
-            outcome = classify_codex_call(poll.stdout, poll.returncode)
+            inspection = _inspect_stdout_log(probe_stdout, poll.returncode)
+            observed_session_id = inspection.session_id
+            outcome = inspection.outcome
             if outcome == "succeeded":
                 # 今回の最終回答だけを、依頼文と共通の応答定義に照合する。
                 from reference.request_builder.common.quota_probe import PROBE_RESPONSE
@@ -917,26 +947,21 @@ def run_codex_exec(
                     outcome = "failed"
                     error = "probe response missing or invalid"
             else:
-                error = codex_error_text(poll.stdout, poll.stderr) or "probe failed"
+                error = (
+                    _call_diagnostics(probe_stderr, inspection).strip()
+                    or "probe failed"
+                )
             check_recovery_interruption()
             return outcome
         except subprocess.TimeoutExpired as exc:
             # 部分 stdout の既知 marker だけで、無応答を以前の理由へ分類しない。
-            for path, content in (
-                (probe_stdout, exc.stdout),
-                (probe_stderr, exc.stderr),
-            ):
-                path.write_text(
-                    (
-                        content.decode("utf-8", errors="replace")
-                        if isinstance(content, bytes)
-                        else content or ""
-                    ),
-                    encoding="utf-8",
-                )
+            returncode = getattr(exc, "cmoc_process_returncode", None)
+            _save_interrupted_process_logs(exc, probe_stdout, probe_stderr)
             error = "recovery probe timed out"
             return "failed"
         except BaseException as exc:
+            start_failed = codex_process_start_failed(exc)
+            returncode = getattr(exc, "cmoc_process_returncode", returncode)
             error = format_codex_call_error(exc)
             outcome = "failed"
             _save_interrupted_process_logs(exc, probe_stdout, probe_stderr)
@@ -959,6 +984,7 @@ def run_codex_exec(
                     else outcome
                 ),
                 error=error,
+                start_failed=start_failed,
                 run_codex_home=probe_codex_home,
             )
 
@@ -970,6 +996,8 @@ def run_codex_exec(
         )
         active_agent_call_id = agent_call_id
         active_agent_call_kind = parameter.agent_call_kind
+        requested_session_id = resume_session_id
+        observed_session_id = None
         current_argv = _build_argv(output_path, resume_session_id)
         write_codex_prompt_log(prompt_path, current_prompt)
         _write_call_log(
@@ -984,6 +1012,11 @@ def run_codex_exec(
             run_schema_path=schema_path,
             run_call_data={
                 **base_call_data,
+                **(
+                    {"resume_session_id": requested_session_id}
+                    if requested_session_id
+                    else {}
+                ),
                 **(
                     {"resumed_from_codex_call_id": recovery_source_call_id}
                     if recovery_source_call_id
@@ -1038,10 +1071,10 @@ def run_codex_exec(
                     run_codex_env=environment,
                 )
         except BaseException as exc:
+            stopped_returncode = getattr(exc, "cmoc_process_returncode", None)
             if not tui_initial:
                 _save_interrupted_process_logs(exc, stdout_path, stderr_path)
             if tui_initial:
-                stopped_returncode = getattr(exc, "cmoc_process_returncode", None)
                 state = (
                     "exited"
                     if stopped_returncode is not None
@@ -1066,7 +1099,7 @@ def run_codex_exec(
                 run_stderr_path=stderr_path,
                 run_output_path=output_path,
                 started_at=attempt_started_at,
-                returncode=None,
+                returncode=stopped_returncode,
                 emit_exhausted=not isinstance(exc, KeyboardInterrupt),
             )
             startup_error = format_codex_call_error(exc)
@@ -1085,9 +1118,10 @@ def run_codex_exec(
                 run_output_path=output_path,
                 run_schema_path=schema_path,
                 started_at=attempt_started_at,
-                returncode=None,
+                returncode=stopped_returncode,
                 status="failed",
                 error=startup_error,
+                start_failed=codex_process_start_failed(exc),
             )
             if tui_initial and isinstance(exc, KeyboardInterrupt):
                 raise TuiStartupCancelled from exc
@@ -1095,8 +1129,12 @@ def run_codex_exec(
         finally:
             feedback_call.close()
         if not tui_initial:
-            stdout_path.write_text(result.stdout, encoding="utf-8")
-            stderr_path.write_text(result.stderr, encoding="utf-8")
+            _save_process_log(stdout_path, result.stdout)
+            _save_process_log(stderr_path, result.stderr)
+        inspection = _inspect_stdout_log(
+            stdout_path, result.returncode, requested_session_id
+        )
+        observed_session_id = inspection.session_id
         _ensure_correction_artifacts_unchanged(
             frozen_artifact_snapshot,
             run_call_path=call_path,
@@ -1131,12 +1169,10 @@ def run_codex_exec(
                     status="cancelled",
                 )
             raise
-        resume_session_id = resume_session_id or _extract_session_id_from_stdout_log(
-            stdout_path
-        )
-        outcome = classify_codex_call(result.stdout, result.returncode)
+        resume_session_id = requested_session_id or observed_session_id
+        outcome = inspection.outcome
         if outcome != "succeeded":
-            error_text = codex_error_text(result.stdout, result.stderr)
+            error_text = _call_diagnostics(stderr_path, inspection)
             if not tui_initial and outcome in {"quota", "transient"}:
                 _emit_codex_call_event(
                     run_purpose=purpose,

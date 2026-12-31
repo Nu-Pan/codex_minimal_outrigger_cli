@@ -409,10 +409,15 @@ def test_recovery_does_not_stop_at_old_retry_limits(monkeypatch, reason):
         (0, jsonl(COMPLETED), f"{PROBE_RESPONSE} extra"),
         (0, jsonl(COMPLETED), "x" * 4097),
         (0, "", PROBE_RESPONSE),
+        (
+            0,
+            jsonl(SESSION, {**SESSION, "thread_id": "another"}, COMPLETED),
+            PROBE_RESPONSE,
+        ),
         (1, jsonl(COMPLETED), PROBE_RESPONSE),
         (1, jsonl({"type": "error", "message": "authentication failed"}), None),
         subprocess.TimeoutExpired(
-            "codex", 0.1, output=b'{"type":"error","message":"Quota exceeded"}\n'
+            "codex", 0.1, output=b'{"type":"error","message":"Quota exceeded"}\r\n\xff'
         ),
     ],
 )
@@ -423,6 +428,10 @@ def test_unconfirmed_or_unrecoverable_probe_stops(
     with pytest.raises(CmocError, match="回復確認 probe"):
         execute(recovery_control_case)
     assert len(calls) == 2
+    if isinstance(probe_reply, subprocess.TimeoutExpired):
+        probe = recovery_control_case[-1].codex_call_records()[-1]
+        assert Path(probe["stdout_log_path"]).read_bytes() == probe_reply.output
+        assert probe["returncode"] is None
 
 
 def test_missing_probe_reply_cannot_reuse_previous_success(
@@ -493,6 +502,65 @@ def structured_recovery_case(recovery_control_case, monkeypatch):
         config,
         logger,
     )
+
+
+@pytest.mark.parametrize(
+    "line,reason",
+    [
+        ("", "invalid JSON"),
+        ("not-json", "invalid JSON"),
+        ('{"type":"item.completed","value":NaN}', "invalid JSON"),
+        ("[]", "expected object"),
+        ('{"type":"thread.started"}', "invalid thread_id"),
+        ('{"type":"thread.started","thread_id":7}', "invalid thread_id"),
+        ('{"type":"thread.started","thread_id":"  "}', "invalid thread_id"),
+        ('{"type":"thread.started","thread_id":"other"}', "conflicting thread_id"),
+    ],
+)
+def test_invalid_stream_blocks_acceptance_and_recovery(
+    structured_recovery_case, monkeypatch, line, reason
+):
+    # 有効な回答と最終成功を返しても、中間の異常から補正・回復へ進まない。
+    _, _, _, logger = structured_recovery_case
+    stdout = jsonl(SESSION) + line + "\n" + jsonl(QUOTA, COMPLETED)
+    calls = script_codex_calls(monkeypatch, [(0, stdout, '{"ok": true}')])
+    with pytest.raises(CmocError, match="呼び出しが失敗"):
+        execute(structured_recovery_case)
+    assert len(calls) == 1
+    [event] = logger.codex_call_records()
+    assert event["status"] == "failed"
+    assert "line 2:" in event["error"] and reason in event["error"]
+    assert Path(event["stdout_log_path"]).read_text() == stdout
+    assert Path(event["output_path"]).read_text() == '{"ok": true}'
+
+
+@pytest.mark.parametrize("terminal", [COMPLETED, QUOTA])
+def test_correction_rejects_different_session_even_without_new_terminal_failure(
+    structured_recovery_case, monkeypatch, terminal
+):
+    # 初回は同じ ID の再通知と途中エラーから成功し、補正時に別の ID が届く。
+    _, _, _, logger = structured_recovery_case
+    stdout = jsonl({"type": "thread.started", "thread_id": "other"}, terminal)
+    calls = script_codex_calls(
+        monkeypatch,
+        [
+            (0, jsonl(SESSION, SESSION, CAPACITY, COMPLETED), "{}"),
+            (0, stdout, '{"ok": true}'),
+        ],
+    )
+    with pytest.raises(CmocError, match="呼び出しが失敗"):
+        execute(structured_recovery_case)
+    assert len(calls) == 2
+    initial, correction = logger.codex_call_records()
+    assert initial["status"] == "output_correction_requested"
+    assert (
+        initial["codex_session_id"]
+        == correction["resume_session_id"]
+        == "original-session"
+    )
+    assert correction["status"] == "failed"
+    assert "line 1: thread_id differs from resume target" in correction["error"]
+    assert Path(correction["stdout_log_path"]).read_text() == stdout
 
 
 def test_recovery_during_correction_preserves_turn_budget(

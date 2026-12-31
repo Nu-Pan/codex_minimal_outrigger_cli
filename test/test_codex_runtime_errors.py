@@ -156,7 +156,21 @@ def test_codex_runtime_reports_missing_codex_cli(
     codex_call.assert_called_once()
     events = [json.loads(line) for line in logger.path.read_text().splitlines()]
     codex_events = [event for event in events if event["event"] == "codex_call"]
-    assert len(codex_events) == 1
-    assert codex_events[0]["status"] == "failed"
-    assert codex_events[0]["returncode"] is None
-    assert "Codex CLI が見つかりません" in codex_events[0]["error"]
+    [event] = codex_events
+    assert event["status"] == "failed"
+    assert event["returncode"] is None
+    assert "No such file or directory" in event["error"]
+    assert "codex" in event["error"]
+    # 確保済み ID と入力をたどれ、未取得の終了結果や回答を補っていない。
+    path = Path(event["call_log_path"])
+    call = json.loads(path.read_text())
+    assert path.name == f"{call['codex_call_id']}_call.json"
+    assert path.parent.name == logger.execution_id
+    for key in ("execution_id", "agent_call_id", "codex_call_id", "error"):
+        assert call[key] == event[key]
+    assert call["failure_stage"] == event["failure_stage"] == "process_start"
+    assert call.get("returncode") is None
+    assert call.get("codex_session_id") is event["codex_session_id"] is None
+    assert Path(call["prompt_log_path"]).read_text() == "prompt"
+    for key in ("stdout_log_path", "stderr_log_path", "output_path"):
+        assert not Path(call[key]).exists()

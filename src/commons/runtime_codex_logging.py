@@ -11,11 +11,21 @@ def write_codex_prompt_log(path: Path, prompt: str) -> None:
     path.write_text(prompt, encoding="utf-8")
 
 
+def codex_process_start_failed(error: BaseException) -> bool:
+    """起動処理で発生した OS 例外を、利用者向け例外への変換後も識別する。"""
+    # 終了後のファイル読み込み失敗などをプロセス生成失敗として記録しない。
+    cause = error.__cause__ if isinstance(error, CmocError) else error
+    return getattr(cause, "cmoc_process_start_failed", False) is True
+
+
 def format_codex_call_error(error: BaseException) -> str:
-    """Codex 起動失敗を console と event に共通の error text へ変換する。
+    """Codex 呼び出しの失敗を診断用の文字列へ変換する。
 
     根拠: {{work-root}}/spec/app_spec/console_and_file_log.md
     """
+    # 起動失敗は元の OS の診断を残し、日本語の案内は端末に出す。
+    if codex_process_start_failed(error):
+        return f"Codex process start failed: {error.__cause__ or error}"
     # CmocError は利用者向けの概要と診断用の詳細を結合して記録する。
     if isinstance(error, CmocError):
         return f"{error.summary}: {error.detail}"

@@ -2612,6 +2612,45 @@ def test_resolve_active_run_rejects_run_branch_from_another_session(
         lifecycle_module.resolve_active_run({"running"})
 
 
+def test_pending_join_restores_only_the_recorded_run(ready_run_session, monkeypatch):
+    """ready 初期化後は、保存した session と run が一致する場合だけ復元する。"""
+    context = _prepare_run(ready_run_session)
+    record = join_state_module.join_record(context)
+    state = SessionState.from_dict(_state(context.state_path))
+    state.run = RunPart()
+    write_state(context.state_path, state)
+    ready = context.state_path.read_bytes()
+
+    # 同じ session ID の別 run からも、他 session の run を指す記録からも戻さない。
+    other_run = context.run_branch.replace("run_000000", "run_000001")
+    with pytest.raises(CmocError, match="現在の branch"):
+        join_state_module.restore_pending_join(context.repo, other_run)
+    assert context.state_path.read_bytes() == ready
+    other_session = SESSION_ID.replace("sess_000000", "sess_000001")
+    replace(
+        record,
+        context=replace(
+            context,
+            run_branch=f"cmoc/run/{other_session}/{RUN_ID}",
+            run_worktree=context.run_worktree.parents[1] / other_session / RUN_ID,
+        ),
+    ).save()
+    with pytest.raises(CmocError, match="join 復旧記録"):
+        join_state_module.restore_pending_join(context.repo, context.session_branch)
+    assert context.state_path.read_bytes() == ready
+
+    # 同じ未完了記録で両方の worktree から解決し、復元された実体と状態を比べる。
+    record.save()
+    for directory in (context.run_worktree, context.session_worktree):
+        monkeypatch.chdir(directory)
+        write_state(context.state_path, state)
+        active, restored = lifecycle_module.resolve_active_run({"error"})
+        assert active == replace(context, state_before="error")
+        assert restored.run == RunPart(
+            "error", context.kind, RUN_BRANCH, context.run_fork_commit
+        )
+
+
 def test_set_run_state_rejects_overwriting_terminal_state(
     stored_running_run: EditingRunContext,
 ) -> None:

@@ -148,13 +148,22 @@ def script_codex_calls(monkeypatch, responses, *, on_call=None, stderr=""):
         response = next(replies)
         if isinstance(response, BaseException):
             raise response
-        returncode, stdout, output = response
+        # 試行ごとに stderr を変える場合だけ、共通値を上書きする。
+        if len(response) == 4:
+            returncode, stdout, output, call_stderr = response
+        else:
+            returncode, stdout, output = response
+            call_stderr = stderr
         if callback := kwargs.get("process_started_callback"):
             callback()
+        if isinstance(stdout, str):
+            stdout = stdout.encode()
+        if isinstance(call_stderr, str):
+            call_stderr = call_stderr.encode()
         if sink := kwargs.get("stdout"):
             sink.write(stdout)
         if sink := kwargs.get("stderr"):
-            sink.write(stderr)
+            sink.write(call_stderr)
         if callback := kwargs.get("stdout_line_callback"):
             for line in stdout.splitlines(keepends=True):
                 callback(line)
@@ -164,7 +173,7 @@ def script_codex_calls(monkeypatch, responses, *, on_call=None, stderr=""):
                 output_path.write_bytes(output)
             else:
                 output_path.write_text(output)
-        return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+        return subprocess.CompletedProcess(argv, returncode, stdout, call_stderr)
 
     monkeypatch.setattr(exec_module, "run_codex_subprocess", run)
     return calls
