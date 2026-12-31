@@ -118,6 +118,7 @@ Fake Codex CLI は、Real Codex CLI の代わりに決定論的な応答を返�
 
 | 検証対象 | 確認する結果 |
 |---|---|
+| 作業ごとの制約と sandbox | 各 file access mode [SPC-000017] で、初回に渡す最終 prompt に作業別の制限と例外 [SPC-000020] が含まれる。`READONLY` では、報告の重要事項確認 [SPC-000106] は指定した本文だけを読み、回復確認 [SPC-000057] は追加調査を行わないという指示をそれぞれ確認する。各呼び出しの argv で `--sandbox` と補助設定が共通規約 [SPC-000013] に一致し、作業上の制約に応じた sandbox 設定の追加や切り替えがないことを確かめる |
 | 共有設定の選択と反映 | realization 追従・refactor・feedback 修正の共有設定と、run・session join の競合解消の共有設定に異なる値を与える。各 builder が対応する共有キーを `agent_call_kind` として返し、`agent_calls` の各項目の変更が該当する経路の起動 argv に反映される。run join は自動 join と明示 join の両方を確認する |
 | 設定を共有する作業の識別 | ログ・feedback の分類には共有する種別を使い、各実行を agent call ID で区別する。両 join の競合解消では、作業先と両 commit の対応 [SPC-000262] も確認する |
 | 共有設定を使う各経路の指示・MCP・出力形式 | 編集範囲を含む最終 prompt の指示、MCP の提供・非提供、`--output-schema` の有無と指定先の本文を作業ごとの定義 [DEC-000022] と照合する。両 join では共通の出力 schema を使う。feedback の修正では、最終回答に schema を指定せず、判定案と作業失敗の報告の schema を修正用 MCP の `validate_result` の入力に使うことを確かめる [SPC-000644] |

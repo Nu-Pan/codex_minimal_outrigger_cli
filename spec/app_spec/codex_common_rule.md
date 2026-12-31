@@ -108,9 +108,11 @@ cmoc は、`AgentCallParameter`、`CmocConfig` などから決まる呼び出し
 
 ### [SPC-000013] Codex CLI sandbox
 
+cmoc は sandbox をセキュリティ上の境界として使う。作業ごとの読み書きの上限 [DEC-000006] や調査範囲など、agent が守るワークフロー上の制約はプロンプトで伝える [DEC-000011]。これらの制約を強制するために、sandbox の設定（mode と補助設定を含む）を組み立てたり切り替えたりしない [DEC-000144]。
+
 すべての Codex CLI 呼び出しで、専用引数 `--sandbox` を明示する。`AgentCallParameter` を使う呼び出しでは、すべての有効な file access mode [DEC-000020] に `workspace-write` を使う。未知の mode は起動前に拒否する。`AgentCallParameter` を使用しない動作確認用の呼び出しでは `--sandbox read-only` を使う。
 
-`AgentCallParameter.file_access_mode` は、プロンプトで指示するファイルアクセス制限 [SPC-000017] を選ぶ。`READONLY` でも一時作業領域への書き込みを許容する。OS sandbox でリポジトリ全体への書き込みを禁止することは目的としない。
+`AgentCallParameter.file_access_mode` は、プロンプトで指示するファイルアクセス制限 [SPC-000017] を選ぶ。`READONLY` では四区分への書き込みをプロンプトで禁じる。一時作業領域 [SPC-000018] への書き込みは許容し、`--sandbox read-only` には切り替えない。
 
 sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_mode` を上書きしてはならない。`workspace-write` を使う呼び出しでは、`/tmp` を書き込み対象に含める補助設定として、`sandbox_workspace_write.exclude_slash_tmp=false` を呼び出し単位で明示的に上書きする。この補助設定には、Codex CLI 引数による設定の上書き [SPC-000011] に従って `--config` を使う。
 
@@ -166,7 +168,7 @@ agent が直接読む場合、`{{work-root}}` ツリー外であることだけ�
 
 完全 prompt には、すべての mode で `build_file_access_policy` が返す共通制限、作業別の制限と例外 [DEC-000021] を組み込む [DEC-000020]。
 
-path ごとの読み書き可否などの詳細な制限を sandbox に反映しようとしてはならない。詳細なファイルアクセス制限がプロンプトだけで指示され、sandbox では強制されないことを許容する。
+例えば、apply の形式検証・修正から spec 同期へ進むと、作業別の mode [SPC-000017] に応じてプロンプトで示す読み書きの範囲が変わる。sandbox の設定は共通のままとし [SPC-000013]、パスごとの制限を permission profile や sandbox 設定に変換しない [SPC-000022]。
 
 ### [SPC-000021] 読み書きの責任分界
 

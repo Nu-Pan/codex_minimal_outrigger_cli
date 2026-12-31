@@ -17,6 +17,7 @@ import reference.other.path_model as path_model_module
 import typer
 from _cli_support import runner
 from _codex_support import (
+    assert_agent_sandbox,
     call_decision_validation,
     codex_arg_value,
     codex_override_config,
@@ -256,10 +257,14 @@ def test_complete_prompt_and_initial_handoff_use_saved_stdin_and_actual_call(
             )
 
         calls = fake_initial(monkeypatch, on_call=observe)
+        dialogs = fake_tui(monkeypatch)
         result = tui_module.run_codex_tui(
             parameter, root=directory, config=CmocConfig()
         )
         assert result.returncode == 0
+        [dialog] = dialogs
+        assert_agent_sandbox(calls[0]["argv"])
+        assert_agent_sandbox(dialog["argv"])
         initial = [row for row in events(logger) if row["event"] == "tui_initial_exec"]
         assert [row["process_state"] for row in initial] == [
             "prepared",
@@ -612,6 +617,7 @@ def test_public_resume_uses_current_settings_and_self_contained_logs(
     directory, monkeypatch, builder, command
 ):
     calls, source = failed_initial_success(directory, monkeypatch, builder, command)
+    dialogs = fake_tui(monkeypatch)
     path_contexts = Mock(wraps=tui_module.AgentCallPathContext)
     monkeypatch.setattr(tui_module, "AgentCallPathContext", path_contexts)
     source_text = source.read_text()
@@ -633,6 +639,7 @@ def test_public_resume_uses_current_settings_and_self_contained_logs(
         )
         # 適格性の検査・今回の準備・対話 process の導出を保ち、ログ用には増やさない。
         assert path_contexts.call_count == 3
+        assert_agent_sandbox(dialogs[-1]["argv"])
         [current] = set(logs_dir(directory).glob("*.jsonl")) - existing
         rows = [json.loads(line) for line in current.read_text().splitlines()]
         prepared = next(row for row in rows if row["event"] == "tui_process_prepared")

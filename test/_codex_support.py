@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -76,8 +77,48 @@ def codex_arg_value(args: list[str], flag: str) -> str | None:
     return args[args.index(flag) + 1] if flag in args else None
 
 
+def _codex_overrides(argv: list[str]) -> Iterator[tuple[str, str]]:
+    # 上書きの順序と重複を保ち、専用引数と設定値を区別する。
+    for index, arg in enumerate(argv):
+        if arg in {"--config", "-c"}:
+            yield arg, argv[index + 1]
+        elif arg.startswith("--config="):
+            yield arg, arg.removeprefix("--config=")
+        elif arg.startswith("-c"):
+            yield arg, arg[2:].removeprefix("=")
+
+
+def assert_agent_sandbox(argv: list[str]) -> None:
+    """Fake が受け取った argv の sandbox 設定が全作業で共通か確かめる。"""
+    # 専用引数の重複や、別の引数による権限の切り替えも検出する。
+    options = [arg.partition("=")[0] for arg in argv]
+    assert options.count("--sandbox") == 1
+    assert codex_arg_value(argv, "--sandbox") == "workspace-write"
+    assert not any(arg.startswith(("-s", "-p")) for arg in argv)
+    assert not set(options) & {
+        "--add-dir",
+        "--profile",
+        "--approve-for-me",
+        "--not-so-yolo",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "--yolo",
+    }
+
+    # 同じ設定の再指定も検出できるよう、TOML を統合する前に照合する。
+    overrides = []
+    for arg, value in _codex_overrides(argv):
+        if any(
+            key.startswith(("sandbox", "permission", "default_permissions"))
+            for key in tomllib.loads(value)
+        ):
+            overrides.append((arg, value))
+    assert overrides == [
+        ("--config", "sandbox_workspace_write.exclude_slash_tmp=false")
+    ]
+
+
 def codex_override_config(args: list[str]) -> dict[str, object]:
-    """assertion 用に繰り返された Codex `--config key=value` argument を merge する。"""
+    """assertion 用に Codex の `--config` と `-c` の設定を統合する。"""
     result: dict[str, object] = {}
 
     def merge(target: dict[str, object], source: dict[str, object]) -> None:
@@ -89,9 +130,8 @@ def codex_override_config(args: list[str]) -> dict[str, object]:
             else:
                 target[key] = value
 
-    for index, arg in enumerate(args):
-        if arg == "--config":
-            merge(result, tomllib.loads(args[index + 1]))
+    for _, value in _codex_overrides(args):
+        merge(result, tomllib.loads(value))
     return result
 
 

@@ -11,6 +11,7 @@ from unittest.mock import Mock
 import pytest
 import reference.other.path_model as path_model
 from _codex_support import (
+    assert_agent_sandbox,
     codex_arg_value,
     codex_override_config,
     script_codex_calls,
@@ -127,6 +128,7 @@ def assert_launch(call, config, parameter):
         assert prompt == parameter.prompt
     assert call["cwd"] == parameter.agent_call_cwd
     assert codex_arg_value(call["argv"], "--cd") == str(parameter.agent_call_cwd)
+    assert_agent_sandbox(call["argv"])
     selected = config.codex.agent_calls[parameter.agent_call_kind]
     assert codex_arg_value(call["argv"], "--model") == selected.model
     override = codex_override_config(call["argv"])

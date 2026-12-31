@@ -61,6 +61,7 @@ from .runtime_logging import SubcommandLogger, current_subcommand_logger
 from .runtime_paths import schema_store_dir
 
 RUN_PROCESS_TRACKING_ENV = "CMOC_RUN_PROCESS_ID_PATH"
+_APPROVAL_ARGS = ("--ask-for-approval", "on-request")
 _active_run_process_tracking_path: Path | None = None
 
 
@@ -557,7 +558,8 @@ def _open_codex_member_fd(pid: int, expected_start: int) -> int | None:
 
 
 def file_access_to_sandbox_mode(mode: FileAccessMode) -> str:
-    """論理的な file access mode に対応する Codex CLI sandbox を選ぶ。"""
+    """file access mode を検証し、全 agent call 共通の sandbox を返す。"""
+    # 作業別の制限はプロンプトで伝える [DEC-000144]。
     match mode:
         case (
             FileAccessMode.READONLY
@@ -953,8 +955,7 @@ def build_codex_override_args(
     # https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/core/src/config/mod.rs#L753-L773
     notification_argv: list[JsonTomlValue] = list(notification_command or ())
     args = [
-        "--ask-for-approval",
-        "on-request",
+        *_APPROVAL_ARGS,
         "--model",
         call_config.model,
         "--sandbox",
@@ -1085,6 +1086,9 @@ def _verify_mcp_server(
         if argument not in {"-c", "--config"}:
             continue
         assignment = argv[position + 1]
+        # 動作確認用の sandbox [SPC-000013] には agent の書き込み用設定を渡さない。
+        if assignment.startswith("sandbox_workspace_write."):
+            continue
         overrides.extend(("-c", assignment))
         if assignment.startswith(server_key + "="):
             expected = tomllib.loads("server = " + assignment.split("=", 1)[1])[
@@ -1099,6 +1103,9 @@ def _verify_mcp_server(
             [
                 "codex",
                 "--no-daemon",
+                "--sandbox",
+                "read-only",
+                *_APPROVAL_ARGS,
                 *overrides,
                 "mcp",
                 "get",
