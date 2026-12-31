@@ -53,6 +53,7 @@ def _cmoc_run_abandon_body() -> TerminalResult:
     # abandon は run branch を merge しないため、entry 集合を通常どおり同期する。
     run_doctor_preprocess(work_root())
     start_subcommand_step(2, "active run を特定", "resolve active run")
+    update_primary_report_fields(abandon_preconditions="not_confirmed")
     initial_context, _ = resolve_active_run(
         {"running", "joinable", "error"},
         allow_missing_run_worktree=True,
@@ -72,6 +73,8 @@ def _cmoc_run_abandon_body() -> TerminalResult:
             state_after=state.run.state,
         )
         _require_abandonable(initial_context, context)
+        # 停止を確認できなければ、破棄直前の再検査には進めない。
+        update_primary_report_fields(abandon_preconditions="incomplete")
         warnings: list[str] = []
         stopped = "not_running"
         if state.run.state == "running":
@@ -80,12 +83,15 @@ def _cmoc_run_abandon_body() -> TerminalResult:
             stopped = _stop_error_run(context, warnings)
         else:
             stopped = _stop_joinable_run(context, warnings)
-        update_primary_report_fields(process_stop=stopped)
+        update_primary_report_fields(
+            process_stop=stopped, abandon_preconditions="not_confirmed"
+        )
         # 停止処理中の自動 join や対象の交替を、最初の削除より先に検出する。
         current, state = resolve_active_run(
             {"running", "joinable", "error"}, allow_missing_run_worktree=True
         )
         _require_abandonable(context, current)
+        update_primary_report_fields(abandon_preconditions="completed")
         if context.kind == "feedback_report":
             from sub_commands.feedback.recovery import finish_manual_feedback_run
 

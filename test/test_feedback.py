@@ -3747,6 +3747,15 @@ def test_feedback_preconditions_preserve_existing_changes_and_raw(
             else "git 未コミット差分が存在します。"
         )
         assert expected_error in result.output, (condition, result.output)
+        checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+        if condition == "inactive":
+            assert (
+                "feedback report の session・排他条件: 成立を確認できません" in checks
+            )
+            assert "編集 run の開始条件" not in checks
+        else:
+            assert "feedback report の session・排他条件: 完了" in checks
+            assert "編集 run の開始条件: 成立を確認できません" in checks
         assert run_git(root, "rev-parse", "HEAD").stdout == original_head, condition
         assert run_git(root, "status", "--porcelain").stdout == original_status, (
             condition

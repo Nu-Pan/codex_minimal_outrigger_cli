@@ -509,6 +509,8 @@ def test_close_failure_recovers_fixed_targets_and_preserves_confirmed_state(
     failed = _close(issue)
     assert failed.exit_code == 1, failed.output
     assert "feedback/invocation" in str(terminal_primary_report(failed))
+    checks = report_section(terminal_primary_report(failed).read_text(), "検証範囲")
+    assert "手動 close の条件: 完了" in checks
     state = feedback_state.validate_feedback_state(root)
     assert (issue["issue_id"] not in state.issues) == published
     if not published:
@@ -554,6 +556,8 @@ def test_close_failure_recovers_fixed_targets_and_preserves_confirmed_state(
 
 
 def test_close_input_failures_save_invocation_reports(open_case, monkeypatch):
+    # 入力は有効でも案件が見つからない場合を、入力自体の拒否と区別する。
+    unknown_case = ["fbc_zzzzzz_2026-10-08_00-00", "--reason", "external fix"]
     root, _ = open_case
     # CLI 解析エラーは共通 wrapper の doctor を通る。修復・索引同期の
     # 検査は reported_case と test_doctor_cli.py に残す。
@@ -566,7 +570,7 @@ def test_close_input_failures_save_invocation_reports(open_case, monkeypatch):
         ["fbc_zzzzzz_2026-10-08_00-00"],
         ["fbc_zzzzzz_2026-10-08_00-00", "--reason", ""],
         ["fbc_zzzzzz_2026-10-08_00-00", "--reason", "  "],
-        ["fbc_zzzzzz_2026-10-08_00-00", "--reason", "external fix"],
+        unknown_case,
         ["fbc_zzzzzz_2026-10-08_00-00", "--reason"],
         ["fbc_zzzzzz_2026-10-08_00-00", "--report", "output.md"],
         ["fbc_zzzzzz_2026-10-08_00-00", "extra", "--reason", "fixed"],
@@ -575,7 +579,15 @@ def test_close_input_failures_save_invocation_reports(open_case, monkeypatch):
             app, ["feedback", "close", *arguments], catch_exceptions=False
         )
         assert result.exit_code == 1, (arguments, result.output)
-        assert "feedback/invocation" in str(terminal_primary_report(result)), arguments
+        report = terminal_primary_report(result)
+        assert "feedback/invocation" in str(report), arguments
+        checks = report_section(report.read_text(), "検証範囲")
+        if arguments == unknown_case:
+            assert "feedback close の入力検査: 完了" in checks
+            assert "手動 close の条件: 成立を確認できません" in checks
+        else:
+            assert "feedback close の入力検査: 失敗" in checks
+            assert "手動 close の条件" not in checks
         assert feedback_state.load_active_state(root) == before, arguments
         assert close_state.load_close_work(root) is None, arguments
         assert feedback_state.load_report_cut(root) is None, arguments

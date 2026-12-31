@@ -205,6 +205,14 @@ def _recorded_checks(fields: dict[str, object]) -> list[str]:
 
     # 復旧で以前の検査を使った場合は、今回の検査と区別する。
     for name, label in (
+        ("session_fork_preconditions", "session の開始条件"),
+        ("session_abandon_preconditions", "session の破棄条件"),
+        ("session_join_preconditions", "session の取り込み条件"),
+        ("session_recovery_preconditions", "session の後処理の再開条件"),
+        ("feedback_preconditions", "feedback report の session・排他条件"),
+        ("close_input_validation", "feedback close の入力検査"),
+        ("close_preconditions", "手動 close の条件"),
+        ("run_start_preconditions", "編集 run の開始条件"),
         ("abandon_preconditions", "停止処理前後の run の同一性と破棄条件の検査"),
         ("join_preconditions", "取り込みの事前条件"),
         ("join_diff_validation", "取り込み対象の差分検査"),
@@ -213,7 +221,10 @@ def _recorded_checks(fields: dict[str, object]) -> list[str]:
             result = {
                 "completed": "完了",
                 "failed": "失敗",
+                "incomplete": "未完了",
+                "not_confirmed": "成立を確認できません",
                 "not_run": "未実行",
+                "preliminary": "封印前の検査のみ完了",
                 "reused": "以前の検査結果を使用",
                 "previously_completed": "以前の実行で完了",
             }.get(str(fields[name]), "未確認")

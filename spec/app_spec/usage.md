@@ -10,7 +10,9 @@
 
 ## [SPC-000515] 想定 workflow
 
-以下では main worktree で session を開始し、同じ場所で提案・編集内容と成果を確認する [DEC-000043]。`cmoc decision assist` と `cmoc tui` の新規起動先は、別の worktree から呼び出しても main worktree となる [SPC-000076]。
+一つの session で決定の反映と成果の確認を繰り返す [DEC-000043]。以下は main worktree で session を開始し、同じ場所で提案・編集内容と成果を確認する例である。`cmoc decision assist` と `cmoc tui` の新規起動先は、別の worktree から呼び出しても main worktree となる [SPC-000076]。
+
+成果を確かめた後の改善 [DEC-000044] では、手順 4 と 5 のうち必要な作業を選ぶ。問題の解決に要求の変更が必要なら、手順 3 に戻って決定を見直し、反映後の成果で解決を確かめる。
 
 1. 人間が作業対象の `{{local-branch}}` へ移動する。
 2. 人間が `cmoc session fork` で作業を始める [DEC-000035]。
@@ -22,12 +24,12 @@
     - 要求を変えずに仕様を見直すときや、実装を調査・修正するときは、`cmoc tui` で個別に依頼できる [DEC-000038]。エージェントが補った仕様を見直すたびに decision を追加する必要はない [SPC-000270]。assist では実装を調べず [SPC-000329]、apply では今回の差分と無関係な修正を扱わない [SPC-000272]。
     - 直接編集、assist での編集 [SPC-000329]、tui での編集 [SPC-000501] のいずれでも、人間は元からの変更と今回の編集を区別して差分を確かめる。関連する参照の修正も含め、採用分を `{{cmoc-session-branch}}` 上で `git commit` する。次の編集 run や session 終了の前に未コミットの変更を整理する [DEC-000008]。
     - 要求の変更を反映するときや、spec だけを変更して実装の追従が残るときは、同じ session で `cmoc decision apply` を実行する [DEC-000043]。差分の影響が及ぶ範囲で spec を見直し、要求と同期後の spec に realization を合わせる。実装追従の比較には、spec だけを変更した差分も含める [SPC-000314]。人間は報告と session branch へ自動で取り込まれた成果を確認し、必要に応じて相談に戻る。
-4. 成果を確認した後、必要に応じて改善を進める [DEC-000044]。仕様への適合と必要な回帰検出能力を保ち、テストと実装のムダを網羅的に削減する。
+4. 実装やテストを改善する場合は、仕様への適合と必要な回帰検出能力を保ち、テストと実装のムダを網羅的に削減する。
     1. 人間が `cmoc realization refactor` を呼び出す。
     2. 巡回の進捗、確定済み変更、測定済みのテスト時間を見て、人間が適当な時点で `Ctrl+C` を押す。変更なしの巡も反復し、全件処理や数値目標の達成では自動終了しない。
     3. cmoc は子 process の停止と未確定作業の rollback を終え、確定済み成果物と refactor state を自動 join して正常中断を完了する。
     4. 続ける場合は、新しい `cmoc realization refactor` を開始する。調査対象の選択順序 [SPC-000438] に従い、同じ run の実行途中は復元しない。
-5. 必要に応じて、人間が `cmoc feedback report` を呼び出す。
+5. 記録した問題に対処する場合は、人間が `cmoc feedback report` を呼び出す。
     - session worktree と staging area は clean にする。
     - cmoc は run 上で spec・realization の安全な修正を issue ごとに commit し、処理中の新しい issue も intake wave で可能な限り処理する。
     - 自然完了では、自動 join 後の session で全判定の根拠が有効なことを確かめてから最新状態と publication report を確定する [SPC-000396]。競合がなくても、判定の前提が変わり有効性を確認できなければ、修正を取り込んだまま一覧の公開と入力の消費を保留する。再確認待ち [SPC-000395] では新しい `cmoc feedback report` で確認し直す。
