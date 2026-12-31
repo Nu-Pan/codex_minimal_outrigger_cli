@@ -18,6 +18,12 @@ FEEDBACK_PROTOCOL_ENV = "CMOC_FEEDBACK_PROTOCOL_VERSION"
 REPORTER_PROTOCOL_VERSION = "1"
 
 
+def contains_feedback_capability(payload: object, capability: str) -> bool:
+    """申告のキー・値に報告用の認証情報が混入していないか調べる。"""
+    # 発行する値は URL-safe なので JSON の文字列内でもエスケープされない。
+    return capability in json.dumps(payload, ensure_ascii=False)
+
+
 @lru_cache(maxsize=1)
 def load_reporter_input_schema() -> dict[str, Any]:
     """reference package resource の JSON object を読み、discovery と検査で共有する。"""

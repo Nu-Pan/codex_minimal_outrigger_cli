@@ -31,6 +31,7 @@ from .runtime_feedback_protocol import (
     FEEDBACK_COLLECTOR_PORT_ENV,
     FEEDBACK_PROTOCOL_ENV,
     REPORTER_PROTOCOL_VERSION,
+    contains_feedback_capability,
 )
 from .runtime_feedback_store import (
     FeedbackRejected,
@@ -439,6 +440,9 @@ class FeedbackInvocation:
             context = self._calls.get(capability)
             if context is None or not context.accepting:
                 raise FeedbackRejected("context_invalid", "call context is unavailable")
+            # 受け入れ検査・マスキングに渡す前に、認証情報と本文の分離を確認する。
+            if contains_feedback_capability(payload, capability):
+                raise FeedbackRejected("suspected_secret", "unsafe feedback payload")
             cutoff = reserved_at - 60
             while context.accepted_times and context.accepted_times[0] < cutoff:
                 context.accepted_times.popleft()

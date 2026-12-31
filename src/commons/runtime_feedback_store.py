@@ -35,6 +35,7 @@ from .runtime_feedback_protocol import (
     load_reporter_input_schema,
 )
 from .runtime_ids import is_common_id, new_id
+from .runtime_secrets import mask_secrets
 
 OBSERVATION_SCHEMA_VERSION = 1
 REPORTER_VERSION = "1"
@@ -433,49 +434,22 @@ def _store_observation(
         ) from exc
 
 
-_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "private_key",
-        re.compile(
-            r"-----BEGIN (?:ENCRYPTED |RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----.*?"
-            r"-----END (?:ENCRYPTED |RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----",
-            re.DOTALL,
-        ),
-    ),
-    (
-        "authorization",
-        re.compile(r"(?im)\bAuthorization\s*:\s*[^\r\n]+"),
-    ),
-    (
-        "credential",
-        re.compile(
-            r"(?<![A-Za-z0-9])(?:AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|"
-            r"github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,})"
-        ),
-    ),
-)
-
-
-def _mask_text(value: str) -> tuple[str, int]:
-    """高確度の secret pattern だけを定型 marker へ置換する。"""
-    masked = value
-    count = 0
-    for kind, pattern in _SECRET_PATTERNS:
-        masked, replacements = pattern.subn(f"[REDACTED:{kind}]", masked)
-        count += replacements
-    return masked, count
-
-
 def mask_feedback_text(value: str) -> str:
     """report cut に保存する text へ raw observation と同じ secret masking を適用する。"""
     # {{work-root}}/spec/app_spec/feedback_state.md
-    return _mask_text(value)[0]
+    # 参照元の抜粋などで鍵の範囲を確定できない場合は本文を出さない。
+    result = mask_secrets(value)
+    return result[0] if result is not None else "[REDACTED:private_key]"
 
 
 def _mask_payload(value: Any) -> tuple[Any, int]:
     """JSON object の key と value 内の文字列を再帰的に secret masking する。"""
+    # 申告は一部でも安全に置換できない場合、保存前に全体を拒否する。
     if isinstance(value, str):
-        return _mask_text(value)
+        result = mask_secrets(value)
+        if result is None:
+            raise FeedbackRejected("suspected_secret", "unsafe secret boundary")
+        return result
     if isinstance(value, list):
         masked_items: list[Any] = []
         total = 0
@@ -488,10 +462,7 @@ def _mask_payload(value: Any) -> tuple[Any, int]:
         masked_object: dict[str, Any] = {}
         total = 0
         for key, item in value.items():
-            masked_key: Any = key
-            key_count = 0
-            if isinstance(key, str):
-                masked_key, key_count = _mask_text(key)
+            masked_key, key_count = _mask_payload(key)
             if masked_key in masked_object:
                 raise FeedbackRejected(
                     "suspected_secret",

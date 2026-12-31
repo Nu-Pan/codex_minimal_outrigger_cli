@@ -15,6 +15,7 @@ from .runtime_feedback_protocol import (
     FEEDBACK_COLLECTOR_PORT_ENV,
     FEEDBACK_PROTOCOL_ENV,
     REPORTER_PROTOCOL_VERSION,
+    contains_feedback_capability,
     load_reporter_input_schema,
 )
 from .runtime_ids import is_common_id
@@ -159,6 +160,9 @@ def _submit(payload: object) -> dict[str, object]:
         )
     if protocol != REPORTER_PROTOCOL_VERSION:
         return _rejected("protocol_mismatch", "feedback protocol mismatch", False)
+    # 認証情報が申告本文に入った場合は collector に転送しない。
+    if contains_feedback_capability(payload, capability):
+        return _rejected("suspected_secret", "unsafe feedback payload", False)
     request = {
         "protocol": REPORTER_PROTOCOL_VERSION,
         "capability": capability,

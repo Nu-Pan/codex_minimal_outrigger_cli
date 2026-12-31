@@ -144,7 +144,15 @@ def create_tui_notification_callback(
 
 def repository_label(repository_root: Path) -> str:
     """full path を含まない短い repository 識別子を返す。"""
-    return _short_text(repository_root.name, "repository")
+    # 単独起動する callback には、親で検査した識別子だけを渡す。
+    from .runtime_secrets import contains_secret
+
+    # 短縮する前に検査し、秘密情報や Windows パスを含む名前を出さない。
+    name = repository_root.name
+    if not name or "\\" in name or contains_secret(name):
+        digest = hashlib.sha256(os.fsencode(repository_root)).hexdigest()
+        return f"repository-{digest[:10]}"
+    return _short_text(name, "repository")
 
 
 def notify_terminal_result(

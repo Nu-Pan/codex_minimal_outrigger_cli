@@ -25,6 +25,7 @@ from config.cmoc_config import (
 
 from .runtime_errors import CmocError
 from .runtime_paths import config_path
+from .runtime_secrets import contains_secret
 
 # 固定の項目集合だけを正本から導出し、入力ごとの検証では再構築しない。
 _CONFIG_RECORD_FIELDS = {
@@ -428,6 +429,65 @@ def _reject_symlinked_config_path(path: Path) -> None:
         current = parent
 
 
+_CREDENTIAL_FIELDS = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "x_api_key",
+        "authorization",
+        "access_token",
+        "refresh_token",
+        "bearer_token",
+        "experimental_bearer_token",
+        "token",
+        "secret",
+        "client_secret",
+        "password",
+        "private_key",
+    }
+)
+
+
+def _secret_field(data: dict[str, Any]) -> str | None:
+    """秘密情報が疑われる項目の位置を返す。"""
+    # 検証エラーの詳細や補完候補に値が入る前に、任意の入れ子も調べる。
+    pending: list[tuple[str, object]] = [("config", data)]
+    while pending:
+        field, value = pending.pop()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                # キー自体が秘密情報ならその親までに表示を限定する。
+                if contains_secret(key):
+                    return field
+                child_field = f"{field}.{key}"
+                # 環境変数で渡すヘッダーの値は変数名。実際の値には展開しない。
+                if (
+                    isinstance(child, str)
+                    and child.strip()
+                    and not field.endswith(".env_http_headers")
+                    and key.lower().replace("-", "_") in _CREDENTIAL_FIELDS
+                ):
+                    return child_field
+                pending.append((child_field, child))
+        elif isinstance(value, list):
+            pending.extend((f"{field}[{i}]", item) for i, item in enumerate(value))
+        elif isinstance(value, str) and contains_secret(value):
+            return field
+    return None
+
+
+def _check_shared_config(path: Path, data: dict[str, Any]) -> None:
+    """保存や追跡の前に設定全体を調べ、秘密情報の位置だけを伝える。"""
+    # 修正箇所を示し、設定の値や元の JSON は診断に含めない。
+    field = _secret_field(data)
+    if field is not None:
+        raise CmocError(
+            "Git で共有する設定に秘密情報を検出しました。",
+            [f"{path} の {field} から秘密情報を取り除き、手動で修正してください。"],
+            f"path: {path}\nitem: {field}",
+        )
+
+
 def write_config(path: Path, config: CmocConfig) -> None:
     """config JSON を人間が確認しやすい安定した表現で保存する。"""
     _reject_symlinked_config_path(path)
@@ -441,10 +501,13 @@ def write_config(path: Path, config: CmocConfig) -> None:
             ],
             str(path),
         )
+    # 新規生成・補完後の最終状態にも同じ検査を適用する。
+    data = config_to_dict(config)
+    _check_shared_config(path, data)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(
-            config_to_dict(config),
+            data,
             ensure_ascii=False,
             indent=2,
             allow_nan=False,
@@ -470,8 +533,9 @@ def _search_config_failure(
     )
 
 
-def _read_config_data(path: Path) -> dict[str, Any]:
-    """既存 JSON を構造を保ったまま読む。"""
+def read_shared_config(path: Path) -> tuple[str, dict[str, Any]]:
+    """秘密情報を検査した設定の原文と、同じ原文から復元した JSON を返す。"""
+    # 設定の読み込みと Git に渡す内容の検査で同じ境界を使う。
     _reject_symlinked_config_path(path)
     # {{work-root}}/spec/app_spec/error_handling.md
     # 特殊 file を read_text する前に拒否し、設定読み込みを即時に失敗させる。
@@ -487,10 +551,22 @@ def _read_config_data(path: Path) -> dict[str, Any]:
             ["{{work-root}}/.cmoc/gt/config.json を通常の file に修正してください。"],
             str(path),
         )
+
+    def checked_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        # 重複キーで隠れた値も、原文のまま Git に追加され得る。
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                _check_shared_config(path, {key: result[key]})
+            result[key] = value
+        return result
+
     try:
+        content = path.read_text(encoding="utf-8")
         data = json.loads(
-            path.read_text(encoding="utf-8"),
+            content,
             parse_constant=_reject_non_json_constant,
+            object_pairs_hook=checked_object,
         )
     except (OSError, UnicodeError, ValueError, RecursionError) as exc:
         raise CmocError(
@@ -504,7 +580,9 @@ def _read_config_data(path: Path) -> dict[str, Any]:
             [f"{path} の top-level を object に手動で修正してください。"],
             f"path: {path}\nitem: <file>\nreason: top-level が object ではありません",
         )
-    return data
+    # 補完なしで既存ファイルを Git 追跡対象にする場合もここを通る。
+    _check_shared_config(path, data)
+    return content, data
 
 
 def _saved_search_config(path: Path, data: dict[str, Any]) -> DocumentSearchConfig:
@@ -539,7 +617,7 @@ def _config_from_saved_data(path: Path, data: dict[str, Any]) -> CmocConfig:
 def load_config(root: Path) -> CmocConfig:
     """保存済み JSON の検索設定を厳格に検証して config に復元する。"""
     path = config_path(root)
-    data = _read_config_data(path)
+    _, data = read_shared_config(path)
     return _config_from_saved_data(path, data)
 
 
@@ -562,7 +640,7 @@ def sync_config(
         write_config(path, config)
         return ConfigSyncResult(config, True, defaults, True)
 
-    data = _read_config_data(path)
+    _, data = read_shared_config(path)
     search = data.get("document_search")
     if "document_search" not in data:
         additions = defaults
