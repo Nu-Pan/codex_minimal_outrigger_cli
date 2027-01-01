@@ -66,7 +66,7 @@ normalization と issue remediation では、調査対象の再報告が追加 e
 
 各 raw observation の schema、path、および canonical hash は、対応する intake wave または wave 終了時の追加入力記録と一致しなければならない。同じ observation ID で hash が異なる場合は corruption とする。
 
-1 件でも validation を通過できない input がある場合は、publication を行わない。invalid input を処理済みとして削除せず、path と理由を invocation report と subcommand log に示す。
+1 件でも validation を通過できない input がある場合は、publication を行わない。invalid input を処理済みとして削除せず、path と理由を今回の詳細記録と subcommand log に残す。invocation report には停止理由と必要な対処を示す。
 
 ### [SPC-000383] machine observation
 
@@ -267,7 +267,7 @@ artifact の hash 一致は記録の不変性を示す検査であり、マー�
 
 この経路では、current pointer、active、history、および入力の消費状態を更新しない。raw observation と直前の active record を次回 report の入力として保持する。公開の準備中に作成した未公開の generation・history・report は、今回の manifest が特定するものだけ回収する。封印済み report cut と checkpoint、および対象 issue を含む未公開での終了記録は保持する。
 
-再確認待ちの選択と未完了の終了処理を durable に記録してから、invocation report の保存、`ready` 初期化、および使用済み run 資源の cleanup を完了する。終了処理が完了した cut は publication recovery の対象から除外する。次の新しい `cmoc feedback report` は現在の session tree、pending observation、および直前の active record から全候補を再確認する。保留した checkpoint を公開の許可として再利用しない。
+再確認待ちの選択と未完了の終了処理を durable に記録してから、run の後処理 [SPC-000353] に従い、中間の結果保存、`ready` 初期化、使用済み run 資源の cleanup を経て今回の実行を報告する。終了処理が完了した cut は publication recovery の対象から除外する。次の新しい `cmoc feedback report` は現在の session tree、pending observation、および直前の active record から全候補を再確認する。保留した checkpoint を公開の許可として再利用しない。
 
 終了処理中に失敗した場合は、`run.state=error` と復旧記録を保持し、join 後の公開失敗 [SPC-000399] に従って残る処理だけを再開する。一度再確認待ちとした cut を、同じ run の recovery で公開へ戻してはならない。再確認待ちの終了処理と次の新規 report は、別の invocation とする。
 
@@ -281,7 +281,7 @@ report の `result` と invocation の成否の区別は、feedback の最新状
 
 採用結果に `inconclusive` がなければ、正常 report として `ok` または `attention` を publication する。
 
-issue commit ID、変更 path、agent verification、および cmoc の機械検査結果は、history から参照できる run report、invocation report、または subcommand log に残してよい。自動修正済み issue の詳細を現在の案件一覧へ掲載してはならない。
+issue commit ID、変更 path、agent verification、および cmoc の機械検査結果の保持は、監査情報の保存先 [SPC-000225] に従う。自動修正済み issue の詳細を現在の案件一覧へ掲載してはならない。
 
 ### [SPC-000398] `incomplete`
 
@@ -300,12 +300,12 @@ publication point 前後の state と入力の扱いは、最新状態の一括�
 | 確定状況 | 再開条件と処理 |
 |---|---|
 | publication point 前 | 取り込み記録を確認し、現在の session 状態と全結果の判定入力を機械的に照合する。有効なら同じ publication を再開し、入力が変わっていれば再確認待ちの終了処理へ進む。同期・追加修正・再判定は行わない。 |
-| 再確認待ちの選択後 | 未公開生成物の回収、入力保持と終了記録の保存、report 保存、state 初期化、および run 資源 cleanup の未完了分だけを再開する。公開や新規 run は開始しない。 |
+| 再確認待ちの選択後 | 再確認待ちの終了記録 [SPC-000243] に従い、未公開生成物の回収、入力保持と終了記録の保存、state 初期化、run 資源 cleanup の未完了分だけを再開する。今回の実行報告は別に保存し、公開や新規 run は開始しない。 |
 | publication point 後 | 確定済み generation・history・入力消費記録と固定済み cleanup 対象の整合性を検証し、残った後処理だけを再開する。確定済み判定の現在性を再評価して publication をやり直さない。 |
 
 publication point 後に外部状態や session tree が変わっていても、最後に確定した状態を保持して後処理を完了する。変化後の判定は次の新規 report で行う。run の隔離資源を削除する条件は、使用済み branch と worktree の削除 [SPC-000357] に従う。
 
-新しい wave または Codex call は開始しない。ただし、今回の invocation report の重要事項確認だけは、起動ごとの invocation report [SPC-000409] に従う例外とする。安全に再開できない場合は、`run.state=error` と資源を維持し、join 停止時の報告と復旧案内 [SPC-000258] に従う。
+新しい wave または Codex call は開始しない。ただし、今回の実行報告のための要約・確認 [SPC-000409] は例外とする。安全に再開できない場合は、`run.state=error` と資源を維持し、join 停止時の報告と復旧案内 [SPC-000258] に従う。
 
 再開したサブコマンドには、実行 ID の開始表示 [SPC-000089] に従う新しい実行 ID を付与する。feedback run の識別情報と、引き継ぐ正常 report と `incomplete` 診断 report の target は、feedback run の記録 [SPC-000229]、判定入力と結果の固定（report cut） [SPC-000241] に従う。
 
@@ -329,13 +329,13 @@ recovery で判定入力の変化を検出した場合も、封印済みの結�
 
 doctor preprocess または共通開始処理の途中では、その準備が導入した未確定更新と作成資源を取り消す。開始前からの資源や人間の未コミット差分は保持する。run 成立前に終了した場合は、未完了の段階を report し、存在しない run、`joinable` state、または join を作らずに正常中断を完了する。
 
-成立済み run は、整合化後に `run.state=joinable` とし、同じ invocation 内で公開を伴わない feedback の取り込み [SPC-000401] を実行する。中断後の新しい call と検証は、この join に必要な競合解消と検証、および共通中断契約が定める primary report の重要事項確認に限る。新しい report cut を封印したり、issue 処理を再開したりしない。
+成立済み run は、整合化後に `run.state=joinable` とし、同じ invocation 内で公開を伴わない feedback の取り込み [SPC-000401] を実行する。中断後の新しい call と検証は、この join に必要な競合解消と検証、および中断時の共通動作 [SPC-000507] で定める要約・確認に限る。新しい report cut を封印したり、issue 処理を再開したりしない。
 
 自然完了経路では report cut の封印を開始する前に中断要求を確認し、受理済みなら中断経路へ移る。封印の開始から自動 join・join 後検査・公開または再確認待ちの終了処理・cleanup までは、不可分な finalization とする。中断経路でも、整合化後の自動 join 開始から必要な後処理・cleanup までは不可分な finalization とし、途中の停止要求は整合した境界まで保留する。
 
 finalization 中の process interruption、取消、または操作失敗は、正常な `user_interruption` へ変換しない。自然完了経路で取り込み済みなら join 後の公開失敗 [SPC-000399]、それ以外は run の join 失敗と復旧 [SPC-000355] に従う。
 
-invocation report の重要事項確認は、この不可分な finalization の終了後に行う。確認の停止要求を、issue 処理の再開や publication の取消として扱わない。
+実行報告のための要約・確認は、この不可分な finalization の終了後に行う。確認の停止要求を、issue 処理の再開や publication の取消として扱わない。
 
 ### [SPC-000401] publication を行わない feedback join
 
@@ -368,19 +368,15 @@ quota と一時障害の分類・回復待ち・再開は、`codex exec` 失敗�
 
 ## [SPC-000403] report の保存と表示
 
-実行 ID と、本節の各 report の共通表示契約は、実行 ID の開始表示 [SPC-000089]、primary report の共通規則 [SPC-000095] に従う。最外側の実行結果を示す invocation report を primary report とし、publication で current pointer に結び付ける immutable な report とは役割を分ける。共通掲載内容の実行記録は、以下の issue 一覧とは区別する。
+実行 ID の開始表示 [SPC-000089] と primary report・詳細記録の共通規則 [SPC-000095] に従う。最外側の実行結果を示す invocation report を primary report とする。公開用の案件一覧とは別に、今回の詳細記録を保存する。
 
-自動 join の競合解消については、競合解消の受理と報告 [SPC-000261] に従い、call の回答原文と cmoc が観測した付随編集・処理結果を実行記録に含める。判定入力の照合結果、publication completion record との対応、および再確認待ちまたは invocation error によって公開しなかった理由も判別可能にする。自動修正済み issue を人間向け issue 一覧に再掲載するためには用いない。
+自動 join の競合解消については、競合解消の受理と報告 [SPC-000261] に従い、call の回答原文と cmoc が観測した付随編集・処理結果を詳細記録に含める。判定入力の照合結果、publication completion record との対応、および再確認待ちまたは invocation error によって公開しなかった理由も判別可能にする。自動修正済み issue を現在の一覧に再掲載するためには用いない。
 
 ### [SPC-000404] publication report と終了時の記録
 
-current pointer に結び付ける report は、最新状態の一括公開 [SPC-000246] に従って、切替前に保存する immutable な publication artifact である。掲載する一覧は publication 対象の generation に対応させ、冒頭の要約にも report 保存時点の記録であることを明示する。要約と実行記録には保存時点までに確定した処理を載せ、保存後に行う publication、cleanup、および run state の終了処理を、実行済みの成功として先取りして記載してはならない。
+正常 report、`incomplete` 診断 report、`feedback close` で公開する close report は、最新状態の一括公開 [SPC-000246] に従って current pointer の切替前に保存する immutable な publication artifact とする。対象 generation の案件一覧 [SPC-000405] と、保存時点までに確定した結果を載せる。作成元の実行と固定入力を識別できるようにする。冒頭に掲載時点と未完了の処理、必要な確認・操作を示し、切替や cleanup の成功を先取りしない。
 
-冒頭の要約では、それらが保存時点では未完了であることと、必要な確認・操作を示す。保存後の結果の確認先として元の実行のサブコマンドログを案内する。保存後に確定した処理結果と最終 state は、そのログと terminal result に記録し、publication report を書き換えない。`cmoc feedback report` では、これらの最終結果を今回の invocation report にも載せ、その 1 件を primary report とする。publication report 保存までの共通掲載内容は省略しない。
-
-publication artifact の不変性と掲載時点は、正常 report、`incomplete` 診断 report、および `cmoc feedback close` が publication する report に共通して適用する。close の primary report と保存後の記録先は、`feedback close` の報告と終了結果 [SPC-000375] を維持する。本コマンドの再開した実行の記録と帰属は、再開時の報告と実行記録 [SPC-000406] に従う。
-
-本コマンドの publication report は primary report を兼ねないため、重要事項確認用 call とその結果欄を追加しない。重要事項の確認は、保存後の処理結果まで含めた今回の invocation report に対して行う。primary report を兼ねる close の publication report には、この省略を適用しない。
+両コマンドとも、公開用の一覧には primary report 用の要約・確認を行わず、確認結果も組み込まない。公開・cleanup・state 更新の結果は実際に処理した実行の詳細記録、サブコマンドログと terminal result に残し、今回の primary report に要点を示す。保存済み一覧への追記・上書きは行わない。復旧時の帰属は、report 再開時の記録 [SPC-000406] と close の報告 [SPC-000375] に従う。
 
 ### [SPC-000405] 現在の案件一覧
 
@@ -394,11 +390,9 @@ generation ID、確定日時と作成元、入力の確認境界、および his
 
 再確認待ちの終了処理を再開する場合は、今回の invocation report に保持した cut と元の実行を対応付ける。公開を保留した report の再利用や新規 publication は行わない。
 
-publication または cleanup の再開で引き継ぐ正常 report と `incomplete` 診断 report の実行情報は、report cut で保存先を固定した実行に帰属させる。再開した実行の ID に付け替えず、掲載する個々の呼び出しや observation も実際に属する実行に対応付ける。
+publication または cleanup の再開で引き継ぐ正常 report と `incomplete` 診断 report は、report cut で保存先を固定した実行に帰属させる。未保存なら固定済み target へ保存し、保存済みなら path と hash を検証して再利用する。元の入力、実行 ID、掲載時点を維持する。
 
-publication report の保存段階では、未保存なら固定済み target へ保存し、保存済みなら path と hash を検証して再利用する。保存済み report は、冒頭の要約や元の指示も含めて元の入力と掲載時点を維持し、再開した実行の入力や結果に置き換えない。
-
-再開した実行の作業内容、終端結果、および共通掲載対象の本文を含む実行記録は、再開した実行のサブコマンドログと起動ごとの invocation report [SPC-000409] へ残す。成功・失敗にかかわらず今回の invocation report を primary report とし、今回の実行 ID、引き継いだ publication report と元の実行への参照、再開した処理、および最終 state・cleanup を示す。引き継ぐ publication report に今回の実行記録を追記してはならない。
+再開した実行の詳細記録とサブコマンドログに、今回の実行 ID と引き継いだ publication report・元の実行との対応、今回の作業と終端結果を残す。呼び出しや observation は実際に属する実行を区別する。成功・失敗にかかわらず、今回の invocation report [SPC-000409] で以前の確定分、今回完了した処理、最終 state、cleanup の実績と残る処理を示す。
 
 ### [SPC-000407] 正常 report
 
@@ -433,29 +427,25 @@ publication report の保存段階では、未保存なら固定済み target �
 
 ### [SPC-000409] invocation report
 
-`natural_completion`、`user_interruption`、`error` のすべてで、今回の invocation report を primary report として次へ保存する。run 成立前の中断、事前条件違反などの開始前エラー、および同じ feedback run の recovery も対象とする。
+`natural_completion`、`user_interruption`、`error` のすべてで、今回の invocation report を primary report として、feedback の配置 [SPC-000226] に従って保存する。run 成立前の中断、事前条件違反などの開始前エラー、および同じ feedback run の recovery も対象とする。
 
-```text
-{{repo-root}}/.cmoc/gu/report/feedback/invocation/{{execution-id}}.md
-```
+primary report では、今回修正した内容と影響、人間の対応が必要な案件（`human_required`）、判定できなかった案件（`inconclusive`）を分けて要約する。対応待ちと判定不能の案件については、必要な判断・対応や判定不能の理由を、確定済みの案件 ID と対応付けて示す。一覧を公開した場合はその所在を案内し、一覧全文の転載で代用しない。修正の確定・取り込みと、一覧の公開、最終 state・cleanup の結果を区別する。
 
-実行情報には、少なくとも次の項目を含める。
+詳細記録の実行情報には、少なくとも次の項目を含める。
 
-- command、生成日時、repo root、session branch、および terminal result
+- command、生成日時、repo root、session branch、および終了結果
 - run kind、run branch、run fork commit、run worktree、state before、および state after
 - 自然完了またはその recovery で公開した場合は `result: ok | attention | incomplete`、公開を保留して終了した場合は `result: recheck_pending`
 
-詳細結果には、次の内容を含める。
+同じ詳細記録に、次の処理結果を残す。
 
 - 完了した wave、high-watermark、処理済み issue、確定済み commit、および rollback
-- 修正・再確認ごとの提出状況と判定の確定有無。最終回答の実行記録 [SPC-000101] と区別し、失敗時は作業失敗の報告と処理の失敗 [SPC-000402] を識別できるようにする
+- 修正・再確認ごとの提出状況と判定の確定有無。修正用 MCP の受付記録 [SPC-000646] に基づく結果、根拠、検証、人間の対応案や質問を最終回答 [SPC-000101] と区別し、失敗時は作業失敗の報告と処理の失敗 [SPC-000402] を識別できるようにする
 - 自動 join の準備・取り込み・後処理とその結果。共通項目は、join の共通記録 [SPC-000364]、作業ごとの報告 [SPC-000365] に従い、封印時の成果との対応も示す
-- publication の成立有無と、成立した generation・publication report への参照。自然完了では現在の案件一覧 [SPC-000405] をその generation に対応させて掲載する。recovery では元の確定時点の一覧であることを示す
+- publication の成立有無と、成立した generation・publication report への参照。公開した場合は、その generation の案件一覧 [SPC-000405] を詳細記録に残す。recovery では元の確定時点の一覧であることを示す
 - 未実行の処理、維持した state、中断またはエラーの理由、次の操作、および関連ログ
 
-invocation report は feedback publication または active state の一部ではなく、current pointer の参照先にしない。candidate を publication 済み issue または active issue として扱ってはならない。
-
-上記の確定結果を掲載した機械生成版について、重要事項の確認用呼び出し [SPC-000104] に従う確認工程を行う。確認未完了と必要な保存・終了処理の失敗は、確認結果と終了結果の分離 [SPC-000110] に従って区別する。recovery でも今回の invocation report を確認し、引き継いだ publication artifact の再判定・追記・上書きは行わない。重要事項の確認状態と、publication の `result: incomplete` は別の意味として表示する。
+候補を publication 済み issue または active issue として扱わない。上記の実績を含む今回の詳細記録で要約・確認 [SPC-000104] を行う。recovery でも引き継いだ publication artifact を確認入力にせず、案件を再判定しない。確認未完了と必要な保存・終了処理の失敗 [SPC-000110]、publication の `result: incomplete` を区別して表示する。
 
 `recheck_pending` では、成果の取り込み、公開の保留、再確認する issue、保持した入力・checkpoint、および次回の新規 report による再確認を明示する。結果は invocation report と terminal result に示し、publication report や現在の案件一覧を新しく作らない。
 
@@ -468,7 +458,7 @@ invocation report は feedback publication または active state の一部で�
 以下は本命処理と必要な確定・保存処理の結果を表す。重要事項確認自体の未完了には、確認結果と終了結果の分離 [SPC-000110] の例外を適用する。
 
 - `ok`、`attention`、`incomplete` は、自然完了の自動 join・publication と必要な終了処理まで成功した場合に終了コード 0 とする。正常なユーザー中断も、成立済み run の自動 join と必要な終了処理を完了した場合、または run 成立前に整合して終了した場合に 0 とする。
-- `recheck_pending` は、取り込み、入力保持と終了記録の保存、invocation report の保存、state 初期化、および run 資源 cleanup を完了した場合に終了コード 0 とする。最新状態の公開が成立したことは意味しない。
+- `recheck_pending` は、取り込み、入力保持と終了記録の保存、state 初期化、run 資源 cleanup、詳細記録と invocation report の保存を完了した場合に終了コード 0 とする。最新状態の公開が成立したことは意味しない。
 - 続行不能な失敗 [SPC-000402]（作業失敗の報告を含む）、入力の validation 失敗、agent call failure、要求した Structured Output の受理失敗、差分検査失敗、commit 失敗、state corruption、merge 失敗、required recovery 失敗、および durable report・publication・cleanup の失敗は終了コード 1 とする。
 
 終了コードは、今回の invocation が利用可能な終端結果を確定できたかを表す。直前の最新状態が残っていること、または一般的なエラー説明を出力できたことだけでは、今回の invocation が report result を確定したとはみなさない。

@@ -37,7 +37,7 @@ Git の差分による反映 [DEC-000047] では、decision と委任先の変�
 
 spec 同期での検証は読み取り可能な範囲で行う。realization の参照や実行を要する検証は追従段階で行い、比較した入力の変更と今回の編集の両方から検証対象を決める。例えば直接利用する委任先のコードだけが変わった場合も、必要な検証を終えるまで変更不要を理由に `completed` としない。
 
-TUI の起動、各段階の分割、収束のための反復、別の call による補完を行わない。join の競合解消 [SPC-000354] と重要事項確認 [SPC-000104] は別に扱い、未完了だった作業を完了に変えない。skill の有無で判断基準を変えず、一時作業領域の制約 [SPC-000018] を守る。
+TUI の起動、各段階の分割、収束のための反復、別の call による補完を行わない。join の競合解消 [SPC-000354] と報告のための要約・確認 [SPC-000104] は別に扱い、未完了だった作業を完了に変えない。skill の有無で判断基準を変えず、一時作業領域の制約 [SPC-000018] を守る。
 
 ## [SPC-000316] 想定内差分
 
@@ -51,7 +51,7 @@ TUI の起動、各段階の分割、収束のための反復、別の call に�
 4. spec 同期の変更を確定する。差分がなくても realization 追従の比較を行う。
 5. realization 追従の両端の commit を確定し、`build_decision_apply_realization_request` が返したパラメータをそのまま使って追従する。
 6. realization 追従の変更を確定する。差分がなくても `run.state=joinable` にして自動 join [SPC-000344] の準備を進める。join 後 hook [SPC-000320] も適用する。
-7. 共通 join の post-join、結果保存、state 初期化、および cleanup の結果を primary report に含め、最外側の invocation の終了を確定する。
+7. 共通 join の post-join、結果保存、state 初期化、および cleanup の結果を含めて今回の実行を報告し [SPC-000319]、最外側の invocation の終了を確定する。
 
 手順 3 と 5 では共通の出力 schema [DEC-000022] で結果を受け取る。呼び出しの成功 [SPC-000052] と、機械的検証 [SPC-000043] に合格した `status` が `completed` であることを確かめて次へ進む。比較に成功し変更不要と確認できた場合も含む。本文の表現から成否を推測しない。
 
@@ -73,15 +73,16 @@ TUI の起動、各段階の分割、収束のための反復、別の call に�
 
 実行 ID の開始表示 [SPC-000089] と primary report の共通規則 [SPC-000095] に従う。
 
-- `natural_completion` と `error` のすべての終了経路で report を保存する。共通開始条件違反など、run branch、run worktree、または本命 agent call の開始前に確定したエラーも対象とする。
-- 共通 run 項目に加え、terminal result の共通分類、各段階の比較に使った両端の commit、Codex CLI の終了結果、各段階で受理した完了状態と報告、変更 path、検証結果、エラー、および関連ログを含める。変更がなければ理由を示し、途中停止時は確定済みの成果と未実行の作業を区別する。
-- 実行情報には、この invocation で reporter が受理した feedback の情報を含める。
+- `natural_completion` と `error` のすべての終了経路で、primary report と詳細記録を保存する。共通開始条件違反など、run branch、run worktree、または本命 agent call の開始前に確定したエラーも対象とする。
+- primary report では、要求のうち spec に反映した範囲、realization が追従した範囲と未反映分を示す。形式検証・修正、各段階の達成と検証、session への取り込みを区別する。変更不要ならその理由、途中停止なら確定した成果と未完了・未実行の作業、次回の比較に残る範囲 [SPC-000320] を示す。
+- 詳細記録には、共通 run 項目に加え、terminal result の共通分類、各段階の比較に使った両端の commit、Codex CLI の終了結果、各段階で受理した完了状態と報告、変更 path、検証結果、エラー、および関連ログを含める。
+- 詳細記録の実行情報には、この invocation で reporter が受理した feedback の情報を含める。
     - `feedback_observation_count` は件数を表す。0 件の場合も 0 を含める。
     - `feedback_observations` は、`observation_id` と raw observation file の full `path` を持つ object の配列とする。0 件の場合は空配列とする。
 - 比較の終点と `{{cmoc-run-fork-commit}}` が同じ場合も、それぞれの役割を明示する。
-- 各段階の報告は最終回答の原文を掲載する。別途エージェントに変更の要約を生成させない。primary report の重要事項確認にも、変更要約や追従成果の再認定を行わせない。
-- `{{repo-root}}/.cmoc/gu/report/decision/apply/{{execution-id}}.md` に保存し、この report を primary report とする。自動 join と後処理の掲載内容は workload の報告規則 [SPC-000365] に従う。
-- report 生成時点で確定していない共通 run 項目、比較の両端の commit、Codex CLI の終了結果、または変更 path は、`null` または未実行として記録する。
+- 各段階の最終回答の原文は詳細記録に残し、成果と影響の要約は重要事項の確認と同じ呼び出し [SPC-000104] で得る。追従成果の再認定は行わせない。
+- primary report は `{{repo-root}}/.cmoc/gu/report/decision/apply/{{execution-id}}.md` に保存する。自動 join と後処理の掲載内容は workload の報告規則 [SPC-000365] に従う。
+- 詳細記録の作成時点で確定していない共通 run 項目、比較の両端の commit、Codex CLI の終了結果、または変更 path は、`null` または未実行として記録する。
 - 自動 join と必要な終了処理を終えて `ready` に戻った `natural_completion` は終了コード 0、`error` は非 0 とする。`joinable` への遷移だけでは正常終了しない。
 
 自動 join の競合解消 call を含め、feedback の収集には reporter と collector の共通規則 [SPC-000032] を適用する。既存の作業との境界 [SPC-000203] と feedback の対象外の事項 [SPC-000205] に従い、feedback 収集用の Structured Output field、終了後の発見用 agent call、または feedback 件数による終了コード変更を追加しない。

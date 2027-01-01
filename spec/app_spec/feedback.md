@@ -95,7 +95,7 @@ feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema�
 - run、session、および TUI の完了結果
 - feedback remediation run 自身の agent、tool、validation、差分検査、commit、merge、publication、または orchestration の失敗
 
-primary report の重要事項確認は、重要事項の確認用呼び出し [SPC-000104] に従い、掲載済み本文から注意点を抽出する。新しい問題の探索・報告とは区別し、その抽出結果や確認未完了を observation・issue・remediation result へ変換しない。既存の allowlist rule による call の機械的診断は、この抽出結果とは区別する。
+primary report のための要約・確認 [SPC-000104] は新しい問題の探索・報告を行わない。その結果や確認未完了を observation・issue・remediation result へ変換しない。既存の allowlist rule による call の機械的診断は、この結果とは区別する。
 
 realization の作業で見つけた仕様自体の問題にも、観測時点の報告基準 [SPC-000209] を適用する。例えば、実装が spec どおりでも spec が decision と矛盾し、観測元に spec の編集権限がないなら、その矛盾を報告できる。
 
@@ -110,7 +110,7 @@ accepted observation は、TUI の終了、ユーザー中断、または Codex 
 - 別 clone、別 machine、または Git remote への feedback data の複製は保証しない。
 - feedback の処理によって `decision apply` と `refactor` の目的や動作を変更しない。refactor state を feedback issue queue として流用しない。
 
-primary report の重要事項確認では、確認対象の report に実際に掲載された本文の全文を資料として渡す。上記の非注入規則に対するこの例外は、掲載済みの feedback 情報や改善案を後続作業の指示として採用するものではない。別の過去 report、active state、history、または改善案を追加投入する根拠にしてはならない。
+primary report のための要約・確認には、開始前に固定した今回の詳細記録の全文 [SPC-000105] だけを資料として渡す。掲載した feedback 情報や改善案を後続作業の指示として採用したり、過去の報告、active state、history、改善案を追加投入したりしない。
 
 ## [SPC-000205] non-goal
 

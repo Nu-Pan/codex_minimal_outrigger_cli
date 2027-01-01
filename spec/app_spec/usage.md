@@ -3,6 +3,7 @@
 ## [SPC-000513] 呼び出し方法
 
 - `{{cmoc-root}}/bin` を環境変数 `PATH` に追加し、`cmoc` コマンドで呼び出す。目的に応じてサブコマンドを選び [DEC-000033]、依頼を入力する操作と、保存済みの変更や記録を使う操作を区別する [DEC-000048]。
+- 非対話コマンドでは端末の終了結果と操作案内 [SPC-000114] を確認する。自動表示を省く場合 [SPC-000096] も、表示されたパスから今回の primary report を開き、各説明の根拠を詳細記録 [SPC-000097] で確認できる。
 
 ## [SPC-000514] 作業環境の準備・修復
 
@@ -49,10 +50,10 @@
     - session worktree と staging area は clean にする。
     - cmoc は run 上で spec・realization の安全な修正を issue ごとに commit し、処理中の新しい issue も intake wave で可能な限り処理する。
     - 自然完了では、自動 join 後の session で全判定の根拠が有効なことを確かめてから最新状態と publication report を確定する [SPC-000396]。競合がなくても、判定の前提が変わり有効性を確認できなければ、修正を取り込んだまま一覧の公開と入力の消費を保留する。再確認待ち [SPC-000395] では新しい `cmoc feedback report` で確認し直す。
-    - 今回の primary report には最終 state と cleanup の結果も載せる。現在の案件一覧には `human_required` と `inconclusive` を区別して示し、過去の経緯は history から確認する。
+    - 今回の実行報告 [SPC-000409] で修正の効果、人間の対応が必要な案件、判定できなかった案件と後処理の結果を確認する。公開した現在の案件一覧 [SPC-000405] と、案件の経緯を残す history は別に参照できる。
     - `Ctrl+C` による正常中断では、実行中の処理を停止・整合化し、確定済み issue commit を成果として自動 join する。publication は行わず、保持した observation と最新の active record を次回 report で再確認する。
     - 公開した結果に `inconclusive` があれば要約は `incomplete` となるが、案件 ID と判定根拠は active に保存される。以後の確認・操作には最新状態の案件 ID を使う。
-    - 人間が外部で解決を確認した `inconclusive` 案件は、`cmoc feedback close <案件ID> --reason "外部で修正し、人間が解決を確認した"` で閉じる。成功直後の最新一覧から対象が除かれ、理由と経緯は history に残る。
+    - 人間が外部で解決を確認した `inconclusive` 案件は、`cmoc feedback close <案件ID> --reason "外部で修正し、人間が解決を確認した"` で閉じる。成功直後の最新一覧から対象が除かれ、理由と経緯は history に残る。閉じた案件と残件は今回の実行報告 [SPC-000375] で確認する。
     - 後から同じ問題が観測された場合も、通常の検出・判定を経て新しい案件として現れる。以前の案件 ID に対する close の再実行は再発分へ作用しない。
 6. 人間が `{{cmoc-session-branch}}` 上で成果を確認し、取り込みか破棄を選ぶ。
     - 採用する場合は `cmoc session join` [DEC-000036] で分岐元へ取り込む。

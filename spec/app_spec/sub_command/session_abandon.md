@@ -30,7 +30,7 @@ session と編集 run の共通事前条件 [SPC-000296] を満たす。
 - `{{cmoc-session-home-branch}}`
 - `{{cmoc-session-home-branch}}` 上の commit
 - `{{cmoc-session-state-file}}` 自体
-- 保存済みの report
+- 保存済みの報告と詳細記録
 - 未 join の編集 run
 
 ## [SPC-000470] 実行手順
@@ -56,7 +56,7 @@ session と編集 run の共通事前条件 [SPC-000296] を満たす。
 
 実行 ID と primary report の共通表示契約は、実行 ID の開始表示 [SPC-000089]、primary report の共通規則 [SPC-000095] に従う。
 
-- `natural_completion` と `error` のすべての終了経路で、session abandon 実行要約を primary report として保存する。doctor preprocess または事前条件で終了した場合も対象とする。
-- report は `{{repo-root}}/.cmoc/gu/report/session/abandon/{{execution-id}}.md` に保存する。
-- 実行情報には、command、生成日時、repo root、terminal result の共通分類、終了コード、session branch、home branch、破棄対象 branch の開始時 HEAD commit、および session state の実行前後の値を含める。確定できなかった値は `null` とする。
+- doctor preprocess や事前条件での停止を含め、primary report には session 破棄の成否、実際の作業先、破棄した変更と残った成果・資源を示す。
+- primary report は `{{repo-root}}/.cmoc/gu/report/session/abandon/{{execution-id}}.md` に保存する。
+- 詳細記録の実行情報には、command、生成日時、repo root、terminal result の共通分類、終了コード、session branch、home branch、破棄対象 branch の開始時 HEAD commit、および session state の実行前後の値を含める。確定できなかった値は `null` とする。
 - 詳細結果には、破棄対象、branch 切替、state 遷移、branch 削除と cleanup、失敗時の rollback または残存資源、warning またはエラーを含める。
