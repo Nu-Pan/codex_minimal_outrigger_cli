@@ -144,7 +144,7 @@ call の境界を次に示す。
 - agent に feedback state file、Git index、branch、commit、または worktree lifecycle を操作させない。
 - 調査・修正・検証は担当 issue に必要な範囲に限り、別の issue を探索・修正させない。
 
-issue remediation call は、保存設定 [DEC-000020] の `realization_edit` から provider、model、reasoning effort を取得する [SPC-000067]。設定値を prompt 文面へ注入してはならない。
+issue remediation call は、保存設定 [DEC-000020] の `development_edit` から provider、model、reasoning effort を取得する [SPC-000067]。設定値を prompt 文面へ注入してはならない。
 
 ### [SPC-000388] 結果分類と修正用 MCP での検査
 

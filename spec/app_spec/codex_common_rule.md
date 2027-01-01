@@ -145,9 +145,9 @@ sandbox mode の選択は専用引数だけで行い、`--config` で `sandbox_m
 | apply の形式検証・修正 [DEC-000003] | `DECISION_WRITE` |
 | assist の初回処理・対話・再開（依頼に応じた編集範囲 [SPC-000329]） | `DECISION_ASSIST` |
 | apply の spec 同期 | `SPEC_WRITE` |
-| apply の realization 追従、refactor | `REALIZATION_WRITE` |
+| apply の realization 追従 | `REALIZATION_WRITE` |
 | run・session の join での競合・不整合の解消（統合の判断基準 [SPC-000259]） | `JOIN_CONFLICT_RESOLUTION` |
-| 汎用 TUI、feedback の修正 | `SPEC_AND_REALIZATION_WRITE` |
+| refactor、汎用 TUI、feedback の修正 | `SPEC_AND_REALIZATION_WRITE` |
 | feedback の同一性判定、報告の重要事項確認、回復確認 | `READONLY` |
 
 対話を再開するときも元の mode を維持する [DEC-000039]。制限の文面と例外には共通の構築処理 [SPC-000020] を使う。
@@ -336,7 +336,7 @@ prompt の確定前後に行う処理は、次のように区別する。
 | feedback の同一性判定 [SPC-000384] | ○ | ○ | ○ | ― | ― | ― |
 | assist の相談・編集 [SPC-000329]、apply の spec 同期 [SPC-000315] | ○ | ○ | ○ | ○ | ○ | ○ |
 | apply の realization 追従 [SPC-000315] | ○ | ○ | ○ | ○ | ― | ○ |
-| refactor の調査・改善 [SPC-000429] | ○ | ○ | ○ | ○ | ― | ― |
+| refactor の調査・改善 [SPC-000429] | ○ | ○ | ○ | ○ | ○ | ○ |
 | 汎用 TUI [SPC-000501]、両 join の競合解消 [SPC-000262]、feedback の修正・再確認 [SPC-000387] | ○ | ○ | ○ | ○ | ○ | ○ |
 | primary report の重要事項確認 [SPC-000106]、回復確認 probe [SPC-000057] | ― | ― | ― | ― | ― | ― |
 
@@ -362,7 +362,7 @@ prompt の確定前後に行う処理は、次のように区別する。
 
 ## [SPC-000645] feedback 修正用 MCP の接続
 
-作業ごとの builder [DEC-000022] が選ぶ `AgentCallParameter.enable_feedback_remediation_mcp` [DEC-000020] は既定で `False` とし、issue の修正・再確認 [SPC-000387] だけで有効にする。新しい observation の報告 [SPC-000032] とは独立した指定である。`realization_edit` の設定の共有や、同じ `feedback report` 内の処理であることを理由に他の call へ提供しない。
+作業ごとの builder [DEC-000022] が選ぶ `AgentCallParameter.enable_feedback_remediation_mcp` [DEC-000020] は既定で `False` とし、issue の修正・再確認 [SPC-000387] だけで有効にする。新しい observation の報告 [SPC-000032] とは独立した指定である。`development_edit` の設定の共有 [SPC-000067] や、同じ `feedback report` 内の処理であることを理由に他の call へ提供しない。
 
 - 起動管理側は、修正用 MCP の公開定義 [DEC-000023] にある `reference/src/reference/mcp/feedback/remediation.py` の `REMEDIATION_MCP_SERVER`、`RemediationTool`、`build_remediation_tools` を直接使う。`cmoc_feedback_remediation` の `tools/list` に同関数が返す 6 操作だけを公開し、説明・引数の検査・結果の意味をこの定義に合わせる。prompt の操作名と同じ定義を使う。
 - Codex process ごとに起動引数で設定を上書きし [SPC-000011]、有効な場合だけ専用のローカル stdio MCP を接続する。同名の外部設定による接続先・作業先・公開 tool の差し替えや、無効な call での提供を防ぐ。読み書きの責任分界 [SPC-000021] を保つ。

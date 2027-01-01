@@ -89,7 +89,7 @@ feedback の仕様は、責務ごとに次の正本へ分ける。同じ schema�
 
 自動変換しない成果物には、次のものが含まれる。
 
-- realization refactor の作業報告と、そこに記された未解決事項・理由 [SPC-000452]
+- refactor の作業報告と、そこに記された未解決事項・理由 [SPC-000452]
 - agent call 固有の Structured Output
 - 修正用 MCP で検査・提出した案と、その呼び出しの最終回答
 - run、session、および TUI の完了結果
@@ -108,7 +108,7 @@ accepted observation は、TUI の終了、ユーザー中断、または Codex 
 - feedback の report、active issue、および history を、通常の後続 Codex call へ自動注入しない。
 - エージェントの振り返りから得た改善案を後続の Codex CLI 呼び出しへ自動注入しない [DEC-000114]。
 - 別 clone、別 machine、または Git remote への feedback data の複製は保証しない。
-- decision apply と realization refactor の既存の意味を変更しない。refactor state を feedback issue queue として流用しない。
+- feedback の処理によって `decision apply` と `refactor` の目的や動作を変更しない。refactor state を feedback issue queue として流用しない。
 
 primary report の重要事項確認では、確認対象の report に実際に掲載された本文の全文を資料として渡す。上記の非注入規則に対するこの例外は、掲載済みの feedback 情報や改善案を後続作業の指示として採用するものではない。別の過去 report、active state、history、または改善案を追加投入する根拠にしてはならない。
 

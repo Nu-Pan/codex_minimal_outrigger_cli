@@ -7,7 +7,7 @@
 | workload 固有コマンド | `run.kind` | 正常時の終了方法 |
 |---|---|---|
 | `cmoc decision apply` | `decision_apply` | 形式検証・修正、spec 同期、realization 追従の完了後、同一 invocation 内で自動 join |
-| `cmoc realization refactor` | `realization_refactor` | 正常なユーザー中断の整合化後、同一 invocation 内で自動 join |
+| `cmoc refactor` | `realization_refactor` | 正常なユーザー中断の整合化後、同一 invocation 内で自動 join |
 | `cmoc feedback report` | `feedback_report` | 同一 invocation 内の自動 join |
 
 feedback report の自然完了と正常なユーザー中断は、いずれも自動 join の対象とする。publication の違いは、feedback の自動 join と確定 [SPC-000392]、feedback のユーザー中断 [SPC-000400] に従う。
@@ -24,9 +24,9 @@ run の隔離資源と一般 lifecycle は、run の作業隔離 [SPC-000286] �
 
 ## [SPC-000339] 公開コマンド名
 
-決定の相談・編集には `cmoc decision assist` [DEC-000002]、反映には `cmoc decision apply` [DEC-000004]、実装とテストの改善には `cmoc realization refactor` [DEC-000015] を公開する。このうち assist は編集 run を作らない [SPC-000322]。編集 run を開始するだけのコマンドは設けない。廃止したコマンド名を alias として受け付けず、help、自動補完、report、console、およびログには公開コマンド名を使う。
+決定の相談・編集には `cmoc decision assist` [DEC-000002]、反映には `cmoc decision apply` [DEC-000004]、仕様・実装・テストの改善には `cmoc refactor` [DEC-000015] を公開する。このうち assist は編集 run を作らない [SPC-000322]。編集 run を開始するだけのコマンドは設けない。旧 `realization` 配下の入口を含め、廃止したコマンド名を alias として受け付けず、help、自動補完、report、console、およびログには公開コマンド名を使う。
 
-run の分岐を表す fork、`run.fork_commit`、各 commit の名称 [SPC-000547]、および作業ごとの builder・agent call 種別 [DEC-000022] と設定キー [SPC-000067] は、公開 CLI の階層とは区別する。
+run の分岐を表す fork、`run.fork_commit`、各 commit の名称 [SPC-000547]、および作業ごとの builder・agent call 種別 [DEC-000022] と設定キー [SPC-000067] は、公開 CLI の階層とは区別する。refactor の改名でも、既存の run を join・abandon で識別する保存値 `run.kind` [SPC-000307] は維持する。
 
 ## [SPC-000340] 同時実行の境界
 
@@ -63,7 +63,7 @@ workload は、write 権限を持つ最初の本命 agent call の開始前に�
 - agent が編集してよい file と cmoc が機械的に更新してよい file は、workload 固有仕様で定義する。
 - 確定する処理単位ごとに、開始時と確定前の両方で差分の区分を調べる。削除は旧パス、追加は新パス、移動は両方で検査する。編集を許された差分と cmoc 自身の管理更新を分けて検査し、その単位の成果だけを `{{cmoc-run-branch}}` に commit する。
 - run worktree に未確定差分を残したまま、次の処理単位、join、publication、または cleanup へ進んではならない。
-- ユーザー中断を正常系として扱う workload は、個別仕様が定める commit または rollback を終えてから `run.state` を `joinable` にする。realization refactor の停止と確定の境界は、refactor の不可分な確定区間 [SPC-000444]、refactor のユーザー中断 [SPC-000446] に従う。
+- ユーザー中断を正常系として扱う workload は、個別仕様が定める commit または rollback を終えてから `run.state` を `joinable` にする。refactor の停止と確定の境界は、不可分な確定区間 [SPC-000444]、refactor のユーザー中断 [SPC-000446] に従う。
 - 続行不能な失敗では、成立済みの run を `error` にする。失敗した単位を確定せず、先に確定した成果を保つ。書き込み得るプロセスの停止と変更の帰属を確認して、その単位の未確定差分だけを戻す。安全に戻せなければ作業先を保ち、取り込みを止める。
 - editing run と feedback data の境界は、既存の作業と feedback の境界 [SPC-000203] と session のスキーマ設計 [SPC-000294] を正本とする。
 
@@ -75,7 +75,7 @@ run を作る workload は、個別仕様に従って本命処理の成果を確
 
 `joinable` は確定済み成果を取り込める状態であり、invocation の正常終了ではない。自動 join と必要な後処理、結果保存、`ready` への初期化、および資源の cleanup の結果を確定してから、最外側の invocation を終了する。各処理の順序と失敗時の扱いは、run の取り込みと後処理 [SPC-000350]、run の join 失敗と復旧 [SPC-000355]、使用済み branch と worktree の削除 [SPC-000357] に従う。
 
-realization refactor では、全対象の調査完了や改善の収束を join の条件にしない。確定済み成果物と、次の新しい refactor run の選択順序に使う refactor state を取り込む。実行途中の同じ run を再開する操作は設けない。
+`cmoc refactor` では、全対象の調査完了や改善の収束を join の条件にしない。確定済み成果物と、次の新しい refactor run の選択順序に使う refactor state を取り込む。実行途中の同じ run を再開する操作は設けない。
 
 feedback の自然完了では、`incomplete` を含む publication と workload 固有 cleanup まで必要とする。その境界は、案件一覧の公開 [SPC-000396] に従う。ユーザー中断では公開を伴わない feedback の取り込み [SPC-000401] に従う。
 
@@ -108,7 +108,7 @@ run 成立前に終了した場合は、共通開始処理 [SPC-000342] と個�
 
 自動 join でも、開始時点でこれらを再検査する。前回の join が停止している場合は、先に run の join 失敗と復旧 [SPC-000355] に従って対象 run と取り込み成立の有無を確認する。未取り込みなら残存処理と差分を整合させてから、clean な状態を要求する検査へ進む。取り込み済みなら、同節の後処理の復旧条件を用いる。session 側の既存の未コミット差分を自動 stash、commit、revert、または破棄して取り込みを強行してはならない。doctor preprocess が自身の仕様に従って作成する commit は、この禁止によって変更しない。
 
-workload または join の停止失敗後は、書き込み得る process の停止と未確定処理単位の整合化を確認してから join する。realization refactor 固有の停止確認は、refactor のエラー処理 [SPC-000447] に従う。
+workload または join の停止失敗後は、書き込み得る process の停止と未確定処理単位の整合化を確認してから join する。refactor 固有の停止確認は、エラー処理 [SPC-000447] に従う。
 
 ### [SPC-000349] 差分検査
 
@@ -224,7 +224,7 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 ### [SPC-000361] 破棄と cleanup
 
 - session branch、その commit、session home branch、保存済み report、session state file 自体を破棄してはいけない。
-- `run.state` が `running` の場合は対象を照合して対応する process を停止し、停止を確認してから cleanup する [SPC-000506]。停止失敗後の run も、`error` であることを理由に停止確認を省略しない。realization refactor 固有の停止確認は、refactor のエラー処理 [SPC-000447] に従う。
+- `run.state` が `running` の場合は対象を照合して対応する process を停止し、停止を確認してから cleanup する [SPC-000506]。停止失敗後の run も、`error` であることを理由に停止確認を省略しない。refactor 固有の停止確認は、エラー処理 [SPC-000447] に従う。
 - 停止確認後、破棄に入る前に、対象が同じ run で未取り込みのままであること [DEC-000042] と破棄の事前条件 [SPC-000360] を再確認する。途中で自動 join に移った場合は破棄しない。
 - 削除対象の外から、対象を再確認して run worktree、run branch の順で取り除く。未 merge の成果や対象 run の未確定差分は破棄してよい。旧版の保存物の保護 [SPC-000291] で削除を保留した場合は cleanup 未完了として扱う。
 - cleanup 後に `run.state` を `ready` にして active run 情報を初期化する。
