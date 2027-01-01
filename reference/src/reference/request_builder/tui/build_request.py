@@ -67,6 +67,7 @@ def build_tui_request(
             file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
             path_context=path_context,
             dynamic_sections=[original_prompt_block],
+            include_request_review_policy=True,
             include_cmoc_basic_instruction=True,
             include_document_reading_policy=True,
             include_reference_policy=True,

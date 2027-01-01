@@ -22,6 +22,7 @@ from .policy.reference import (
     build_reference_integrity_policy,
     build_reference_policy,
 )
+from .policy.request_review import build_request_review_policy
 from .policy.routing import build_routing_policy
 from .policy.spec import build_spec_policy
 
@@ -75,6 +76,7 @@ def build_complete_prompt(
     static_sections: Sequence[SDHeader | SDTagBlock] = (),
     dynamic_sections: Sequence[SDHeader | SDTagBlock] = (),
     additional_placeholders: PlaceholderMap | None = None,
+    include_request_review_policy: bool = False,
     include_cmoc_basic_instruction: bool = False,
     include_document_reading_policy: bool = False,
     include_reference_policy: bool = False,
@@ -102,6 +104,7 @@ def build_complete_prompt(
             手順や順序の指定が必要な場合だけ、ここに手順の見出しを加える。
         dynamic_sections: 固定の文面に続けて置く、依頼本文や比較対象などの実行時入力。
         additional_placeholders: 作業固有のプレースホルダ名と置換値の対応。
+        include_request_review_policy: 依頼の目的と手段の確認、人間への提案と質問の基準を含めるか。
         include_cmoc_basic_instruction: ファイルの四区分と分類方法を含めるか。
         include_document_reading_policy: 要求の根拠や文書内の参照の読み方を含めるか。
         include_reference_policy: 回答や成果物での参照形式を含めるか。
@@ -170,6 +173,8 @@ def build_complete_prompt(
         build_file_access_policy(file_access_mode, path_context),
     )
     _append(fundamental_policy_prompt, build_fundamental_policy())
+    if include_request_review_policy:
+        _append(fundamental_policy_prompt, build_request_review_policy())
     if include_routing_policy:
         _append(fundamental_policy_prompt, build_routing_policy())
     if include_cmoc_basic_instruction:

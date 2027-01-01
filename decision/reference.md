@@ -44,6 +44,9 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 - **資料・skill の扱いと sandbox 外実行の申請条件**　[fundamental.py](../reference/src/reference/prompt_builder/policy/fundamental.py)\
   `build_fundamental_policy`
 
+- **対話での依頼の目的と手段の確認、補足や指摘の検討、人間への提案と質問**　[request_review.py](../reference/src/reference/prompt_builder/policy/request_review.py)\
+  `build_request_review_policy`
+
 - **直接アクセスの制限と例外**　[file_access.py](../reference/src/reference/prompt_builder/policy/file_access.py)\
   `build_file_access_policy`
 

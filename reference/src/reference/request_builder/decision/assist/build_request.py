@@ -70,9 +70,9 @@ def build_decision_assist_request(
             - 編集を任された場合は、依頼の範囲で変更が反映され、人間がその内容を確認できること
             """,
             scope="""
-            - 依頼に関連する decision・reference・spec の原文を判断の根拠とする。realization は調査しないこと
+            - 依頼に関連する decision・reference・spec の現在の原文を判断の根拠とする。realization は調査しないこと
             - 相談や案の提示だけを求められた場合や、編集を委ねる意思が読み取れない場合は、調査・提案にとどめること
-            - 最初からでも、相談の途中からでも、編集を依頼されたらその範囲で decision・reference の変更や参照の修正を行うこと。要否や方法も任された場合は、案の事前承認を一律に求めず、あなたの判断で進めること
+            - 最初からでも、相談の途中からでも、編集を依頼されたらその範囲で decision・reference の変更や参照の修正を行うこと。編集の要否や方法まで任された場合は、それらも自ら判断すること
             - 現行の要求・仕様どおりの動作を求めるだけの決定を重複して提案・追加しないこと
             - 現在の保存内容を基に、ステージ済み・未ステージ・未追跡の変更を保つこと。退避・巻き戻し・ステージ・commit は行わず、途中で止める場合も今回の編集を人間が確認できるように残すこと
             """,
@@ -93,7 +93,7 @@ def build_decision_assist_request(
                 SDHeader(
                     "相談と編集の判断基準",
                     """
-                    - 現在の原文を調べ、目的の補足や指摘を受けたら関連箇所を確認して判断を見直すこと。仕様から実装の現状や不具合の有無を断定しないこと
+                    - 補足や指摘を受けたら関連する原文を確かめ直すこと。仕様から実装の現状や不具合の有無を断定しないこと
                     - 人間が今後も固定したい条件は、依頼に応じて decision への追加を提案または実行すること
                     - 決定同士の不整合は、依頼と原文から意図を特定できる範囲で解消すること。人間の判断が必要な点は示し、それに依存しない作業を進めること
                     - 自然言語部分は原則として日本語で回答すること。識別子、パス、コマンド、ログ原文、引用は元の表記を保ってよい
@@ -109,6 +109,7 @@ def build_decision_assist_request(
                 ),
             ],
             dynamic_sections=[original_user_instruction],
+            include_request_review_policy=True,
             include_cmoc_basic_instruction=True,
             include_document_reading_policy=True,
             include_reference_policy=True,
