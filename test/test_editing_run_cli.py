@@ -6241,6 +6241,74 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
     assert _state(state_path)["session"]["last_joined_apply_fork_commit"] is None
 
 
+@pytest.mark.parametrize("release", ["1.10.0", "1.9.0", TimeoutError()])
+def test_apply_update_is_separate_from_correction_recovery_join_and_review(
+    ready_join_session,
+    tmp_path,
+    monkeypatch,
+    nonpersistent_codex_ids,
+    primary_report_review_runner,
+    primary_report_review_builder,
+    fake_codex_update,
+    release,
+):
+    # 同期の補正中に quota 待ちへ入り、probe・再開・自動 join・確認まで実行する。
+    root, _, state_path = ready_join_session
+    setup_codex_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(review_module, "run_codex_exec", primary_report_review_runner)
+    monkeypatch.setattr(
+        apply_module,
+        "run_codex_exec",
+        partial(run_codex_exec, quota_poll_interval_sec=0),
+    )
+    toast = Mock()
+    monkeypatch.setattr(runtime_cli, "notify_terminal_result", toast)
+    update = fake_codex_update
+    update.latest = release
+    session = '{"type":"thread.started","thread_id":"apply-session"}\n'
+    success = session + '{"type":"turn.completed"}\n'
+    done = '{"status":"completed","report":"同期済み"}'
+    review = '{"result":{"status":"no_findings","outcomes":[],"verification":[],"findings":[]}}'
+
+    def observe(index, call):
+        if index == 1:
+            assert call_decision_validation(call["argv"])["status"] == "ok"
+        if index == 3:
+            update.pending.pop()()
+        if index == 6:
+            (call["cwd"] / "README.md").write_text("更新済み\n")
+
+    calls = script_codex_calls(
+        monkeypatch,
+        [
+            (0, success, "形式を確認"),
+            (0, success, "補正対象"),
+            (1, session + '{"type":"error","message":"Quota exceeded"}\n', None),
+            (0, '{"type":"turn.completed"}\n', PROBE_RESPONSE),
+            (0, success, done),
+            (0, success, done),
+            (0, success, review),
+        ],
+        on_call=observe,
+    )
+    result = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 7 and calls[-1]["cwd"] == root
+    assert ["resume" in call["argv"] for call in calls[2:5]] == [True, False, True]
+    assert len(update.calls) == 2 and not update.pending
+    assert result.stderr.count("Codex CLI 1.9.0 → 1.10.0") == int(release == "1.10.0")
+    primary = terminal_primary_report(result)
+    for source in (
+        result.stdout,
+        primary.read_text(),
+        detail_path(primary).read_text(),
+    ):
+        assert "Codex CLI 1.9.0" not in source
+    assert _state(state_path)["run"]["state"] == "ready"
+    assert (root / "README.md").read_text() == "更新済み\n"
+    toast.assert_called_once_with("decision apply", root, "completed")
+
+
 def test_apply_reviews_final_detail_once_and_links_all_evidence(
     ready_join_session,
     tmp_path,

@@ -5,7 +5,9 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import urllib.request
+from functools import partial
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +21,7 @@ from reference.mcp.editor_input_handoff.body import EditorInputHandoffSource
 import commons.prompt_editor_input as prompt_editor_input_module
 import commons.runtime_cli as runtime_cli
 import commons.runtime_codex_exec as runtime_codex_exec
+import commons.runtime_codex_update as codex_update
 import commons.runtime_doctor as runtime_doctor
 import commons.runtime_editor_input_handoff_protocol as handoff_protocol
 import commons.runtime_feedback as runtime_feedback
@@ -365,6 +368,63 @@ def _isolate_windows_toast_transport(
         "_run_windows_toast_transport",
         lambda _title, _message: True,
     )
+
+
+@pytest.fixture(autouse=True)
+def isolated_codex_update(monkeypatch):
+    """通常検証で利用者の CLI や配布元に接続しない。"""
+    # 更新の専用テストだけが、取得先を置換して実際の開始処理を戻す。
+    start = codex_update.CodexUpdate.start
+    monkeypatch.setattr(codex_update.CodexUpdate, "start", lambda *_: None)
+    return start
+
+
+@pytest.fixture
+def fake_codex_update(monkeypatch, isolated_codex_update):
+    """Fake CLI と配布情報の取得、端末への書き込みの時点と結果を制御する。"""
+    fake = SimpleNamespace(
+        now=0.0, current="1.9.0", latest="1.10.0", calls=[], pending=[], writes=[]
+    )
+
+    def schedule(*, target, args, daemon):
+        assert daemon
+        return SimpleNamespace(
+            start=lambda: fake.pending.append(partial(target, *args))
+        )
+
+    def read(_, argv, root, env, deadline):
+        fake.calls.append(argv)
+        if argv[0] == "codex":
+            return f"codex-cli {fake.current}\n".encode()
+        if isinstance(fake.latest, Exception):
+            raise fake.latest
+        return json.dumps(
+            {
+                "tag_name": f"rust-v{fake.latest}",
+                "draft": False,
+                "prerelease": False,
+                "assets": [
+                    {
+                        "name": f"codex-{os.uname().machine}-unknown-linux-musl.tar.gz",
+                        "state": "uploaded",
+                    }
+                ],
+            }
+        ).encode()
+
+    def write(message):
+        fake.writes.append(message)
+        print(message, file=sys.stderr)
+
+    # 他の thread や時計を変更せず、取得の完了を任意の処理に挟めるようにする。
+    monkeypatch.setattr(codex_update.CodexUpdate, "start", isolated_codex_update)
+    monkeypatch.setattr(codex_update.CodexUpdate, "_read", read)
+    monkeypatch.setattr(codex_update, "monotonic", lambda: fake.now)
+    monkeypatch.setattr(
+        codex_update, "threading", SimpleNamespace(Lock=threading.Lock, Thread=schedule)
+    )
+    monkeypatch.setattr(codex_update, "_write_notice", write)
+    return fake
 
 
 @pytest.fixture(autouse=True)

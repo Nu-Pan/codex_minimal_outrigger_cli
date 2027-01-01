@@ -859,6 +859,22 @@ def _validation_mcp_override_args(
     return _config_override(f"mcp_servers.{VALIDATION_MCP_SERVER}", _toml_value(server))
 
 
+def codex_common_args(*agent_args: str) -> list[str]:
+    """版の照会を含め、起動ごとに明示する設定を返す。"""
+    # 0.180.0 の prompt なし resume は更新確認を行う。表示と選択待ちを両方抑止する。
+    # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/tui/src/lib.rs#L1313-L1323
+    # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/tui/src/update_prompt.rs#L53-L63
+    # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/tui/src/updates.rs#L27-L34
+    # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/tui/src/updates.rs#L150-L165
+    return [
+        *_APPROVAL_ARGS,
+        *agent_args,
+        "--no-daemon",
+        *_config_override("approvals_reviewer", _toml_value("auto_review")),
+        *_config_override("check_for_update_on_startup", "false"),
+    ]
+
+
 def build_codex_override_args(
     parameter: AgentCallParameter,
     config: CmocConfig,
@@ -882,14 +898,8 @@ def build_codex_override_args(
     # https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/core/src/config/mod.rs#L753-L773
     notification_argv: list[JsonTomlValue] = list(notification_command or ())
     args = [
-        *_APPROVAL_ARGS,
-        "--model",
-        call_config.model,
-        "--sandbox",
-        sandbox_mode,
-        "--no-daemon",
+        *codex_common_args("--model", call_config.model, "--sandbox", sandbox_mode),
         *_config_override("sandbox_workspace_write.exclude_slash_tmp", "false"),
-        *_config_override("approvals_reviewer", _toml_value("auto_review")),
         *_config_override(
             "model_reasoning_effort", _toml_value(call_config.reasoning_effort)
         ),

@@ -607,6 +607,69 @@ def failed_initial_success(
     return calls, source
 
 
+@pytest.mark.parametrize("command", [["tui"], ["decision", "assist"]])
+@pytest.mark.parametrize("failure", [False, True], ids=["update", "offline"])
+def test_update_waits_for_editor_and_public_resume_to_return_terminal(
+    committed_repository,
+    tmp_path,
+    monkeypatch,
+    feedback_without_transport,
+    fake_codex_update,
+    command,
+    failure,
+):
+    # 初回はエディタ中、公開 resume では対話中に応答を返し、期限後まで端末を使う。
+    root = committed_repository
+    monkeypatch.chdir(root)
+    home = setup_codex_home(tmp_path, monkeypatch)
+    saved = home / "config.toml"
+    original = "check_for_update_on_startup = true\n"
+    saved.write_text(original)
+    write_config(root / ".cmoc/gt/config.json", CmocConfig())
+    monkeypatch.setattr(runtime_cli, "run_doctor_preprocess", lambda _: None)
+    update = fake_codex_update
+    if failure:
+        update.latest = TimeoutError()
+
+    def receive():
+        before = list(update.writes)
+        update.pending.pop()()
+        update.now += 60
+        assert update.writes == before
+
+    def edit(repository, path, skeleton):
+        path.write_text("相談します")
+        receive()
+
+    def initial(call):
+        assert len(update.writes) == int(not failure)
+
+    def dialog(call):
+        if len(dialogs) == 2:
+            receive()
+        assert len(update.writes) == int(not failure)
+
+    monkeypatch.setattr(tui_input, "edit_prompt_editor_input", edit)
+    calls = fake_initial(monkeypatch, on_call=initial)
+    dialogs = fake_tui(monkeypatch, on_call=dialog)
+    first = runner.invoke(app, command, catch_exceptions=False)
+    assert first.exit_code == 0, first.output
+    [source] = logs_dir(root).glob("*.jsonl")
+    resumed = runner.invoke(app, ["resume", source.stem], catch_exceptions=False)
+    assert resumed.exit_code == 0, resumed.output
+    assert len(calls) == 1 and len(dialogs) == 2
+    for call in calls + dialogs:
+        assert (
+            codex_override_config(call["argv"])["check_for_update_on_startup"] is False
+        )
+    assert len(update.calls) == 4 and not update.pending
+    for result in (first, resumed):
+        assert result.stderr.count("Codex CLI 1.9.0 → 1.10.0") == int(not failure)
+        assert not result.stdout
+    assert saved.read_text() == original
+    assert not list((root / ".cmoc/gu/report").rglob("*.md"))
+
+
 @pytest.mark.parametrize(("builder", "command"), BUILDERS)
 def test_public_resume_uses_current_settings_and_self_contained_logs(
     directory, monkeypatch, builder, command

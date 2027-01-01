@@ -86,6 +86,7 @@ TUI の call 記録には、Codex CLI の呼び出し記録 [SPC-000035] が定�
 - TUI process の生成・終了と終了コードを確認でき、初回 exec から TUI への移行中と公開 resume の検査から起動までを含め、固定した session ID の同時使用を防げること。
 - 明示した会話を初期 prompt の再送なしで対話再開でき、存在しない会話を新規会話や最新会話で代替しないこと。
 - 保存された cwd と `$CODEX_HOME` の使用場所、起動時の model provider・Model・Reasoning Effort・provider-local 設定・sandbox・承認設定の override が対話 resume に適用され、元の workload の規定を保てること。
+- 自動移行と公開 resume で Codex CLI 自身が更新を案内する条件を確認し、cmoc の更新確認 [SPC-000653] と併用しても案内の重複や更新の選択待ちを避けられること。
 - 再開した process がその作業に提供する MCP（assist の形式検証を含む）の新しい設定と context を使用し、初回 exec を含む終了済み process の接続へ戻らないこと。失敗・取消時も含め、接続・capability・子 process を回収できること。
 
 通知専用処理との連携の検証項目は、通知の実装前に確認する外部契約 [SPC-000531] に従う。必要な契約を確認できない場合は未検証事項として残し、推測や Fake の挙動を確定済みの外部契約に置き換えない。

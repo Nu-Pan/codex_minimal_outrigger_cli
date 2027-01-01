@@ -1848,6 +1848,43 @@ def test_doctor_preserves_separate_installation_and_explains_cleanup(
         assert not event["event"].startswith(("document_search", "asset."))
 
 
+def test_doctor_update_check_is_independent_of_availability_and_repairs(
+    initial_repository, tmp_path, monkeypatch, without_search_runtime, fake_codex_update
+):
+    # doctor 自身の --version は PATH 上の Fake で検査する。
+    root = initial_repository
+    home = setup_codex_home(tmp_path, monkeypatch)
+    update = fake_codex_update
+    opened = []
+    monkeypatch.setattr(cli_module, "open_primary_report_in_editor", opened.append)
+    check = doctor_module._check_common_environment
+
+    def check_environment():
+        update.pending.pop()()
+        check()
+
+    monkeypatch.setattr(doctor_module, "_check_common_environment", check_environment)
+    for index, release in enumerate(["1.9.0", "1.10.0", "1.11.0", OSError()]):
+        update.latest = release
+        result = run_doctor(root)
+        primary = terminal_primary_report(result)
+        assert opened == ([primary] if not index else [])
+        opened.clear()
+        assert "操作不要" in result.stdout and "warning:" not in result.output
+        assert result.stderr.count("Codex CLI 1.9.0") == int(index in (1, 2))
+        if index in (1, 2):
+            assert f"→ {release}" in result.stderr
+    assert len(update.calls) == 8
+    assert not list(home.iterdir())
+
+    # 更新案内が失敗しても CLI 自体の起動不能は診断する。
+    write_python_executable(tmp_path / "codex", ["raise SystemExit(1)"])
+    monkeypatch.chdir(root)
+    result = runner.invoke(app, ["doctor"], catch_exceptions=False)
+    assert result.exit_code == 1 and "dependency: codex" in result.stderr
+    assert opened == [terminal_primary_report(result)]
+
+
 def test_doctor_opens_only_current_report_unless_all_conditions_hold(
     initial_repository,
     tmp_path,

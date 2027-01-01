@@ -2,7 +2,7 @@
 
 import traceback
 from collections.abc import Callable, Sequence
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
@@ -14,6 +14,7 @@ from .runtime_codex_recovery import (
     defer_recovery_interruption,
     install_recovery_interruption,
 )
+from .runtime_codex_update import CodexUpdate
 from .runtime_doctor import run_doctor_preprocess
 from .runtime_errors import (
     DEFAULT_NEXT_ACTION,
@@ -87,6 +88,16 @@ _CURRENT_USER_INTERRUPTION: ContextVar[bool | None] = ContextVar(
 _CURRENT_TUI_PROCESS_STARTED: ContextVar[bool | None] = ContextVar(
     "CURRENT_TUI_PROCESS_STARTED", default=None
 )
+_CURRENT_UPDATE: ContextVar[CodexUpdate | None] = ContextVar(
+    "CURRENT_UPDATE", default=None
+)
+
+
+def defer_update_notice() -> AbstractContextManager[None]:
+    """端末を他の process へ渡す間、今回の実行の更新案内を保留する。"""
+    # 最外側 CLI 以外からの呼び出しでは確認を始めない。
+    update = _CURRENT_UPDATE.get()
+    return update.defer() if update else nullcontext()
 
 
 class _FinalizedSubcommandExit(RuntimeError):
@@ -131,10 +142,14 @@ def run_cli_subcommand(
     error_returncode: int | None = None
     argv = tuple(command_argv or [name])
     primary_report_token = start_primary_report_context(name)
+    update = CodexUpdate()
+    update_token = _CURRENT_UPDATE.set(update)
 
-    def stop_feedback() -> None:
-        """collector を一度だけ drain し、terminal result 後の出力を防ぐ。"""
+    def stop_notifications() -> None:
+        """更新案内と collector を閉じ、報告開始後の出力を防ぐ。"""
+        # 起動中の失敗で collector がなくても更新案内を止める。
         nonlocal feedback_invocation, feedback_token
+        update.stop()
         if feedback_token is None:
             return
         token = feedback_token
@@ -155,6 +170,7 @@ def run_cli_subcommand(
         logger = SubcommandLogger(notification_root, name)
         logger_token = set_current_subcommand_logger(logger)
         _emit_progress(f"実行 ID: {logger.execution_id}")
+        update.start(current_root)
         step_total_token = _CURRENT_STEP_TOTAL.set(total_steps)
         logger.event("command_invoked", argv=list(argv))
         feedback_invocation, feedback_token = start_feedback_invocation(
@@ -200,7 +216,7 @@ def run_cli_subcommand(
             if name == "refactor" and _CURRENT_USER_INTERRUPTION.get()
             else nullcontext()
         ):
-            stop_feedback()
+            stop_notifications()
             classification: TerminalClassification = (
                 "user_interruption"
                 if _CURRENT_USER_INTERRUPTION.get()
@@ -228,7 +244,7 @@ def run_cli_subcommand(
         raise typer.Exit(exc.returncode) from exc
     except KeyboardInterrupt as exc:
         if tui_process and isinstance(exc, TuiStartupCancelled):
-            stop_feedback()
+            stop_notifications()
             if logger is not None:
                 _finalize_subcommand(
                     logger,
@@ -245,7 +261,7 @@ def run_cli_subcommand(
             raise typer.Exit(130) from exc
         if interruptible and not impl_started:
             mark_current_subcommand_interrupted()
-            stop_feedback()
+            stop_notifications()
             if logger is not None:
                 logger.event("user_interruption", result="interrupted")
                 finalized_returncode = _finalize_subcommand(
@@ -263,7 +279,7 @@ def run_cli_subcommand(
             terminal_state = None if tui_process else "interrupted"
             return
 
-        stop_feedback()
+        stop_notifications()
         if tui_process and _CURRENT_TUI_PROCESS_STARTED.get():
             # TUI process に制御を渡した後の signal は TUI に委ね、追加表示しない。
             if logger is not None:
@@ -300,7 +316,7 @@ def run_cli_subcommand(
         raise
     except BaseException as exc:
         failed_returncode = error_returncode if error_returncode is not None else 1
-        stop_feedback()
+        stop_notifications()
         if logger is not None:
             supplied_result = getattr(exc, "terminal_result", None)
             if not isinstance(supplied_result, TerminalResult):
@@ -327,8 +343,8 @@ def run_cli_subcommand(
             restore_recovery_interruption()
         # terminal result へ到達する通常経路では既に drain 済みである。初期化途中の
         # 想定外 failure だけをここで回収し、collector を残さない。
-        if feedback_token is not None:
-            stop_feedback_invocation(feedback_invocation, feedback_token)
+        _CURRENT_UPDATE.reset(update_token)
+        stop_notifications()
         if step_total_token is not None:
             _CURRENT_STEP_TOTAL.reset(step_total_token)
         if logger_token is not None:
