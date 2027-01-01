@@ -423,13 +423,15 @@ publication または cleanup の再開で引き継ぐ正常 report と `incompl
 1. `human_required の案件`
 2. `inconclusive の案件`
 
-各項目は、診断 report 単独で reason と確認できた current evidence を読める内容にする。外部解決を人間が確認した場合の操作は、`feedback close` の CLI 契約 [SPC-000369] に従って案内する。自動 join 済み修正の監査情報は、run report または subcommand log に保持する。
+各項目は、診断 report 単独で reason と確認できた current evidence を読める内容にする。`inconclusive` では、修正用 MCP での検査 [SPC-000388] を経て採用した判定の `reason` と `current_evidence` 全件（`path`、`location`、`finding`）の原文を案件 ID ごとにまとめ、直接参照できるようにする。根拠を得られなかった場合は、その旨と理由を含む `reason` の原文を残す。
+
+外部解決を人間が確認した場合の操作は、`feedback close` の CLI 契約 [SPC-000369] に従って案内する。自動 join 済み修正の監査情報は、run report または subcommand log に保持する。
 
 ### [SPC-000409] invocation report
 
 `natural_completion`、`user_interruption`、`error` のすべてで、今回の invocation report を primary report として、feedback の配置 [SPC-000226] に従って保存する。run 成立前の中断、事前条件違反などの開始前エラー、および同じ feedback run の recovery も対象とする。
 
-primary report では、今回修正した内容と影響、人間の対応が必要な案件（`human_required`）、判定できなかった案件（`inconclusive`）を分けて要約する。対応待ちと判定不能の案件については、必要な判断・対応や判定不能の理由を、確定済みの案件 ID と対応付けて示す。一覧を公開した場合はその所在を案内し、一覧全文の転載で代用しない。修正の確定・取り込みと、一覧の公開、最終 state・cleanup の結果を区別する。
+primary report では、今回修正した内容と影響、人間の対応が必要な案件（`human_required`）、判定できなかった案件（`inconclusive`）を分けて要約する。対応待ちの案件は必要な判断・対応を確定済みの案件 ID と対応付け、判定不能の案件は冒頭での説明 [SPC-000656] に従う。一覧を公開した場合はその所在を案内し、一覧全文の転載で代用しない。修正の確定・取り込みと、一覧の公開、最終 state・cleanup の結果を区別する。
 
 詳細記録の実行情報には、少なくとも次の項目を含める。
 
@@ -442,7 +444,7 @@ primary report では、今回修正した内容と影響、人間の対応が�
 - 完了した wave、high-watermark、処理済み issue、確定済み commit、および rollback
 - 修正・再確認ごとの提出状況と判定の確定有無。修正用 MCP の受付記録 [SPC-000646] に基づく結果、根拠、検証、人間の対応案や質問を最終回答 [SPC-000101] と区別し、失敗時は作業失敗の報告と処理の失敗 [SPC-000402] を識別できるようにする
 - 自動 join の準備・取り込み・後処理とその結果。共通項目は、join の共通記録 [SPC-000364]、作業ごとの報告 [SPC-000365] に従い、封印時の成果との対応も示す
-- publication の成立有無と、成立した generation・publication report への参照。公開した場合は、その generation の案件一覧 [SPC-000405] を詳細記録に残す。recovery では元の確定時点の一覧であることを示す
+- publication の成立有無と、成立した generation・publication report への参照。同じ feedback run で公開が成立していれば、その generation の案件一覧 [SPC-000405] を詳細記録に残す。recovery では元の確定時点の一覧であることを示す
 - 未実行の処理、維持した state、中断またはエラーの理由、次の操作、および関連ログ
 
 候補を publication 済み issue または active issue として扱わない。上記の実績を含む今回の詳細記録で要約・確認 [SPC-000104] を行う。recovery でも引き継いだ publication artifact を確認入力にせず、案件を再判定しない。確認未完了と必要な保存・終了処理の失敗 [SPC-000110]、publication の `result: incomplete` を区別して表示する。
@@ -452,6 +454,22 @@ primary report では、今回修正した内容と影響、人間の対応が�
 `user_interruption` では publication 未実施と保持した観測・checkpoint を明記する。自動 join に成功した場合は、成果の取り込みと最新状態の未 publication を区別し、次回 report で再確認することを示す。run 成立前なら、自動 join は未実行とする。
 
 `error` では、今回完了できなかった処理と、最後に確定した generation・report を区別して示す。publication 前に失敗した場合は、今回の最新状態の確認・確定が成立していないことを示す。publication 後に失敗した場合は、成立済みの更新と残った処理を示す。未確定の結果を `incomplete` や解決済みへ変換しない。
+
+#### [SPC-000656] primary report での判定不能案件の説明
+
+実行結果の報告 [DEC-000052] に従い、cmoc はこの feedback run で公開が成立した generation [SPC-000246] の未終了案件 [SPC-000233] から `inconclusive` をすべて選ぶ。公開後の cleanup 失敗や同じ run の復旧 [SPC-000406] も対象とする。未公開の候補や以前の generation の判定を今回の結果に混ぜない。
+
+該当案件があれば、冒頭の要約 [SPC-000099] で次の操作と理由（操作が不要なら「操作不要」）を案内した直後に、他の説明を挟まず全件を一か所にまとめる。要約・確認の結果 [SPC-000100] に案件が挙がらない場合や確認未完了でも省かず、同じ案件への指摘はその案件の説明にまとめる。該当案件がなければこの部分は設けない。
+
+各案件の説明には確定した案件 ID を明記し、次の内容を区別して簡潔に示す。
+
+- **問題の概要**　その案件の `summary` に基づき、何が問題として報告されたかを示す。
+- **今回確認できたこと**　`current_evidence` の対象・箇所と具体的な所見、判定に関わる検証で確かめた事実を示す。根拠を得られなかった場合はその旨と `reason` にある理由を示し、観測時の申告で補わない。復旧時は元の判定時の所見と今回照合できたことを区別する。
+- **判定できなかったことと理由**　`reason` に基づき、何をなぜ判定できなかったかを示す。再確認・再修正が収束しなかった場合はその判断の根拠を示す。
+
+人間に確認を求める場合は、確認してほしいことと、そのために必要な値や文面を同じ説明の中で読めるようにする。省略した部分や別のファイルを探させない。判定不能だけを理由に人間の対応が必要と決めない [DEC-000014]。
+
+各案件の説明には、今回の詳細記録への参照 [SPC-000097] に加え、公開した `incomplete` 診断 report [SPC-000408] 内の同じ案件 ID の判定理由と根拠の原文へ直接移動できるリンクを付ける。復旧時も report cut で固定した保存先 [SPC-000241] を使い、公開済みのファイルを書き換えない。ファイルの先頭や一覧全体への案内だけでは足りない。案件固有の見出しや行範囲など、原文を一意に指せる位置の指定方法は実装に委ねる。
 
 ## [SPC-000410] 終了コード
 
