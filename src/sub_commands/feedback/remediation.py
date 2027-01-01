@@ -1349,13 +1349,11 @@ def _set_feedback_error_state(
         )
         update_primary_report_fields(
             last_confirmed_generation=current.current,
-            current_cases=current.issues if established else None,
-            publication_report=str(context.repo / current.current["report_path"])
-            if established and current.current
-            else None,
             publication_established=established,
             failure_stage=current_primary_report_fields().get("feedback_stage"),
         )
+        if established:
+            report.record_published_cases(context.repo, current)
         update_primary_report_fields(
             recovery_next_actions=join_recovery_actions(context)
         )

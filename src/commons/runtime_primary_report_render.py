@@ -745,7 +745,12 @@ def feedback_invocation_lines(
         publication = [
             "## Publication",
             f"- publication report: {inline_code(str(fields['publication_report']))}",
-            "- この一覧は publication が確定した generation の時点を示します。",
+            (
+                "- 復旧にあたり、元の判定時点の案件一覧と公開済み generation を照合しました。案件の再判定は行っていません。"
+                if fields.get("publication_execution_id")
+                and fields["publication_execution_id"] != fields["execution_id"]
+                else "- この一覧は publication が確定した generation の時点を示します。"
+            ),
             "",
             render_current_cases(cases),
         ]
@@ -778,10 +783,9 @@ def feedback_invocation_lines(
         *publication,
         "## 維持した state と未実行処理",
         f"- 最後に確定した generation/report: `{_field_status(fields.get('last_confirmed_generation'))}`",
-        f"- 今回の publication 成立: `{_field_status(fields.get('publication_established'))}`",
+        f"- この run の publication 成立: `{_field_status(fields.get('publication_established'))}`",
         f"- processing status: `{_field_status(fields.get('processing_status'))}`",
         f"- cleanup: `{_feedback_cleanup_status(logger, fields)}`",
-        "- publication 完了 event がない処理は、完了済みとして扱っていません。",
         "- 再開可能な report cut と checkpoint の詳細は診断用ログを参照してください。",
         "## warning とエラー",
         *_warning_error_lines(classification, result, logger),
@@ -1168,6 +1172,9 @@ def _feedback_cleanup_status(
 
     根拠: {{work-root}}/spec/app_spec/sub_command/feedback_report.md
     """
+    # 復旧時には今回の実行に公開イベントがなくても、後処理の実績は確定する。
+    if fields.get("publication_established") and fields.get("cleanup"):
+        return _field_status(fields["cleanup"])
     events = logger.event_records()
     published = any(
         event.get("event") == "feedback_report_published" for event in events

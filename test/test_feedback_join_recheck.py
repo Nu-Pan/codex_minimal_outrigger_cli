@@ -7,7 +7,12 @@ from _cli_support import detail_path, runner, terminal_primary_report
 from _git_support import SESSION_ID, current_branch, run_git
 from _report_support import report_metadata, report_section
 from reference.mcp.feedback.remediation import RemediationTool
-from test_feedback import _fake_result, _remediation_output, _store_agent_issue
+from test_feedback import (
+    _fake_result,
+    _install_codex_outputs,
+    _remediation_output,
+    _store_agent_issue,
+)
 
 from cmoc_runtime import load_state_for_branch
 from commons import runtime_feedback_state as feedback_state
@@ -257,6 +262,52 @@ def test_changed_basis_after_publication_failure_discards_only_staged_artifacts(
     assert path.exists()
     assert all(not (root / item["path"]).exists() for item in staged)
     assert calls == ["repair"]
+
+
+def test_unpublished_diagnosis_does_not_replace_or_repeat_previous_cases(
+    feedback_publication_session, monkeypatch
+):
+    """公開前停止と再確認待ちでは、前回の公開分も今回の候補も冒頭に載せない。"""
+    root = feedback_publication_session
+    _, _, identity = _store_agent_issue(root, SESSION_ID)
+    previous = _remediation_output(identity, "inconclusive")
+    previous["result"]["reason"] = "前回は接続できず、判定根拠を得られなかった。"
+    candidate = _remediation_output(identity, "inconclusive")
+    candidate["result"]["reason"] = "今回は参照権限がなく、判定根拠を得られなかった。"
+    _install_codex_outputs(monkeypatch, previous, candidate)
+    first = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
+    assert first.exit_code == 0, first.output
+    published = terminal_primary_report(first).read_text()
+    assert "操作不要" in report_section(published, "次の操作")
+    assert previous["result"]["reason"] in report_section(published, "判定不能の案件")
+    state = feedback_state.load_active_state(root)
+
+    def stop(*_args, **_kwargs):
+        raise OSError("pointer update interrupted")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(report, "publish_current_pointer", stop)
+        failed = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
+    assert failed.exit_code == 1, failed.output
+    manifest, _ = feedback_state.load_report_cut(root)
+    staged = root / manifest["publication"]["report"]["path"]
+    assert candidate["result"]["reason"] in staged.read_text()
+    (root / "dependency.conf").write_text("changed after staging\n")
+    run_git(root, "add", "dependency.conf")
+    run_git(root, "commit", "-m", "change before publication recovery")
+    pending = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
+    assert pending.exit_code == 0 and "recheck_pending" in pending.stdout
+    for result in (failed, pending):
+        content = terminal_primary_report(result).read_text()
+        assert "## 判定不能の案件" not in content
+        assert state.issues[identity]["case_id"] not in content
+        assert previous["result"]["reason"] not in content
+        assert candidate["result"]["reason"] not in content
+        assert (
+            "## 現在の案件一覧"
+            not in detail_path(terminal_primary_report(result)).read_text()
+        )
+    assert feedback_state.validate_feedback_state(root).current == state.current
 
 
 def test_feedback_seal_failure_reports_only_preliminary_diff_check(

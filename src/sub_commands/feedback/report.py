@@ -131,12 +131,25 @@ def _cmoc_feedback_report_body() -> TerminalResult:
     return run_feedback_report()
 
 
+def record_published_cases(repo: Path, state: ActiveState) -> None:
+    """同じ report cut と照合済みの公開結果を後処理の成否にかかわらず保持する。"""
+    # 案件・原文の保存先・元の実行を、検証した同じ generation に結び付ける。
+    pointer = state.current
+    assert pointer is not None and state.generation_manifest is not None
+    update_primary_report_fields(
+        publication_established=True,
+        published_generation=pointer,
+        publication_report=str(repo / pointer["report_path"]),
+        publication_result=pointer["result"],
+        publication_execution_id=state.generation_manifest["source"]["execution_id"],
+        current_cases=state.issues,
+    )
+
+
 def save_feedback_invocation_report(
     repo: Path,
     classification: TerminalClassification,
     result: TerminalResult,
-    *,
-    publication_report: Path | None = None,
 ) -> Path:
     """publication を変更せず、今回の run 終了結果を詳細記録に保存する。"""
     # 保存先は今回の execution ID に固定し、recovery 元の入力を付け替えない。
@@ -157,15 +170,9 @@ def save_feedback_invocation_report(
     }
     if result.result is not None:
         fields["result"] = result.result
-    if publication_report is not None:
-        # publication の generation と一覧を使い、現時点の未確定 candidate は載せない。
-        state = load_active_state(repo)
-        fields.update(
-            publication_established=True,
-            publication_report=str(publication_report),
-            published_generation=state.current,
-            current_cases=state.issues,
-        )
+    cases = fields.get("current_cases")
+    if fields.get("publication_established") is True and isinstance(cases, dict):
+        # 終了処理の各保存でも、公開時に照合した一覧だけを使う。
         if fields["current_pointer_update_status"] != "completed":
             # recovery は今回 pointer を切り替えず、元の publication の成立を確認する。
             fields.update(
@@ -182,7 +189,7 @@ def save_feedback_invocation_report(
                 current_pointer_update_status="previously_completed",
             )
         summary = feedback_report_summary(
-            state.issues,
+            cases,
             terminal_outcome(classification),
             scope=(
                 f"run state: {fields.get('state_after')}",
@@ -2092,7 +2099,7 @@ def _render_feedback_report(
         "",
         f"History: `{feedback_root(repo) / 'history'}`。今回の履歴: `{repo / history[-1]['path']}`。",
         "",
-        render_current_cases(issues),
+        render_current_cases(issues, diagnostic=result == "incomplete"),
     ]
     notices = saved_execution_notices(
         repo / manifest["run"]["invocation_log"],

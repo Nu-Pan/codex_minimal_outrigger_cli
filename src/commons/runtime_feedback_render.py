@@ -1,11 +1,13 @@
-"""最新の案件一覧を report と close に共通の形式で描画する。"""
+"""公開した案件一覧と、今回の実行報告に載せる判定不能案件を描画する。"""
 
 import json
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from .runtime_feedback_history import state_summary
 from .runtime_feedback_store import mask_feedback_text
-from .runtime_report_markdown import ReportSummary, inline_code
+from .runtime_report_markdown import ReportSummary, fenced_text, inline_code
 
 
 def feedback_report_summary(
@@ -43,9 +45,11 @@ def feedback_report_summary(
         attention.append(
             f"判定不能の案件（inconclusive）: {inconclusive} 件。最新状態の要約は incomplete です。問題の解決は確認できていません。"
         )
-        actions.append(
-            "判定不能の理由と根拠を確認してください。外部解決を人間が確認した案件は `cmoc feedback close <案件ID> --reason <理由>` で終了できます。"
-        )
+        # 外部解決時の任意の操作は公開一覧で案内し、判定不能だけで対応を求めない。
+        if publication_pending:
+            actions.append(
+                "外部解決を人間が確認した案件は `cmoc feedback close <案件ID> --reason <理由>` で終了できます。"
+            )
     attention.append(
         "確認範囲はこの generation の入力境界までです。未取り込みの観測や確定後の変化は確認していません。"
     )
@@ -61,7 +65,27 @@ def feedback_report_summary(
     )
 
 
-def render_current_cases(issues: dict[str, dict[str, Any]]) -> str:
+def _original(value: str, prefix: str = "") -> str:
+    # 改行や Markdown の記号を含む判定も原文のまま区切る。
+    text = mask_feedback_text(value)
+    if "\n" in text or "\r" in text:
+        return prefix.rstrip() + "\n\n" + fenced_text(text)
+    return prefix + inline_code(text)
+
+
+def _evidence_line(item: dict[str, str]) -> str:
+    # 一行にできない場合も各フィールドの境界と内容を維持する。
+    path, location, finding = (
+        mask_feedback_text(item[name]) for name in ("path", "location", "finding")
+    )
+    if any("\n" in value or "\r" in value for value in (path, location, finding)):
+        return fenced_text(f"path: {path}\nlocation: {location}\nfinding: {finding}")
+    return f"- {inline_code(path)} / {inline_code(location)}: {inline_code(finding)}"
+
+
+def render_current_cases(
+    issues: dict[str, dict[str, Any]], *, diagnostic: bool = False
+) -> str:
     """案件 ID 順に最新の判定と人間が読める根拠を示す。"""
     # 終了案件と旧判定は、この一覧に混在させない。
     lines = ["## 現在の案件一覧", ""]
@@ -71,17 +95,25 @@ def render_current_cases(issues: dict[str, dict[str, Any]]) -> str:
             for issue in issues.values()
             if issue["verification"]["status"] in {"human_required", "inconclusive"}
         ),
-        key=lambda issue: issue["case_id"],
+        key=lambda issue: (
+            issue["verification"]["status"] if diagnostic else "",
+            issue["case_id"],
+        ),
     )
+    # 診断 report は判定別に分け、各区分内の案件 ID 順を保つ。
+    previous_status = None
     for issue in selected:
         verification = issue["verification"]
         status = verification["status"]
+        if diagnostic and status != previous_status:
+            lines.extend([f"### {status} の案件", ""])
+            previous_status = status
         session_count = str(issue["affected_session_count"])
         if issue["session_digest"]["saturated"]:
             session_count += "+"
         lines.extend(
             [
-                f"### {issue['case_id']}",
+                f"{'####' if diagnostic else '###'} {issue['case_id']}",
                 "",
                 f"- Issue ID: {issue['issue_id']}",
                 f"- Latest result: {status}",
@@ -89,34 +121,37 @@ def render_current_cases(issues: dict[str, dict[str, Any]]) -> str:
                 f"- Category: {_text(issue['category'])}",
                 f"- Summary: {_text(issue['summary'])}",
                 f"- Impact: {_text(issue['impact'])}",
-                f"- Reason: {_text(verification['reason'])}",
                 f"- Occurrences: {issue['occurrence_count']}",
                 f"- Affected sessions: {session_count}",
                 f"- First observed: {issue['first_observed_at']}",
                 f"- Last observed: {issue['last_observed_at']}",
             ]
         )
-        if status == "human_required":
-            lines.append(f"- Human action: {_text(verification['human_action'])}")
-        else:
+        lines.append(_original(verification["reason"], "- Reason: "))
+        lines.append("- Current evidence:")
+        if status == "inconclusive":
+            # 一覧用に件数を絞った参照とは別に、採用した判定根拠に全件が残る。
+            evidence = verification["decision_basis"]["current_evidence"]
+            lines.extend(_evidence_line(item) for item in evidence)
+            if not evidence:
+                lines.append(
+                    "  - 確認できた current evidence はありません。判定不能の理由は Reason に記載しています。"
+                )
             lines.append(
                 "- 外部解決を人間が確認した場合: "
                 + f'`cmoc feedback close {issue["case_id"]} --reason "外部で修正し、人間が解決を確認した"`'
             )
-        lines.append("- Current evidence:")
-        for evidence in verification["current_evidence"]:
-            subject = (
-                evidence.get("path")
-                or evidence.get("probe_id")
-                or evidence.get("observation_id", "unknown")
-            )
-            lines.append(
-                f"  - {_text(subject)} / {_text(evidence.get('location', ''))}: {_text(evidence.get('finding', ''))}"
-            )
-        if not verification["current_evidence"]:
-            lines.append(
-                "  - 確認できた current evidence はありません。判定不能の理由は Reason に記載しています。"
-            )
+        else:
+            for item in verification["current_evidence"]:
+                subject = (
+                    item.get("path")
+                    or item.get("probe_id")
+                    or item.get("observation_id", "unknown")
+                )
+                lines.append(
+                    f"  - {_text(subject)} / {_text(item.get('location', ''))}: {_text(item.get('finding', ''))}"
+                )
+            lines.append(f"- Human action: {_text(verification['human_action'])}")
         lines.append("- Representative evidence:")
         lines.extend(
             f"  - {_text(json.dumps(evidence, ensure_ascii=False, sort_keys=True))}"
@@ -128,6 +163,70 @@ def render_current_cases(issues: dict[str, dict[str, Any]]) -> str:
     if not selected:
         lines.extend(["未終了の案件はありません。", ""])
     return "\n".join(lines)
+
+
+def inconclusive_case_lines(
+    issue: dict[str, Any],
+    primary: Path,
+    detail: Path | None,
+    publication: Path,
+    notes: dict[str, list[str]],
+    *,
+    recovery: bool,
+) -> list[str]:
+    """公開した判定と今回の照合を分け、案件 ID の見出しへ直接案内する。"""
+    # 申告時の representative evidence や古い判定は参照しない。
+    case_id = issue["case_id"]
+    verification = issue["verification"]
+    basis = verification["decision_basis"]
+    evidence = basis["current_evidence"]
+    lines = [
+        f"### {case_id}",
+        _original(issue["summary"], "**問題の概要**　"),
+        "",
+        "**今回確認できたこと**",
+    ]
+    if recovery:
+        lines.append(
+            "今回は公開した案件一覧と確定済みの記録を照合しました。以下は元の判定時の所見です。"
+        )
+    if not evidence:
+        lines.append("- 判定に使える根拠は得られませんでした。")
+    lines.extend(_evidence_line(item) for item in evidence)
+    for check in basis["verification"]:
+        lines.append(
+            _original(
+                check["method"] + "　" + check["summary"],
+                f"- 検証（{check['status']}） ",
+            )
+        )
+    lines.extend(
+        ["", _original(verification["reason"], "**判定できなかったことと理由**　")]
+    )
+    if basis["cycle_states"]:
+        lines.append(
+            "再確認・再修正で同じ判定入力への復帰を繰り返し、収束しませんでした。"
+        )
+
+    # 質問や判断に必要な値・文面・引用を他の章へ分散させない。
+    if notes:
+        lines.extend(["", "**確認事項**"])
+        for summary, references in notes.items():
+            lines.append(_original(summary, "- "))
+            if detail:
+                lines.extend(_original(ref, "  - 根拠　") for ref in references)
+
+    # 診断 report は report cut で固定済みのパス、詳細記録は今回の保存先を使う。
+    def link(label: str, path: Path) -> str:
+        # 案件 ID は英小文字・数字・ハイフン・下線だけなので見出しの fragment と一致する。
+        target = quote(path.relative_to(primary.parent, walk_up=True).as_posix())
+        return f"[{label}]({target}#{case_id})"
+
+    links = [link("公開した判定理由と根拠の原文", publication)]
+    if detail:
+        links.append(link("今回の詳細記録", detail))
+    lines.extend(["", " ・ ".join(links)])
+    return lines
 
 
 def publication_notice(log_path: str) -> str:

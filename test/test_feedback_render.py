@@ -5,6 +5,7 @@ from _report_support import report_section, report_text
 
 from commons.runtime_feedback_render import (
     feedback_report_summary,
+    inconclusive_case_lines,
     publication_notice,
     render_current_cases,
 )
@@ -12,6 +13,11 @@ from commons.runtime_report_markdown import render_report_document
 
 
 def _case(number, status):
+    evidence = (
+        [{"path": "README.md", "location": "line 2", "finding": "<finding>"}]
+        if status == "human_required"
+        else []
+    )
     return {
         "case_id": f"fbc_{number:06d}_2026-10-08_00-00",
         "issue_id": f"issue-{10 - number}",
@@ -28,12 +34,13 @@ def _case(number, status):
             "status": status,
             "verified_at": "2026-10-08T01:00:00Z",
             "reason": "<reason>",
+            "decision_basis": {
+                "current_evidence": evidence.copy(),
+                "verification": [],
+                "cycle_states": [],
+            },
             "human_action": "設定を確認する" if status == "human_required" else None,
-            "current_evidence": [
-                {"path": "README.md", "location": "line 2", "finding": "<finding>"}
-            ]
-            if status == "human_required"
-            else [],
+            "current_evidence": evidence,
         },
     }
 
@@ -89,6 +96,23 @@ def test_current_cases_follow_case_id_order_and_keep_verdict_details():
     assert secret not in rendered
     assert "[REDACTED:credential]" in rendered
     assert "- Representative evidence:\n  - none" in rendered
+
+
+def test_inconclusive_explanation_identifies_repeated_decision_inputs(tmp_path):
+    # 回数だけで収束しないと決めず、採用判定に付随する循環の記録に基づく。
+    issue = _case(1, "inconclusive")
+    basis = issue["verification"]["decision_basis"]
+    for repeated in (False, True):
+        basis["cycle_states"] = ["a" * 64, "b" * 64] if repeated else []
+        lines = inconclusive_case_lines(
+            issue,
+            tmp_path / "primary.md",
+            tmp_path / "detail.md",
+            tmp_path / "published.md",
+            {},
+            recovery=False,
+        )
+        assert ("同じ判定入力への復帰" in "\n".join(lines)) == repeated
 
 
 def test_publication_notice_preserves_log_path_symbols():
