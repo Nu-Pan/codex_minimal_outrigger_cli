@@ -2,8 +2,10 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .runtime_errors import safe_text
+from .runtime_feedback_render import inconclusive_case_lines
 from .runtime_primary_report_review import PrimaryReportReviewState
 from .runtime_primary_report_specs import TerminalClassification
 from .runtime_report_markdown import (
@@ -116,16 +118,21 @@ def _conclusion(command: str, fields: dict[str, object], result: TerminalResult)
     return join
 
 
-def _case_summaries(fields: dict[str, object]) -> list[str]:
+def _case_summaries(command: str, fields: dict[str, object]) -> list[str]:
     # 案件の判断には公開済みの一覧だけを使い、処理中の候補は含めない。
     cases = fields.get("current_cases")
     if not isinstance(cases, dict):
         return ["残件は未確認です。"]
+    if not cases:
+        return ["残件はありません。"]
     lines = []
     for status, label in (
         ("human_required", "人間の対応待ち"),
         ("inconclusive", "判定不能"),
     ):
+        if command == "feedback report" and status == "inconclusive":
+            # 今回の判定不能案件は次の操作の直後にまとめる。
+            continue
         for issue in cases.values():
             verification = issue["verification"]
             if verification["status"] != status:
@@ -138,7 +145,46 @@ def _case_summaries(fields: dict[str, object]) -> list[str]:
             lines.append(
                 f"{label}（{status}） {issue['case_id']}　{issue['summary']}。{detail}"
             )
-    return lines or ["残件はありません。"]
+    return lines
+
+
+def _review_case(item: dict[str, Any], cases: dict[str, dict[str, Any]]) -> str | None:
+    # 確認結果の本文・根拠位置・引用のどこに ID があっても同じ案件にまとめる。
+    if not cases:
+        return None
+    evidence = item["evidence"]
+    text = "\n".join(
+        [item["summary"], *(f"{e['location']}\n{e['quote']}" for e in evidence)]
+    )
+    matches = [
+        case
+        for case in cases.values()
+        if case["case_id"] in text or case["issue_id"] in text
+    ]
+    if not matches:
+        # ID を伴わない引用は、公開した案件の中で一意に照合できるときだけ使う。
+        for case in cases.values():
+            verification = case["verification"]
+            basis = verification["decision_basis"]
+            values = [
+                case["summary"],
+                verification["reason"],
+                *(
+                    value
+                    for entry in basis["current_evidence"]
+                    for value in entry.values()
+                ),
+                *(
+                    check[key]
+                    for check in basis["verification"]
+                    for key in ("method", "summary")
+                ),
+            ]
+            if any(e["quote"] in value for e in evidence for value in values):
+                matches.append(case)
+    if len(matches) == 1 and matches[0]["verification"]["status"] == "inconclusive":
+        return str(matches[0]["case_id"])
+    return None
 
 
 def _facts(command: str, fields: dict[str, object]) -> list[str]:
@@ -231,7 +277,7 @@ def _facts(command: str, fields: dict[str, object]) -> list[str]:
         if published and fields.get("publication_report"):
             lines.append(f"確定した案件一覧　{fields['publication_report']}")
         if command == "feedback close" or published:
-            lines.extend(_case_summaries(fields))
+            lines.extend(_case_summaries(command, fields))
     resolution = fields.get("conflict_resolution")
     if (
         isinstance(resolution, dict)
@@ -303,6 +349,7 @@ def render_invocation_summary(
     notices: tuple[str, ...],
     verification: tuple[str, ...],
     *,
+    primary: Path,
     finalization_error: str | None = None,
 ) -> InvocationSummary:
     """処理の確定範囲に、受理した説明と対応する根拠を一度だけ組み込む。"""
@@ -362,8 +409,17 @@ def render_invocation_summary(
         lines.append("入力未確定" + evidence)
 
     # 同じ説明をまとめ、複数の呼び出しから得た根拠をすべて対応付ける。
+    current = fields.get("current_cases")
+    cases = (
+        current
+        if command == "feedback report"
+        and fields.get("publication_established") is True
+        and isinstance(current, dict)
+        else {}
+    )
     groups: dict[str, list[str]] = {}
     sources: dict[str, list[str]] = {}
+    case_notes: dict[str, dict[str, list[str]]] = {}
 
     def add(group: str, summary: str, source: str) -> None:
         # 優先順位の高い判断事項から登録する。
@@ -374,6 +430,20 @@ def render_invocation_summary(
         if source and source not in sources[key]:
             sources[key].append(source)
 
+    def add_review(group: str, item: dict[str, Any]) -> None:
+        # 同じ説明に複数の引用があるときも、対応先は一つに固定する。
+        case_id = _review_case(item, cases)
+        for e in item["evidence"]:
+            source = f"{e['location']}「{e['quote']}」"
+            if case_id is None:
+                add(group, item["summary"], source)
+            else:
+                refs = case_notes.setdefault(case_id, {}).setdefault(
+                    item["summary"], []
+                )
+                if source not in refs:
+                    refs.append(source)
+
     findings = accepted.get("findings", [])
     for kind, group in (
         ("decision", "人間の判断"),
@@ -383,8 +453,7 @@ def render_invocation_summary(
     ):
         for finding in findings:
             if finding["kind"] == kind:
-                for e in finding["evidence"]:
-                    add(group, finding["summary"], f"{e['location']}「{e['quote']}」")
+                add_review(group, finding)
     add("成果と残る課題", "目的　" + report_purpose(command), "元の指示")
     for fact in _facts(command, fields):
         add(
@@ -396,13 +465,36 @@ def render_invocation_summary(
         add("成果と残る課題", notice, "要注意事項")
     for field, label in (("outcomes", "成果と残る課題"), ("verification", "検証範囲")):
         for item in accepted.get(field, []):
-            for e in item["evidence"]:
-                add(label, item["summary"], f"{e['location']}「{e['quote']}」")
+            add_review(label, item)
     _, checks = apply_progress(fields.get("apply_stages"))
     for check in (*verification, *checks, *recorded_checks(fields)):
         add("検証範囲", check, "検証範囲")
     if not groups.get("検証範囲"):
         add("検証範囲", "本命作業の検証範囲を特定できません。", "検証範囲")
+
+    # 確認未完了でも、公開が成立した generation の判定不能案件をすべて掲載する。
+    inconclusive = sorted(
+        (
+            case
+            for case in cases.values()
+            if case["verification"]["status"] == "inconclusive"
+        ),
+        key=lambda case: case["case_id"],
+    )
+    if inconclusive:
+        lines.append("## 判定不能の案件")
+        publication = Path(str(fields["publication_report"]))
+        for case in inconclusive:
+            lines.extend(
+                inconclusive_case_lines(
+                    case,
+                    primary,
+                    detail,
+                    publication,
+                    case_notes.get(case["case_id"], {}),
+                    recovery=bool(fields.get("feedback_recovery")),
+                )
+            )
     for label in ("人間の判断", "成果と残る課題", "検証範囲"):
         if not groups.get(label):
             continue

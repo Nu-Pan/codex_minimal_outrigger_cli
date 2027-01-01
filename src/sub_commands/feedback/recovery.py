@@ -260,7 +260,11 @@ def _finish_from_journal(
 ) -> TerminalResult:
     """raw/work cleanup、ready 遷移、隔離資源回収を idempotent に確定する。"""
     from .remediation import _failure
-    from .report import _recheck_pending_result, save_feedback_invocation_report
+    from .report import (
+        _recheck_pending_result,
+        record_published_cases,
+        save_feedback_invocation_report,
+    )
 
     # 呼び出し元の session を排他対象とし、journal は lock 内で最新状態と照合する。
     repo = context.repo
@@ -303,6 +307,22 @@ def _finish_from_journal(
         set_primary_report_save_failure_handler(retain_failed_finalization)
         phase = "publication recovery validation"
         try:
+            # 復旧が後続の照合で止まっても、同じ run で成立済みの公開結果を残す。
+            state = validate_feedback_state(repo)
+            if state.current != journal["current"]:
+                raise _failure(
+                    "feedback finalization 中に current pointer が変更されました。"
+                )
+            if published:
+                if (
+                    state.current is None
+                    or state.current["report_cut_id"] != journal["report_cut_id"]
+                    or state.current["report_path"] != report_reference["path"]
+                    or state.current["report_sha256"] != report_reference["sha256"]
+                ):
+                    raise _failure("feedback publication point を確認できません。")
+                record_published_cases(repo, state)
+
             # 公開済み・再確認待ちとも、work を回収する前に元の取り込みを照合する。
             record = load_join_record(repo, context.session_id)
             if (
@@ -316,25 +336,12 @@ def _finish_from_journal(
                 raise _failure(
                     "feedback の取り込み結果を確認できません。", [MANUAL_RECOVERY]
                 )
-            # 同じ検証済み snapshot で current pointer と publication point を照合する。
-            state = validate_feedback_state(repo)
-            if state.current != journal["current"]:
-                raise _failure(
-                    "feedback finalization 中に current pointer が変更されました。"
-                )
             if context.run_worktree.exists():
                 require_clean_worktree(context.run_worktree)
                 if head_commit(context.run_worktree) != completion["run_head"]:
                     raise _failure(
                         "feedback finalization の run tree が変更されています。"
                     )
-            if published and (
-                state.current is None
-                or state.current["report_cut_id"] != journal["report_cut_id"]
-                or state.current["report_path"] != report_reference["path"]
-                or state.current["report_sha256"] != report_reference["sha256"]
-            ):
-                raise _failure("feedback publication point を確認できません。")
             # 照合済みの取り込み・公開は、その後の cleanup に失敗しても保持する。
             update_primary_report_fields(
                 run_kind=context.kind,
@@ -346,12 +353,6 @@ def _finish_from_journal(
                 state_before=state_before,
                 state_after="joinable",
                 publication_established=published,
-                current_cases=state.issues if published else None,
-                published_generation=state.current if published else None,
-                publication_report=str(report_path)
-                if report_path is not None
-                else None,
-                publication_result=journal["result"] if published else None,
                 recheck_pending_issues=journal["recheck_pending_issues"],
                 processing_status="completed" if published else "recheck_pending",
                 feedback_run_id=journal["feedback_run_id"],
@@ -404,7 +405,6 @@ def _finish_from_journal(
                 repo,
                 "natural_completion",
                 terminal,
-                publication_report=report_path,
             )
             _, _, session = load_state_for_branch(repo, context.session_branch)
             record.workload_post_join = True
@@ -439,7 +439,6 @@ def _finish_from_journal(
                 repo,
                 "natural_completion",
                 replace(terminal, warnings=tuple(warnings)),
-                publication_report=report_path,
             )
 
             # 最外側での最後の report 保存が終わるまで recovery の根拠を保持する。

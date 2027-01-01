@@ -299,13 +299,11 @@ def _feedback_fields(fields: dict[str, object], logger: SubcommandLogger) -> Non
     for event in logger.event_records():
         if event.get("event") == "feedback_recovery_started":
             fields["feedback_recovery"] = {
-                name: event.get(name)
-                for name in (
-                    "report_cut_id",
-                    "report_execution_id",
-                    "report_path",
-                    "publication_status",
-                )
+                "report_cut_id": event.get("report_cut_id"),
+                "report_execution_id": event.get("report_execution_id"),
+                "publication_status": event.get("publication_status"),
+                # 再開時の保存先候補ではなく、照合済みの公開先だけを参照する。
+                "report_path": fields.get("publication_report"),
             }
         outcome = event.get("result")
         if (
@@ -351,6 +349,7 @@ class _InvocationReports:
             self.detail if self.saved_detail else None,
             self.notices,
             self.verification,
+            primary=self.primary,
             finalization_error=error,
         )
         writer = rewrite_primary_report if self.saved_primary else _save_new

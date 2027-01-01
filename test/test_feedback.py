@@ -68,6 +68,7 @@ import commons.runtime_feedback_reporter as reporter_module
 import commons.runtime_feedback_state as feedback_state_module
 import commons.runtime_feedback_store as feedback_store_module
 import commons.runtime_logging as logging_module
+import commons.runtime_primary_report_review as review_module
 import commons.runtime_run_join as run_join_module
 import sub_commands.feedback.close as feedback_close_module
 import sub_commands.feedback.decision as decision_module
@@ -3660,6 +3661,7 @@ def test_empty_report_publishes_current_generation(
 
     assert result.exit_code == 0, result.output
     assert len(cleanup_reads) == 1
+    assert "## 判定不能の案件" not in terminal_primary_report(result).read_text()
     [log_path] = set(log_dir.glob("*.jsonl")) - previous_logs
     events = [json.loads(line) for line in log_path.read_text().splitlines()]
     [publication_event] = [
@@ -4396,6 +4398,180 @@ def feedback_fixed_input_session(feedback_publication_session, monkeypatch):
     yield root
     # 想定外の本文・設定・mode の変更を固定入力で隠さない。
     assert collect(root) == before
+
+
+@pytest.mark.parametrize("cleanup_failure", [False, True])
+def test_inconclusive_cases_link_to_original_verdicts(
+    feedback_fixed_input_session, monkeypatch, cleanup_failure
+):
+    """判定不能の全件、根拠の原文と確認結果を公開時と復旧時に照合する。"""
+    root = feedback_fixed_input_session
+    outputs = {}
+    for summary, status in (
+        ("設定例の説明が食い違う", "inconclusive"),
+        ("依存先での受付が不明", "inconclusive"),
+        ("管理者の作業が必要", "human_required"),
+    ):
+        payload = _payload(text="観測時の申告だけにある値", kind="other", path=None)
+        payload["summary"] = summary
+        accepted, _ = store_agent_observation(
+            root, _context(root, session_id=SESSION_ID), payload
+        )
+        identity = issue_id(f"agent\0{accepted['observation_id']}")
+        outputs[identity] = _remediation_output(identity, status)
+    multiple, missing, human = outputs
+    verdict = outputs[multiple]["result"]
+    verdict["reason"] = "設定例の値が異なり、\n採用すべき値を判定できない。"
+    verdict["current_evidence"] = [
+        {"path": f"例 {n}.md", "location": f"行 {n}", "finding": f"設定値は {n} 秒"}
+        for n in range(1, 9)
+    ]
+    verdict["current_evidence"][-1]["finding"] = "設定値は 8 秒\n```\n## 引用内の見出し"
+    verdict["verification"][0]["summary"] = "例ごとの値の差を確認"
+    absent = outputs[missing]["result"]
+    absent["reason"] = "接続先が未設定で根拠を得られず、受付の有無は不明。"
+    absent["verification"] = [
+        {"method": "受付照会", "status": "not_run", "summary": "接続先なし"}
+    ]
+    _install_codex_outputs(monkeypatch, *(outputs[key] for key in sorted(outputs)))
+    question = "どの設定値を使いますか？"
+
+    def review(*_args, **_kwargs):
+        # 質問を返すのは一件だけ。復旧では確認できた案件がなくても一覧を保つ。
+        state = load_active_state(root)
+        case_id = state.issues[multiple]["case_id"]
+        result = {
+            "status": "findings",
+            "outcomes": [],
+            "verification": [],
+            "findings": [],
+        }
+        if cleanup_failure:
+            result.update(
+                status="incomplete", reason="読み取り中断", reviewed_scope="冒頭のみ"
+            )
+        else:
+            result["findings"] = [
+                {
+                    "kind": "decision",
+                    "summary": question,
+                    "evidence": [
+                        {
+                            "location": f"現在の案件一覧 {case_id}",
+                            "quote": "設定例の値が異なり",
+                        }
+                    ],
+                },
+                {
+                    "kind": "verification_gap",
+                    "summary": "値の統一は未確認。",
+                    "evidence": [
+                        {"location": "現在の案件一覧", "quote": "設定値は 1 秒"}
+                    ],
+                },
+            ]
+            result["outcomes"] = [
+                {
+                    "summary": "値の統一は未確認。",
+                    "evidence": [
+                        {"location": f"提出と判定 {multiple}", "quote": "設定値は 8 秒"}
+                    ],
+                }
+            ]
+        return SimpleNamespace(output_json={"result": result})
+
+    monkeypatch.setattr(review_module, "run_codex_exec", review)
+    with monkeypatch.context() as publishing:
+        if cleanup_failure:
+            publishing.setattr(
+                recovery_module,
+                "cleanup_published_report",
+                Mock(side_effect=OSError("cleanup interrupted")),
+            )
+        first = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
+    assert first.exit_code == int(cleanup_failure), first.output
+    state = load_active_state(root)
+    publication = root / state.current["report_path"]
+    original = publication.read_bytes()
+    assert sha256_bytes(original) == state.current["report_sha256"]
+    assert "### human_required の案件" in original.decode()
+    assert "### inconclusive の案件" in original.decode()
+
+    def check_invocation(result, *, recovery):
+        primary = terminal_primary_report(result)
+        content = primary.read_text()
+        detail = detail_path(primary)
+        record = detail.read_text()
+        assert report_metadata(record)["current_cases"] == state.issues
+        assert "## 判定不能の案件" in content
+        assert (
+            content.split("## 次の操作", 1)[1]
+            .split("\n## ", 1)[1]
+            .startswith("判定不能の案件\n")
+        )
+        section = report_section(content, "判定不能の案件")
+        assert state.issues[human]["case_id"] not in section
+        assert state.issues[human]["case_id"] in report_section(
+            content, "成果と残る課題"
+        )
+        assert "観測時の申告だけにある値" not in section
+        assert (
+            "エージェントによる重要事項の確認は完了していません。" in content
+        ) == cleanup_failure
+        for identity in (multiple, missing):
+            issue = state.issues[identity]
+            case_id = issue["case_id"]
+            assert content.count(f"### {case_id}\n") == 1
+            explanation = report_section(section, case_id)
+            assert "問題の概要" in explanation and issue["summary"] in explanation
+            assert "今回確認できたこと" in explanation
+            assert "判定できなかったことと理由" in explanation
+            if recovery:
+                assert "元の判定時" in explanation and "照合" in explanation
+                assert "元の判定時点" in record
+            submitted = outputs[identity]["result"]
+            assert submitted["reason"] in explanation
+            assert submitted["verification"][0]["summary"] in explanation
+            if identity == multiple and not cleanup_failure:
+                for note in (question, "値の統一は未確認。"):
+                    assert content.count(note) == 1 and note in explanation
+                assert "現在の案件一覧「設定値は 1 秒」" in explanation
+                assert f"提出と判定 {multiple}「設定値は 8 秒」" in explanation
+            if identity == missing:
+                assert "根拠は得られませんでした" in explanation
+                assert "not_run" in explanation
+
+            # Markdown のリンクを実際に解決し、対象の見出し内にある全件を照合する。
+            targets = {}
+            for token in MarkdownIt().parse(explanation):
+                for child in token.children or ():
+                    if child.type == "link_open":
+                        path, fragment = child.attrGet("href").split("#")
+                        assert fragment == case_id
+                        target = (primary.parent / path).resolve()
+                        targets[target] = report_section(target.read_text(), fragment)
+            assert set(targets) == {publication, detail}
+            for source in targets.values():
+                assert submitted["reason"] in source
+                for entry in submitted["current_evidence"]:
+                    for value in entry.values():
+                        assert value in source
+                        assert value in explanation
+
+    check_invocation(first, recovery=False)
+    if cleanup_failure:
+        # 取り込みの再照合で止まっても、照合済みの公開結果と残る処理を混同しない。
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(recovery_module, "confirm_import", lambda _: False)
+            stopped = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
+        assert stopped.exit_code == 1, stopped.output
+        check_invocation(stopped, recovery=True)
+        resumed = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
+        assert resumed.exit_code == 0, resumed.output
+        assert terminal_primary_report(resumed) != terminal_primary_report(first)
+        check_invocation(resumed, recovery=True)
+        assert publication.read_bytes() == original
+        assert load_active_state(root).current == state.current
 
 
 def test_agent_issues_are_compacted_then_removed_for_terminal_verdicts(
