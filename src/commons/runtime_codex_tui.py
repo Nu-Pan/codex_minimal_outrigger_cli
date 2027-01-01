@@ -16,7 +16,7 @@ from basic.acp import AgentCallParameter, TuiResumeTarget
 from basic.path_model import AgentCallPathContext
 from config.cmoc_config import CmocConfig
 
-from .runtime_cli import mark_current_tui_process_started
+from .runtime_cli import defer_update_notice, mark_current_tui_process_started
 from .runtime_codex_exec import TUI_REQUEST_BUILDERS, run_codex_exec
 from .runtime_codex_logging import format_codex_call_error
 from .runtime_codex_profile import (
@@ -318,12 +318,13 @@ def _run_codex_tui_process(
 
         try:
             attempted = True
-            result = run_codex_subprocess(
-                argv,
-                cwd=paths.agent_call_cwd,
-                env=environment,
-                process_started_callback=process_started,
-            )
+            with defer_update_notice():
+                result = run_codex_subprocess(
+                    argv,
+                    cwd=paths.agent_call_cwd,
+                    env=environment,
+                    process_started_callback=process_started,
+                )
         except BaseException as exc:
             stopped_returncode = getattr(exc, "cmoc_process_returncode", None)
             if isinstance(stopped_returncode, int):

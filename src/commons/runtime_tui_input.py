@@ -12,7 +12,7 @@ from .prompt_editor_input import (
     ensure_prompt_editor_roots_ignored,
     reserve_prompt_editor_input,
 )
-from .runtime_cli import run_cli_subcommand, start_subcommand_step
+from .runtime_cli import defer_update_notice, run_cli_subcommand, start_subcommand_step
 from .runtime_codex_tui import run_codex_tui
 from .runtime_config import load_config
 from .runtime_errors import CmocError
@@ -61,7 +61,8 @@ def _start_tui(builder: _InitialBuilder, purpose: str) -> None:
     _check_main(skeleton, root)
     assert skeleton.prompt is not None
     start_subcommand_step(3, "オリジナルプロンプトを入力", "edit original prompt")
-    edit_prompt_editor_input(root, input_path, skeleton.prompt)
+    with defer_update_notice():
+        edit_prompt_editor_input(root, input_path, skeleton.prompt)
     instruction = collect_prompt_editor_input(root, input_path)
 
     # 確定した本文を同じ builder に渡し、再度作業先を照合してから起動する。

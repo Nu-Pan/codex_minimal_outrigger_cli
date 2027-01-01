@@ -1032,7 +1032,7 @@ runpy.run_path(sys.argv[0], run_name="__main__")
 
 @pytest.mark.parametrize("marker", ["", "complete_bash"])
 def test_cli_completion_marker_skips_normal_command(
-    monkeypatch: pytest.MonkeyPatch, marker: str
+    monkeypatch: pytest.MonkeyPatch, marker: str, fake_codex_update
 ) -> None:
     """補完 marker の値によらず通常の command callback を実行しない。"""
     import sub_commands.doctor as doctor_module
@@ -1056,6 +1056,7 @@ def test_cli_completion_marker_skips_normal_command(
     assert result.exit_code == 0
     assert calls == []
     assert transport_checks == []
+    assert not fake_codex_update.pending and not fake_codex_update.writes
     if not marker:
         assert result.output == ""
 
