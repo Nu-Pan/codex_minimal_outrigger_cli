@@ -79,7 +79,7 @@ class CmocConfigCodex:
             ),
             # realization 追従・refactor・feedback の修正で共有する [SPC-000067]。
             # 調査から検証までの精度と巡回の処理時間を考慮する。編集範囲は各リクエストで指定する。
-            "realization_edit": CodexCallConfig(
+            "development_edit": CodexCallConfig(
                 model_provider="openai",
                 model="gpt-6.3-astra",
                 reasoning_effort="xhigh",

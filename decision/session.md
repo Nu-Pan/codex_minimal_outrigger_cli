@@ -1,6 +1,6 @@
 # [DEC-000008] session と編集 run
 
-人間は session branch で変更を確認する。決定の反映 [DEC-000004]、feedback の修正 [DEC-000014]、realization の改善 [DEC-000015] では、cmoc が専用の branch と worktree に作業を隔離する。これを編集 run と呼ぶ。
+人間は session branch で変更を確認する。決定の反映 [DEC-000004]、feedback の修正 [DEC-000014]、仕様・実装・テストの改善 [DEC-000015] では、cmoc が専用の branch と worktree に作業を隔離する。これを編集 run と呼ぶ。
 
 同じ session で同時に進める編集 run は一つに限る。新たな編集 run や session の終了処理を始めるには、session branch に未コミットの変更がなく、先の run の後処理も済んでいる必要がある。開始や取り込みの条件を満たすために人間の未コミット変更を勝手に退避・確定・破棄しない。
 

@@ -66,7 +66,7 @@ def build_file_access_policy(
         case FileAccessMode.SPEC_AND_REALIZATION_WRITE:
             # NOTE
             #   spec, realization に対する編集操作用
-            #   TUI、feedback issue に基づく自動修正で使用する
+            #   TUI、refactor、feedback issue に基づく自動修正で使用する
             mode_prohibit = [
                 "decision, reference は書き込み禁止",
                 # spec, realization は読み書き許可

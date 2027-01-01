@@ -15,7 +15,8 @@
 | `decision assist` の初回処理・対話 | 読み書き | 読み書き | 読む。依頼された参照修正のみ書ける | 不可 |
 | `decision apply` の形式検証と修正 | 読み書き（形式のみ） | 不可 | 不可 | 不可 |
 | `decision apply` の spec 同期 | 読む | 読む | 読み書き | 不可 |
-| `decision apply` の realization 追従、`realization refactor` | 読む | 読む | 読む | 読み書き |
+| `decision apply` の realization 追従 | 読む | 読む | 読む | 読み書き |
+| `refactor` | 読む | 読む | 読み書き | 読み書き |
 | run・session の join 時の競合解消 [DEC-000009] | 読み書き（確定済み変更の統合のみ） | 読み書き（確定済み変更の統合のみ） | 読み書き | 読み書き |
 | `tui`、`feedback report` の修正 | 読む | 読む | 読み書き | 読み書き |
 | `feedback report` の同一性判定、報告の確認、回復確認 | 読む | 読む | 読む | 読む |

@@ -146,7 +146,7 @@ def build_feedback_issue_remediation_request(
 
     # 同じ設定を使う他の作業に修正用 MCP を提供しない。
     return AgentCallParameter(
-        agent_call_kind="realization_edit",
+        agent_call_kind="development_edit",
         file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         prompt=render_sd_node_as_markdown(*prompt),
         structured_output_schema_path=None,

@@ -110,7 +110,7 @@ def _build_decision_apply_request_impl(
             file_access_mode = FileAccessMode.REALIZATION_WRITE
             include_spec_policy = False
             include_realization_policy = True
-            agent_call_kind = "realization_edit"
+            agent_call_kind = "development_edit"
         case _:
             raise ValueError(f"Invalid `step_name`(actual=`{step_name}`)")
     # パラメータを生成
