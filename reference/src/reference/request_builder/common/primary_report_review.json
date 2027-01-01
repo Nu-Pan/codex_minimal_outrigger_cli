@@ -1,6 +1,6 @@
 {
   "type": "object",
-  "description": "primary report の重要事項確認の結果。自然言語は原則として日本語とする。識別子、パス、コマンド、ログ原文、引用は原文の表記を保つ。",
+  "description": "今回の詳細記録に基づく成果の要約と重要事項の確認結果。自然言語は原則として日本語とする。識別子、パス、コマンド、ログ原文、引用は原文の表記を保つ。",
   "additionalProperties": false,
   "required": ["result"],
   "properties": {
@@ -13,47 +13,74 @@
     }
   },
   "$defs": {
-    "finding": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["summary", "evidence"],
-      "properties": {
-        "summary": {
-          "type": "string",
-          "pattern": "\\S",
-          "description": "report に記された重要事項の簡潔な説明。"
-        },
-        "evidence": {
-          "type": "array",
-          "minItems": 1,
-          "description": "この重要事項の根拠となる report 本文中の記載。",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["location", "quote"],
-            "properties": {
-              "location": {
-                "type": "string",
-                "pattern": "\\S",
-                "description": "確認対象 report 内で根拠へ到達できる位置。見出しと call ID など、本文内で区別できる情報を示す。"
-              },
-              "quote": {
-                "type": "string",
-                "pattern": "\\S",
-                "description": "根拠となる report 本文の短い原文引用。言い換えや外部資料からの引用を混ぜない。"
-              }
-            }
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "description": "この説明を裏付ける詳細記録中の箇所。複数の記載を合わせた説明には、それぞれの根拠を含める。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["location", "quote"],
+        "properties": {
+          "location": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "詳細記録の中で根拠を特定できる位置。見出しと呼び出し ID などで同種の記載を区別する。"
+          },
+          "quote": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "その位置からの短い原文引用。言い換えや外部資料からの引用を混ぜない。"
           }
         }
       }
     },
+    "supported_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "evidence"],
+      "properties": {
+        "summary": {"type": "string", "pattern": "\\S"},
+        "evidence": {"$ref": "#/$defs/evidence"}
+      }
+    },
+    "outcomes": {
+      "type": "array",
+      "description": "今回の目的に対して得られた成果とその影響を簡潔に示す。変更不要と確認できた場合はその理由を含める。記録から成果を確認できない場合は空配列。",
+      "items": {"$ref": "#/$defs/supported_summary"}
+    },
+    "verification": {
+      "type": "array",
+      "description": "実際に行った確認・検証で確かめた対象、範囲と結果の要点。確認できたことがなければ空配列。検証の失敗や未確認の範囲は重要事項として扱う。",
+      "items": {"$ref": "#/$defs/supported_summary"}
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "summary", "evidence"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["decision", "unfinished", "verification_gap", "caution"],
+          "description": "decision は人間の判断が必要な点、unfinished は目標未達・未完了の作業・未解決事項、verification_gap は検証の失敗・未実施・判定不能、caution はその他の注意点。同じ事項が複数に当てはまれば人間の判断を優先して一つにまとめる。"
+        },
+        "summary": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "残っている事項と理由や影響の簡潔な説明。人間の判断が必要なら決めることと、記録にある選択肢・推奨案・その根拠と主な影響、または質問を示す。"
+        },
+        "evidence": {"$ref": "#/$defs/evidence"}
+      }
+    },
     "findings_result": {
       "type": "object",
-      "description": "固定された機械生成版の全文を確認し、重要事項があった場合。",
+      "description": "詳細記録の全文を確認し、重要事項があった場合。",
       "additionalProperties": false,
-      "required": ["status", "findings"],
+      "required": ["status", "outcomes", "verification", "findings"],
       "properties": {
         "status": {"type": "string", "enum": ["findings"]},
+        "outcomes": {"$ref": "#/$defs/outcomes"},
+        "verification": {"$ref": "#/$defs/verification"},
         "findings": {
           "type": "array",
           "minItems": 1,
@@ -63,11 +90,13 @@
     },
     "no_findings_result": {
       "type": "object",
-      "description": "固定された機械生成版の全文を確認した範囲では重要事項がなかった場合。実作業の正しさや report 外の問題の不存在を意味しない。",
+      "description": "詳細記録の全文を確認した範囲では重要事項がなかった場合。成果や変更の有無とは独立で、実作業の正しさや記録外の問題の不存在を保証しない。",
       "additionalProperties": false,
-      "required": ["status", "findings"],
+      "required": ["status", "outcomes", "verification", "findings"],
       "properties": {
         "status": {"type": "string", "enum": ["no_findings"]},
+        "outcomes": {"$ref": "#/$defs/outcomes"},
+        "verification": {"$ref": "#/$defs/verification"},
         "findings": {
           "type": "array",
           "maxItems": 0,
@@ -77,9 +106,9 @@
     },
     "incomplete_result": {
       "type": "object",
-      "description": "全文を読み取れない、入力が省略されている、context の制限などにより全文の確認を完了できなかった場合。該当なしとは区別する。",
+      "description": "入力の欠落や読み取りの制限などで詳細記録の全文を確認できなかった場合。成果、検証、重要事項はいずれも確認できた範囲の部分結果に限り、何も読めなければすべて空配列。",
       "additionalProperties": false,
-      "required": ["status", "reason", "reviewed_scope", "findings"],
+      "required": ["status", "reason", "reviewed_scope", "outcomes", "verification", "findings"],
       "properties": {
         "status": {"type": "string", "enum": ["incomplete"]},
         "reason": {
@@ -92,6 +121,8 @@
           "pattern": "\\S",
           "description": "実際に確認できた本文の範囲と未確認範囲。何も確認できなければその旨を示す。"
         },
+        "outcomes": {"$ref": "#/$defs/outcomes"},
+        "verification": {"$ref": "#/$defs/verification"},
         "findings": {
           "type": "array",
           "description": "確認できた範囲から抽出した重要事項。空配列でも全文に該当なしという意味にはしない。",

@@ -81,7 +81,7 @@ cmoc は委任先を直接利用する原則 [DEC-000031] に従い、以下の�
 
 各作業の指示文と組み立て方、呼び出し種別、作業先、アクセスモード、MCP の提供と出力 schema の選択を次の関数に委ねる。アクセスモードは作業ごとの読み書きの上限 [DEC-000006] に従って選ぶ。
 
-apply の両段階、両 join の競合解消、feedback の同一性判定、refactor による spec と realization の調査・改善、重要事項の確認で使う Structured Output の形式と各項目の意味は、各関数が指定する JSON Schema 全体に委ねる。「出力 schema」は、対応する Python ファイルの拡張子を `.json` に替えたファイルを指す。
+apply の両段階、両 join の競合解消、feedback の同一性判定、refactor による spec と realization の調査・改善、primary report のための成果の要約と重要事項の確認で使う Structured Output の形式と各項目の意味は、各関数が指定する JSON Schema 全体に委ねる。「出力 schema」は、対応する Python ファイルの拡張子を `.json` に替えたファイルを指す。
 
 - **apply の形式検証・修正**　[format.py](../reference/src/reference/request_builder/decision/format.py)\
   `build_decision_format_request`
@@ -115,7 +115,7 @@ apply の両段階、両 join の競合解消、feedback の同一性判定、re
 - **refactor による spec と realization の調査・改善**　[file_review_and_fix.py](../reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py)（[出力 schema](../reference/src/reference/request_builder/realization/refactor/file_review_and_fix.json)）\
   `build_refactor_request`
 
-- **重要事項の確認**　[primary_report_review.py](../reference/src/reference/request_builder/common/primary_report_review.py)（[出力 schema](../reference/src/reference/request_builder/common/primary_report_review.json)）\
+- **primary report のための成果の要約と重要事項の確認**　[primary_report_review.py](../reference/src/reference/request_builder/common/primary_report_review.py)（[出力 schema](../reference/src/reference/request_builder/common/primary_report_review.json)）\
   `build_primary_report_review_request`
 
 - **回復確認**　[quota_probe.py](../reference/src/reference/request_builder/common/quota_probe.py)\
