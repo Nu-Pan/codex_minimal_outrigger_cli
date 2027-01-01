@@ -164,12 +164,10 @@ app = typer.Typer(
 )
 session_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
 decision_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
-realization_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
 run_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
 feedback_app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
 app.add_typer(session_app, name="session")
 app.add_typer(decision_app, name="decision")
-app.add_typer(realization_app, name="realization")
 app.add_typer(run_app, name="run")
 app.add_typer(feedback_app, name="feedback")
 
@@ -265,14 +263,13 @@ def decision_apply() -> None:
     cmoc_decision_apply_impl()
 
 
-@realization_app.command("refactor")
-def realization_refactor() -> None:
-    """full realization refactor cycle を開始する CLI 入口。"""
-    from sub_commands.realization.refactor import (
-        cmoc_realization_refactor_impl,
-    )
+@app.command()
+def refactor() -> None:
+    """ファイルを巡回し、要求に照らして仕様・実装・テストを改善する。"""
+    # 編集 run の開始と中断後の取り込みは巡回処理に任せる。
+    from sub_commands.realization.refactor import cmoc_refactor_impl
 
-    cmoc_realization_refactor_impl()
+    cmoc_refactor_impl()
 
 
 @run_app.command("join")

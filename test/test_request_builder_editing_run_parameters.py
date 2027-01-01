@@ -29,11 +29,11 @@ from reference.request_builder.decision.apply.build_request import (
 )
 from reference.request_builder.decision.format import build_decision_format_request
 from reference.request_builder.realization.refactor.file_review_and_fix import (
-    build_realization_refactor_request as build_canonical_review_parameter,
+    build_refactor_request as build_canonical_review_parameter,
 )
 
 from acp.builder.realization.refactor.fork.file_review_and_fix import (
-    build_realization_refactor_request,
+    build_refactor_request,
 )
 from basic.acp import AgentCallParameter, FileAccessMode
 
@@ -63,7 +63,7 @@ def editing_run_paths(
 
 def test_refactor_compatibility_builder_reexports_canonical_function() -> None:
     """互換 import 経路が prompt を加工せず正本 builder を再公開する。"""
-    assert build_realization_refactor_request is build_canonical_review_parameter
+    assert build_refactor_request is build_canonical_review_parameter
 
 
 def test_realization_policy_includes_checks_without_selecting_repairs(
@@ -319,9 +319,9 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
     """refactor builder が canonical schema と要求された実行設定を使うことを確認する。"""
     root, run_worktree = editing_run_paths
     target_path = run_worktree / "README.md"
-    review = build_realization_refactor_request(target_path, run_worktree)
+    review = build_refactor_request(target_path, run_worktree)
 
-    assert review.file_access_mode == FileAccessMode.REALIZATION_WRITE
+    assert review.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
     assert review.structured_output_schema_path is not None
     review_schema_path = reference_schema_path(
         "realization", "refactor", "file_review_and_fix.json"
@@ -335,26 +335,30 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
     assert str(target_path.resolve()) in review.prompt
     assert review.prompt.count("# realization policy\n") == 1
     criteria = review.prompt.split("# 改善の判断基準\n", 1)[1].split("\n# ", 1)[0]
-    assert "テストの負担が減る理由" in criteria
-    assert "必要な境界条件や失敗時挙動" in criteria
+    assert "仕様を変更・廃止・再設計してよい" in criteria
+    assert "実装やテストに合わせるために仕様を変えない" in criteria
+    assert "境界条件や失敗時の挙動" in criteria
+    assert "従来検出していた回帰ごとに" in criteria
+    assert "テスト時間の短縮は改善の一つとし、他の改善の条件にしない" in criteria
     assert "# Structured Output の決定論的事後条件" in review.prompt
     assert "この呼び出しの開始時点と出力時点" in review.prompt
     assert "作業の完了状態にかかわらず、`changed_paths` の集合" in review.prompt
-    assert "実際の変更パスの集合と過不足なく一致" in review.prompt
-    # 仕様不適合と致命的な問題の修正は、短縮効果を条件としない。
+    assert "両区分の実際の変更パスの和集合と過不足なく一致" in review.prompt
+    # 人間の要求に照らして両区分を見直し、必要な検証を同じ呼び出しで終える。
     objective = objective_sections(review.prompt)
     goal = objective["goal"]
-    assert "テスト実行時間の短縮につながるかにかかわらず" in goal
-    assert "仕様不適合と致命的な問題を修正する" in goal
-    assert "テスト実行時間の短縮につながる具体的な根拠" in goal
-    assert "必要な回帰検出能力" in goal and "テストと実装のムダ" in goal
+    assert "人間の要求を仕様・実装・テストに正しく反映" in goal
+    assert "不適合や致命的な問題を解消" in goal
+    assert "回帰検出能力" in goal and "実行効率" in goal
+    assert "spec と realization の一方または両方" in objective["scope"]
     assert "{{target-path}}" in objective["scope"]
     assert "無関係な機能の再設計" in objective["scope"]
     assert "一定の短縮率を達成" in objective["non-goals"]
     completion = objective["completion criteria"]
-    assert "修正・改善が不要なら変更しなくてよい" in completion
-    assert "未解決の問題が残る場合も、残す変更全体" in completion
-    assert "この呼び出し内で修正後の再調査を終え、所定の検証に合格" in completion
+    assert "根拠のある改善も見つからなければ、変更しなくてよい" in completion
+    assert "未解決事項が残る場合も、残す変更全体" in completion
+    assert "この呼び出し内で修正後の再調査" in completion
+    assert "関連する仕様・実装・テストが整合し、必要な検証にすべて合格" in completion
     assert "# realization oracle reference policy" not in review.prompt
     assert "# realization findings policy" not in review.prompt
     assert "# cmoc basic instruction" in review.prompt
@@ -363,7 +367,21 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
     review_schema = json.loads(review.structured_output_schema_path.read_text())
     assert set(review_schema["required"]) == {"status", "changed_paths", "report"}
     assert review_schema["additionalProperties"] is False
-    assert "原則日本語" in review_schema["properties"]["report"]["description"]
+    assert (
+        "spec と realization の両区分"
+        in review_schema["properties"]["changed_paths"]["description"]
+    )
+    report = review_schema["properties"]["report"]["description"]
+    for required in (
+        "原則日本語",
+        "根拠にした要求",
+        "実装・テストへの影響",
+        "外部から見える挙動",
+        "不利益やリスク",
+        "確認済みの効果と期待する効果",
+        "推奨案または質問",
+    ):
+        assert required in report
     assert "追加検証の指示がなくても必要な通常検証を省かない" in review.prompt
     assert "focused test だけで済ませたり" in review.prompt
     assert "Real Codex CLI を使う test" in review.prompt

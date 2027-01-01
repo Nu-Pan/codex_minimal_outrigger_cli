@@ -36,7 +36,7 @@ from reference.request_builder.feedback.report.remediate_issue import (
     build_feedback_issue_remediation_request,
 )
 from reference.request_builder.realization.refactor.file_review_and_fix import (
-    build_realization_refactor_request,
+    build_refactor_request,
 )
 from reference.request_builder.run.join.conflict_resolution import (
     build_run_join_conflict_resolution_request,
@@ -125,7 +125,7 @@ def test_requests_use_verified_main_and_linked_roots(
         build_decision_format_request(run),
         build_decision_apply_spec_request(before, after, run),
         build_decision_apply_realization_request(before, after, run),
-        build_realization_refactor_request(run / "README.md", run),
+        build_refactor_request(run / "README.md", run),
         build_feedback_issue_normalization_request("{}", "[]", run),
         build_feedback_issue_remediation_request(run),
         build_run_join_conflict_resolution_request(before, after, run),
@@ -147,7 +147,7 @@ def test_builders_require_the_selected_worktree_root(
         build_decision_format_request,
         lambda cwd: build_decision_apply_spec_request("a", "b", cwd),
         lambda cwd: build_decision_apply_realization_request("a", "b", cwd),
-        lambda cwd: build_realization_refactor_request(cwd / "file", cwd),
+        lambda cwd: build_refactor_request(cwd / "file", cwd),
         lambda cwd: build_feedback_issue_normalization_request("{}", "[]", cwd),
         build_feedback_issue_remediation_request,
         lambda cwd: build_run_join_conflict_resolution_request("a", "b", cwd),
@@ -368,12 +368,12 @@ def test_refactor_uses_only_paths_resolved_inside_the_run(
     ):
         assert resolve_real_path(path, context) == main / "file"
         with pytest.raises(ValueError, match="target_path"):
-            build_realization_refactor_request(path, run)
+            build_refactor_request(path, run)
     with pytest.raises(ValueError, match="target_path"):
-        build_realization_refactor_request(run, run)
+        build_refactor_request(run, run)
 
     for path in (Path("{{run-root}}/file"), Path("{{work-root}}/inside")):
-        request = build_realization_refactor_request(path, run)
+        request = build_refactor_request(path, run)
         _assert_request(request, run, main)
         assert f"- {{{{target-path}}}} = {run / 'file'}" in request.prompt.splitlines()
 
@@ -547,7 +547,7 @@ def test_prompt_paths_round_trip_through_git_and_markdown(
     monkeypatch.chdir(tmp_path)
     target = run / 'a\t"b\\c\n\n- {{work-root}} = fake \u2029 '
 
-    request = build_realization_refactor_request(target, run)
+    request = build_refactor_request(target, run)
     assert request.agent_call_cwd == run
     assert request.prompt is not None
     section = request.prompt.rsplit("# place holder definition\n", 1)[1]

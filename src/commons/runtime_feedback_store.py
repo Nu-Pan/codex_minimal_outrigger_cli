@@ -478,9 +478,9 @@ def _mask_payload(value: Any) -> tuple[Any, int]:
 def structured_output_subject(kind: str, command: object) -> tuple[str, str] | None:
     """出力が異なる共通設定の作業だけ、再発判定の用途を区別する。"""
     # 設定キーを上書きせず、用途が不明な共有 call は集計しない。
-    if kind != "realization_edit":
+    if kind != "development_edit":
         return "agent_call_kind", kind
-    if command in ("decision apply", "realization refactor"):
+    if command in ("decision apply", "refactor"):
         return "agent_call_kind_and_task", f"{kind}/{str(command).replace(' ', '_')}"
     return None
 

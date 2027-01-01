@@ -206,8 +206,8 @@ def _is_machine_canonical_key(value: str, rule_id: str | None = None) -> bool:
         and subject_type == "agent_call_kind_and_task"
     ):
         return normalized_subject_id in {
-            "realization_edit/decision_apply",
-            "realization_edit/realization_refactor",
+            "development_edit/decision_apply",
+            "development_edit/refactor",
         }
     if contract is None or subject_type != contract[2] or not normalized_subject_id:
         return False
@@ -617,12 +617,12 @@ def _validate_machine_observation(observation: _JsonObject) -> list[str]:
             errors.append("/payload/category: does not match rule")
         if (
             isinstance(event_fields, dict)
-            and event_fields.get("agent_call_kind") == "realization_edit"
+            and event_fields.get("agent_call_kind") == "development_edit"
             and rule_id_value == "codex.structured_output_validation_exhausted.v1"
         ):
             context = observation.get("context")
             subject = structured_output_subject(
-                "realization_edit",
+                "development_edit",
                 context.get("subcommand") if isinstance(context, dict) else None,
             )
             if subject is None or payload.get("normalized_subject_id") != subject[1]:
@@ -657,7 +657,7 @@ def _validate_machine_rule_fields(
     if not isinstance(agent_call_kind, str) or not agent_call_kind:
         errors.append("/payload/event_fields/agent_call_kind: expected string")
     if (
-        agent_call_kind != "realization_edit"
+        agent_call_kind != "development_edit"
         and payload.get("normalized_subject_id") != agent_call_kind
     ):
         errors.append("/payload/normalized_subject_id: does not match event")

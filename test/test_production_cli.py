@@ -90,7 +90,7 @@ NONINTERACTIVE_SCENARIO_COMMANDS = {
     ("feedback", "report"),
     ("feedback", "close"),
     ("decision", "apply"),
-    ("realization", "refactor"),
+    ("refactor",),
     ("run", "abandon"),
     ("run", "join"),
     ("session", "abandon"),
@@ -281,7 +281,7 @@ def _write_noninteractive_fixture_instructions(root: Path) -> None:
     (root / "AGENTS.md").write_text("""# Production-path test fixture
 
 This is an intentionally minimal and internally consistent test repository.
-For a realization-refactor file review, do not modify files. Return
+For a refactor file review, do not modify files. Return
 `completed` with empty `changed_paths` and a Japanese `report` describing
 the checks and why no changes are needed.
 For feedback remediation of an observation about the
@@ -393,7 +393,7 @@ def _run_cmoc(
 ) -> subprocess.CompletedProcess[str]:
     """利用者向け console script を独立 process で正常完了まで実行する。"""
     # 個々の command hang は pytest 全体の timeout より早く局所化する。
-    if args == ("realization", "refactor"):
+    if args == ("refactor",):
         result = _run_refactor_until_confirmed([str(cmoc), *args], root, environment)
     else:
         result = subprocess.run(
@@ -981,7 +981,7 @@ def test_all_noninteractive_leaf_commands_use_production_process_paths(
     remediation_calls = [
         payload
         for payload in remediation_calls
-        if payload.get("agent_call_kind") == "realization_edit"
+        if payload.get("agent_call_kind") == "development_edit"
         and str(payload.get("purpose", "")).startswith("feedback issue remediation")
     ]
     assert remediation_calls
@@ -1026,7 +1026,7 @@ def test_all_noninteractive_leaf_commands_use_production_process_paths(
     # workload の正常終了は、同じ invocation での取り込みと回収まで含む。
     for command, kind in [
         (("decision", "apply"), "decision_apply"),
-        (("realization", "refactor"), "realization_refactor"),
+        (("refactor",), "realization_refactor"),
     ]:
         before_calls = _codex_call_logs(root)
         completed = run_production(*command)

@@ -52,7 +52,7 @@ def test_config_defaults_define_direct_settings_for_every_agent_call() -> None:
     assert config.codex.model_providers == {"openai": CodexModelProviderConfig()}
     assert set(config.codex.agent_calls) == {
         "spec_edit",
-        "realization_edit",
+        "development_edit",
         "build_merge_conflict_resolution_request",
         "build_tui_request",
         "build_decision_assist_request",
@@ -117,7 +117,7 @@ def test_config_round_trips_through_json_file(tmp_path: Path, config_data) -> No
     config_data["codex"]["model_providers"]["provider"] = {
         "settings": {"endpoint": "http://127.0.0.1"}
     }
-    config_data["codex"]["agent_calls"]["realization_edit"] = {
+    config_data["codex"]["agent_calls"]["development_edit"] = {
         "model_provider": "provider",
         "model": "local-model",
         "reasoning_effort": "deliberate",
@@ -179,9 +179,10 @@ def test_saved_config_rejects_missing_call_without_doctor_completion(
 @pytest.mark.parametrize(
     ("kind", "original_kind"),
     [
-        ("build_decision_apply_realization_request", "realization_edit"),
-        ("build_realization_refactor_request", "realization_edit"),
-        ("build_feedback_issue_remediation_request", "realization_edit"),
+        ("build_decision_apply_realization_request", "development_edit"),
+        ("build_refactor_request", "development_edit"),
+        ("realization_edit", "development_edit"),
+        ("build_feedback_issue_remediation_request", "development_edit"),
         (
             "build_run_join_conflict_resolution_request",
             "build_merge_conflict_resolution_request",
@@ -192,7 +193,7 @@ def test_saved_config_rejects_missing_call_without_doctor_completion(
         ),
         ("build_decision_apply_spec_request", "spec_edit"),
         ("build_decision_plan_request", "build_decision_assist_request"),
-        ("custom_call", "realization_edit"),
+        ("custom_call", "development_edit"),
     ],
 )
 @pytest.mark.parametrize(
@@ -226,7 +227,7 @@ def test_saved_config_rejects_unrecognized_call_keys(
     [
         (),
         ("codex",),
-        ("codex", "agent_calls", "realization_edit"),
+        ("codex", "agent_calls", "development_edit"),
         ("codex", "model_providers", "openai"),
     ],
 )
@@ -398,7 +399,7 @@ def test_config_rejects_non_object_codex_agent_call_settings(
     config_data, value: object
 ) -> None:
     """agent call 設定に object 以外を指定した config を拒否する。"""
-    config_data["codex"]["agent_calls"]["realization_edit"] = value
+    config_data["codex"]["agent_calls"]["development_edit"] = value
     with pytest.raises(CmocError) as exc_info:
         config_from_dict(config_data)
 
@@ -440,7 +441,7 @@ def test_config_rejects_invalid_codex_agent_call_settings(
         "reasoning_effort": "high",
     }
     call_config[field] = value
-    config_data["codex"]["agent_calls"]["realization_edit"] = call_config
+    config_data["codex"]["agent_calls"]["development_edit"] = call_config
     with pytest.raises(CmocError) as exc_info:
         config_from_dict(config_data)
 
@@ -529,7 +530,7 @@ def test_config_preserves_generic_model_provider_settings(config_data) -> None:
             "builtin": {"settings": {}},
         }
     )
-    config_data["codex"]["agent_calls"]["realization_edit"] = {
+    config_data["codex"]["agent_calls"]["development_edit"] = {
         "model_provider": "provider.with.dot",
         "model": "local-model",
         "reasoning_effort": "deliberate",
@@ -541,7 +542,7 @@ def test_config_preserves_generic_model_provider_settings(config_data) -> None:
         "provider.with.dot": CodexModelProviderConfig(settings),
         "builtin": CodexModelProviderConfig(),
     }
-    assert config.codex.agent_calls["realization_edit"] == CodexCallConfig(
+    assert config.codex.agent_calls["development_edit"] == CodexCallConfig(
         "provider.with.dot", "local-model", "deliberate"
     )
     assert config_to_dict(config)["codex"]["model_providers"] == {
@@ -625,7 +626,7 @@ def test_config_to_dict_rejects_invalid_in_memory_provider_setting() -> None:
 def test_config_to_dict_rejects_unusable_in_memory_model_name(model: str) -> None:
     """型注釈を迂回した model 名も永続化境界で拒否する。"""
     config = CmocConfig()
-    config.codex.agent_calls["realization_edit"] = CodexCallConfig(
+    config.codex.agent_calls["development_edit"] = CodexCallConfig(
         "openai", model, "high"
     )
 

@@ -205,7 +205,7 @@ def test_refactor_preprocess_interruption_preserves_user_changes(
     monkeypatch.setattr(
         doctor_module, "validate_feedback_reporter_availability", interrupt_probe
     )
-    result = runner.invoke(app, ["realization", "refactor"], catch_exceptions=False)
+    result = runner.invoke(app, ["refactor"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
     assert run_git(root, "rev-parse", "HEAD").stdout == head
     assert run_git(root, "diff", "--binary").stdout == before
@@ -241,7 +241,7 @@ def test_refactor_preprocess_interruption_keeps_committed_repairs(
         signal.raise_signal(signal.SIGINT)
 
     monkeypatch.setattr(doctor_module, "_commit_doctor_repairs", commit_then_interrupt)
-    result = runner.invoke(app, ["realization", "refactor"], catch_exceptions=False)
+    result = runner.invoke(app, ["refactor"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
     assert run_git(root, "rev-parse", "HEAD").stdout != head
     assert run_git(root, "status", "--short").stdout == ""
@@ -292,7 +292,7 @@ def test_refactor_preprocess_stop_restores_pending_linked_worktree_index(
     monkeypatch.setattr(
         doctor_module, "_commit_doctor_repairs", interrupt_after_main_commit
     )
-    result = runner.invoke(app, ["realization", "refactor"], catch_exceptions=False)
+    result = runner.invoke(app, ["refactor"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
     assert run_git(root, "rev-parse", "HEAD").stdout != head
     for worktree, (unstaged, staged) in before.items():
@@ -1222,8 +1222,8 @@ def test_doctor_rejects_secret_before_saving_or_tracking(
         }
     else:
         secret = "ghp_123456789012345678901234"
-        field = "codex.agent_calls.realization_edit.model"
-        data["codex"]["agent_calls"]["realization_edit"]["model"] = secret
+        field = "codex.agent_calls.development_edit.model"
+        data["codex"]["agent_calls"]["development_edit"]["model"] = secret
     original = json.dumps(data).encode()
     path.write_bytes(original)
     staged = run_git(root, "ls-files", "--stage", "--", ".cmoc/gt/config.json").stdout

@@ -25,7 +25,7 @@ from .runtime_primary_report_render import (
     related_log_lines,
     resolution_lines,
 )
-from .runtime_primary_report_specs import TerminalClassification
+from .runtime_primary_report_specs import TerminalClassification, primary_report_spec
 from .runtime_report_markdown import (
     ReportSummary,
     inline_code,
@@ -38,7 +38,6 @@ from .runtime_run_lifecycle import EditingRunContext
 
 def write_workload_report(
     context: EditingRunContext,
-    command_path: str,
     *,
     summary: ReportSummary,
     state_after: str,
@@ -50,7 +49,10 @@ def write_workload_report(
     report_path: Path | None = None,
 ) -> Path:
     """workload の成果と終了処理を同じ invocation の report に保存する。"""
-    directory = reports_dir(context.repo, command_path)
+    # 公開名と保存先は独立している。通常時も開始前の失敗時と同じ定義を使う。
+    spec = primary_report_spec(context.command_name)
+    assert spec is not None
+    directory = reports_dir(context.repo, spec.directory)
     directory.mkdir(parents=True, exist_ok=True)
     generated_at = timestamp()
     execution_id = current_execution_id(context.repo)
@@ -67,7 +69,7 @@ def write_workload_report(
         )
     )
     fields: list[tuple[str, object]] = [
-        ("command", f"cmoc {command_path.replace('/', ' ')}"),
+        ("command", f"cmoc {context.command_name}"),
         ("execution_id", execution_id),
         ("repo_root", context.repo.resolve()),
         ("terminal_classification", terminal_classification),
@@ -147,7 +149,7 @@ def write_workload_report(
         path,
         prepare_primary_report(
             path,
-            f"cmoc {context.kind.replace('_', ' ')} report",
+            spec.title,
             dict(fields),
             summary,
             markdown_sections(content),

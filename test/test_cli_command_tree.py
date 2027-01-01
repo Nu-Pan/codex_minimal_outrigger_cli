@@ -65,7 +65,7 @@ def test_public_cli_leaf_commands_match_spec(cli_command: click.Command) -> None
         ("feedback", "close"),
         ("decision", "assist"),
         ("decision", "apply"),
-        ("realization", "refactor"),
+        ("refactor",),
         ("run", "abandon"),
         ("run", "join"),
         ("session", "abandon"),
@@ -96,7 +96,8 @@ def test_help_renders_without_typer_click_compatibility_error(
 
     assert "decision" in rendered
     assert "oracle" not in rendered
-    assert "realization" in rendered
+    assert "refactor" in rendered
+    assert "realization" not in rendered
     assert "run" in rendered
 
     runner = CliRunner()
@@ -126,23 +127,38 @@ def test_assist_replaces_plan_without_arguments(cli_command, tmp_path, monkeypat
     assert not (tmp_path / ".cmoc").exists()
 
 
-@pytest.mark.parametrize("workload", ["apply", "refactor"])
-def test_removed_realization_fork_entry_is_rejected_without_runtime(
+@pytest.mark.parametrize("command", [["decision", "apply"], ["refactor"]])
+def test_removed_fork_entry_is_rejected_without_runtime(
     cli_command,
     tmp_path,
     monkeypatch,
-    workload,
+    command,
 ):
     """旧 fork を alias にせず、help と実行の双方を新しい末端に揃える。"""
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
-    group = "decision" if workload == "apply" else "realization"
-    help_result = runner.invoke(cli_command, [group, workload, "--help"])
+    help_result = runner.invoke(cli_command, [*command, "--help"])
     assert help_result.exit_code == 0
     assert "fork" not in help_result.output
-    removed = runner.invoke(cli_command, [group, workload, "fork"])
+    removed = runner.invoke(cli_command, [*command, "fork"])
     assert removed.exit_code != 0
     assert "fork" in removed.output
+    assert not (tmp_path / ".cmoc").exists()
+
+
+def test_refactor_is_a_top_level_command_without_arguments(
+    cli_command, tmp_path, monkeypatch
+):
+    """補完には新しい入口だけを出し、旧名や引数は前処理の前に拒否する。"""
+    monkeypatch.chdir(tmp_path)
+    with click.Context(cli_command, info_name="cmoc") as context:
+        names = {item.value for item in cli_command.shell_complete(context, "")}
+        assert "refactor" in names and "realization" not in names
+    runner = CliRunner()
+    help_text = runner.invoke(cli_command, ["refactor", "--help"]).output
+    assert "仕様・実装・テスト" in help_text
+    for args in (["realization"], ["realization", "refactor"], ["refactor", "file.py"]):
+        assert runner.invoke(cli_command, args).exit_code == 2
     assert not (tmp_path / ".cmoc").exists()
 
 

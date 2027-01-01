@@ -113,10 +113,10 @@ _PRIMARY_REPORT_SPECS: dict[str, PrimaryReportSpec] = {
         ),
         "apply_fork",
     ),
-    "realization refactor": PrimaryReportSpec(
+    "refactor": PrimaryReportSpec(
         "realization/refactor",
-        "realization refactor report",
-        "cmoc realization refactor report",
+        "refactor report",
+        "cmoc refactor report",
         (
             "run_kind",
             "session_branch",

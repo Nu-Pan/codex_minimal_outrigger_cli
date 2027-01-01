@@ -76,7 +76,7 @@ def quota_probe_prompt(agent_call_cwd: Path) -> str:
     """runtime が使用する quota probe の prompt を返す。"""
     return runtime_codex_exec._quota_availability_probe_parameter(
         AgentCallParameter(
-            agent_call_kind="realization_edit",
+            agent_call_kind="development_edit",
             file_access_mode=FileAccessMode.READONLY,
             prompt="base",
             structured_output_schema_path=None,
@@ -145,7 +145,7 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
         ],
     )
     parameter = AgentCallParameter(
-        "realization_edit",
+        "development_edit",
         FileAccessMode.REALIZATION_WRITE,
         "prompt",
         None,
@@ -397,7 +397,7 @@ def test_quota_probe_uses_canonical_complete_prompt(
     """quota probe が正本 builder の完全 prompt と固有 call kind を使用する。"""
     root = quota_prompt_root
     base = AgentCallParameter(
-        agent_call_kind="realization_edit",
+        agent_call_kind="development_edit",
         file_access_mode=FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         prompt="base",
         structured_output_schema_path=None,

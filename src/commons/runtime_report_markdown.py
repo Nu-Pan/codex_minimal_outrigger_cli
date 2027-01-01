@@ -28,7 +28,7 @@ _PURPOSES = {
     "session join": "session の変更を home branch へ取り込む",
     "session abandon": "session を終了し、対象 branch を破棄する",
     "decision apply": "決定の変更を spec に同期し、realization に反映する",
-    "realization refactor": "realization の調査・改善を巡回し、確定済み成果を保存する",
+    "refactor": "ファイルを巡回し、要求に照らして仕様・実装・テストを改善する",
     "run join": "確定済みの run 成果を session へ取り込む",
     "run abandon": "run の process を停止し、worktree と branch を破棄する",
     "feedback report": "feedback を再確認・修正し、判定と根拠を generation にまとめる",

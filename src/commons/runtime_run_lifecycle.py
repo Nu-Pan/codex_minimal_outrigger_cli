@@ -76,6 +76,16 @@ class EditingRunContext:
     run_worktree: Path
     state_before: str = "ready"
 
+    @property
+    def command_name(self) -> str:
+        """保存済みの run 種別に対応する公開コマンド名を返す。"""
+        # refactor は改名前の run と同じ保存値を使う。
+        return (
+            "refactor"
+            if self.kind == "realization_refactor"
+            else self.kind.replace("_", " ")
+        )
+
 
 @dataclass(frozen=True)
 class GitChange:
@@ -465,9 +475,7 @@ def unexpected_agent_paths(
     match context.kind:
         case "decision_apply" if apply_role in {"decision", "spec", "realization"}:
             roles = {apply_role}
-        case "realization_refactor":
-            roles = {"realization"}
-        case "feedback_report":
+        case "realization_refactor" | "feedback_report":
             roles = {"spec", "realization"}
         case _:
             return sorted(set(changed_paths))

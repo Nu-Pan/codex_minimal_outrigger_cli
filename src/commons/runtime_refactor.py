@@ -1,4 +1,4 @@
-"""realization refactor の調査 state を検証・同期・永続化する。"""
+"""refactor の調査 state を検証・同期・永続化する。"""
 
 import json
 import re
@@ -252,7 +252,7 @@ def _validated_entry(path: Path, key: str, value: object) -> RefactorEntry:
 def _invalid_refactor_state(path: Path, reason: str) -> CmocError:
     """不正な refactor state を利用者向け例外へ変換する。"""
     return CmocError(
-        "realization refactor state が不正です。",
+        "refactor state が不正です。",
         ["既存の永続情報を保持したまま state file を修復してください。"],
         f"{path}\n{reason}",
     )

@@ -368,7 +368,7 @@ _EARLY_ERROR_REPORTS = [
         ),
     ),
     (
-        "realization refactor",
+        "refactor",
         "realization/refactor",
         (
             "run_kind",
@@ -454,7 +454,7 @@ _EARLY_ERROR_SECTIONS = {
         "## 追従差分と Codex result",
         "## feedback observation",
     ),
-    "realization refactor": ("## Current fork", "## Processing units"),
+    "refactor": ("## Current fork", "## Processing units"),
     "run join": (
         "## run join",
         "## 差分検査と merge / no-op join",
@@ -530,7 +530,7 @@ def test_early_error_saves_command_specific_primary_report(
     assert "診断用サブコマンドログ" in rendered
     for section in _EARLY_ERROR_SECTIONS[command_name]:
         assert section in rendered
-    if command_name == "realization refactor":
+    if command_name == "refactor":
         assert 'completion_reason: "error"' in information
         assert "## Current fork" in rendered
         assert "- processed targets: not_fixed" in rendered
@@ -880,8 +880,8 @@ def test_refactor_fallback_records_user_interruption_reason(
 
     runtime_cli.run_cli_subcommand(
         interrupt_without_report,
-        command_name="realization refactor",
-        command_argv=("cmoc", "realization", "refactor"),
+        command_name="refactor",
+        command_argv=("cmoc", "refactor"),
         doctor_preprocess=False,
         interruptible=True,
     )
