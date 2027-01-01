@@ -20,6 +20,8 @@ cmoc の Python 実行環境と必須依存、Git、および Codex CLI が利�
 
 Codex CLI に渡す環境については、`$CODEX_HOME` の決定 [SPC-000009]、起動前の検査 [SPC-000010] に従う。
 
+Codex CLI の更新確認 [SPC-000653] は、ここで行う利用可否の検証から分ける。新版の有無や確認・通知の成否は doctor preprocess の合否に含めない。
+
 cmoc 本体と doctor を起動するための Python 環境・起動用依存は事前導入の範囲とする。doctor は OS、Git、Codex CLI、または model provider の導入・修復を担わず、自動修復しない必須依存の不足も診断してエラーとする。
 
 保存された `{{work-root}}/.cmoc/gt/config.json` は JSON object として読み、設定の構造・キー [DEC-000020] に従って検証する。`agent_calls` のキー集合、共有設定と個別設定、および provider 定義の存在・構造・参照整合性は、agent call ごとの直接設定 [SPC-000067] と provider 定義 [SPC-000070] に従う。provider 固有の認証・疎通や Model の互換性検査は追加しない。
