@@ -395,6 +395,9 @@
   "src/commons/runtime_codex_tui.py": {
     "last_investigated_at": "2026-10-19_18-24-40_859"
   },
+  "src/commons/runtime_codex_update.py": {
+    "last_investigated_at": null
+  },
   "src/commons/runtime_config.py": {
     "last_investigated_at": "2026-10-19_18-30-41_740"
   },
@@ -691,6 +694,9 @@
   },
   "test/test_codex_session.py": {
     "last_investigated_at": "2026-10-19_06-50-26_015"
+  },
+  "test/test_codex_update.py": {
+    "last_investigated_at": null
   },
   "test/test_decision_assist_cli.py": {
     "last_investigated_at": null
