@@ -226,7 +226,7 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 - 追加検証を指示されている場合は、その検証も最後の変更後に、Real Codex CLI を使う追加検証の起動 [SPC-000626] に従って fresh に実行する。
 - Ruff check、Ruff format check、mypy、および通常検証の全 pytest command は repository 所定の sandbox 内で実行する。
 
-realization refactor で変更を確定する時点は、refactor の確定前の検証 [SPC-000442] に従う。反復する workload であることを理由に、本節の完了ゲートを複数の変更単位や一巡の終了まで先送りしない。停止要求で検査を打ち切った場合は、その結果を未完了とし、停止・rollback のためにゲートを追加実行しない。
+`cmoc refactor` で変更を確定する時点は、確定前の調査と検証 [SPC-000442] に従う。反復する workload であることを理由に、本節の完了ゲートを複数の変更単位や一巡の終了まで先送りしない。停止要求で検査を打ち切った場合は、その結果を未完了とし、停止・rollback のためにゲートを追加実行しない。
 
 ## [SPC-000626] Real Codex CLI を使う追加検証を起動する
 

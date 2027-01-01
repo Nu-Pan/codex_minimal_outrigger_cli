@@ -110,7 +110,7 @@ def start_primary_report_context(
             "feedback_observation_count": 0,
             "feedback_observations": [],
         }
-    elif command_name == "realization refactor":
+    elif command_name == "refactor":
         fields = {"changed_unit_count": 0, "unresolved_target_count": 0}
     elif command_name == "doctor":
         fields = {"cmoc_root": "未確定", "work_root": "未確定"}
@@ -569,7 +569,7 @@ def _report_fields(
         known.setdefault("result", result.result)
     if result.completion_reason is not None:
         known.setdefault("completion_reason", result.completion_reason)
-    if command_name == "realization refactor" and classification in {
+    if command_name == "refactor" and classification in {
         "user_interruption",
         "error",
     }:

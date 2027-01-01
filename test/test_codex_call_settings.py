@@ -46,7 +46,7 @@ from reference.request_builder.feedback.report.remediate_issue import (
     build_feedback_issue_remediation_request,
 )
 from reference.request_builder.realization.refactor.file_review_and_fix import (
-    build_realization_refactor_request,
+    build_refactor_request,
 )
 from reference.request_builder.run.join.conflict_resolution import (
     build_run_join_conflict_resolution_request,
@@ -56,11 +56,15 @@ from reference.request_builder.session.join.conflict_resolution import (
 )
 from reference.request_builder.tui.build_request import build_tui_request
 
+import sub_commands.feedback.report as feedback_report
 from commons.runtime_codex_exec import run_codex_exec
 from commons.runtime_config import config_from_dict, config_to_dict
 from commons.runtime_errors import CmocError
 from commons.runtime_feedback import FeedbackInvocation, begin_feedback_call
-from commons.runtime_feedback_state import validate_observation_envelope
+from commons.runtime_feedback_state import (
+    machine_canonical_key,
+    validate_observation_envelope,
+)
 from commons.runtime_feedback_store import iter_observation_paths
 from commons.runtime_git import WorktreeSnapshot
 from commons.runtime_logging import SubcommandLogger
@@ -181,22 +185,22 @@ def _successful_calls(monkeypatch, root, parameters):
 
 
 @pytest.mark.parametrize(
-    "shared_kind", ["realization_edit", "build_merge_conflict_resolution_request"]
+    "shared_kind", ["development_edit", "build_merge_conflict_resolution_request"]
 )
 def test_shared_builders_use_one_entry_and_distinct_agent_call_ids(
     settings_root, monkeypatch, shared_kind
 ):
     root = settings_root
     run = root / "run"
-    if shared_kind == "realization_edit":
+    if shared_kind == "development_edit":
         parameters = [
             build_decision_apply_realization_request("base", "head", run),
-            build_realization_refactor_request(run / "src.py", run),
+            build_refactor_request(run / "src.py", run),
             build_feedback_issue_remediation_request(run),
         ]
         assert [p.file_access_mode for p in parameters] == [
             FileAccessMode.REALIZATION_WRITE,
-            FileAccessMode.REALIZATION_WRITE,
+            FileAccessMode.SPEC_AND_REALIZATION_WRITE,
             FileAccessMode.SPEC_AND_REALIZATION_WRITE,
         ]
     else:
@@ -228,6 +232,7 @@ def test_shared_builders_use_one_entry_and_distinct_agent_call_ids(
             assert_launch(calls[-1], config, parameter)
             log = json.loads(result.call_log_path.read_text())
             assert log["agent_call_kind"] == shared_kind
+            assert log["file_access_mode"] == parameter.file_access_mode.value
             assert log["model"] == config.codex.agent_calls[shared_kind].model
             for key in (
                 "agent_call_id",
@@ -273,7 +278,7 @@ def test_individual_builders_select_their_own_entries(settings_root, monkeypatch
     config = configured_calls()
     kinds = {parameter.agent_call_kind for parameter in parameters}
     assert kinds == config.codex.agent_calls.keys() - {
-        "realization_edit",
+        "development_edit",
         "build_merge_conflict_resolution_request",
     }
     calls = _successful_calls(monkeypatch, root, parameters)
@@ -293,7 +298,7 @@ def test_settings_tools_and_schema_remain_fixed_across_retry_and_corrections(
     root = settings_root
     run = root / "run"
     request = (
-        build_realization_refactor_request(run / "src.py", run)
+        build_refactor_request(run / "src.py", run)
         if task == "refactor"
         else build_feedback_issue_normalization_request("{}", "[]", run)
     )
@@ -360,7 +365,14 @@ def test_settings_tools_and_schema_remain_fixed_across_retry_and_corrections(
 
 @pytest.mark.parametrize(
     "invalid",
-    ["missing_shared", "override", "missing_provider", "missing_assist", "old_key"],
+    [
+        "missing_shared",
+        "old_shared",
+        "override",
+        "missing_provider",
+        "missing_assist",
+        "old_key",
+    ],
 )
 def test_invalid_saved_settings_fail_before_codex_launch(
     settings_root, monkeypatch, invalid
@@ -378,9 +390,12 @@ def test_invalid_saved_settings_fail_before_codex_launch(
             del calls["build_decision_assist_request"]
         parameter = build_decision_assist_request("相談する")
     elif invalid == "missing_shared":
-        del data["codex"]["agent_calls"]["realization_edit"]
+        del data["codex"]["agent_calls"]["development_edit"]
+    elif invalid == "old_shared":
+        calls = data["codex"]["agent_calls"]
+        calls["realization_edit"] = calls.pop("development_edit")
     elif invalid == "override":
-        data["codex"]["agent_calls"]["realization_edit"]["overrides"] = {
+        data["codex"]["agent_calls"]["development_edit"]["overrides"] = {
             "model": "other"
         }
     else:
@@ -406,36 +421,49 @@ def test_shared_structured_output_failures_keep_feedback_kind_and_call_ids(
     # 実 HEAD の取得は test_feedback.py の machine_detector_observation_id_is_idempotent、
     # 後続 event の HEAD 更新は machine_detector_masks_secret_in_event_values_and_keys に残す。
     root = settings_root
-    monkeypatch.setattr("commons.runtime_feedback.current_branch", lambda _root: "main")
     monkeypatch.setattr("commons.runtime_feedback.head_commit", lambda _root: "a" * 40)
     logger = SubcommandLogger(root, "settings test")
-    calls = script_codex_calls(monkeypatch, [(0, SUCCESS, "{}")] * 6)
+    invalid = (0, SUCCESS, "{}")
+    incomplete = json.dumps(
+        {"status": "incomplete", "changed_paths": [], "report": "未完了"}
+    )
+    calls = script_codex_calls(monkeypatch, [invalid] * 10 + [(0, SUCCESS, incomplete)])
     # 共有設定を使っても、要求する出力と再発判定の作業は異なる。
     run = root / "run"
     parameters = [
         build_decision_apply_realization_request("base", "head", run),
-        build_realization_refactor_request(run / "src.py", run),
+        build_refactor_request(run / "src.py", run),
+        build_refactor_request(run / "other.py", run),
     ]
     for parameter in parameters:
         with pytest.raises(CmocError, match="Structured Output"):
             run_codex_exec(
                 parameter, root=root, config=CmocConfig(), subcommand_logger=logger
             )
+    # 補正で受理された未完了報告は失敗の回数に含めない。
+    result = run_codex_exec(
+        parameters[-1], root=root, config=CmocConfig(), subcommand_logger=logger
+    )
+    assert result.output_json == json.loads(incomplete)
     diagnostics = [
         event
         for event in logger.event_records()
         if event.get("event_type") == "codex.structured_output_validation_exhausted"
     ]
-    assert len(diagnostics) == 2
-    assert {event["agent_call_kind"] for event in diagnostics} == {"realization_edit"}
-    assert len({event["agent_call_id"] for event in diagnostics}) == 2
+    assert len(diagnostics) == 3
+    assert {event["agent_call_kind"] for event in diagnostics} == {"development_edit"}
+    assert len({event["agent_call_id"] for event in diagnostics}) == 3
     # 分類検査では実ディスクの同期を待たない。同期順序・失敗は
     # test_feedback_store.py、実同期との結合は test_feedback.py の
     # repairs_sequential_waves_and_preserves_late_intake に残す。
     monkeypatch.setattr("os.fsync", lambda _fd: None)
-    for command, event in zip(
-        ("decision apply", "realization refactor"), diagnostics, strict=True
-    ):
+    commands = ("decision apply", "refactor", "refactor")
+    for index, (command, event) in enumerate(zip(commands, diagnostics, strict=True)):
+        branch = f"cmoc/session/sess_{index:06d}_2026-09-29_15-04"
+        monkeypatch.setattr(
+            "commons.runtime_feedback.current_branch",
+            lambda _root, branch=branch: branch,
+        )
         FeedbackInvocation(root, root, command, logger).detect_event(event, logger.path)
     for ignored in ("settings test", "feedback report"):
         FeedbackInvocation(root, root, ignored, logger).detect_event(
@@ -444,12 +472,24 @@ def test_shared_structured_output_failures_keep_feedback_kind_and_call_ids(
     observations = [
         json.loads(path.read_text()) for path in iter_observation_paths(root)
     ]
-    assert len(observations) == 2
-    for item in observations:
+    assert len(observations) == 3
+    observations.sort(key=lambda item: item["context"]["cmoc_session_id"])
+    candidates = {}
+    aggregates = {}
+    for index, item in enumerate(observations):
         assert validate_observation_envelope(item) == []
         assert item["payload"]["subject_type"] == "agent_call_kind_and_task"
-    assert {item["payload"]["normalized_subject_id"] for item in observations} == {
-        "realization_edit/decision_apply",
-        "realization_edit/realization_refactor",
-    }
-    assert len(calls) == 6
+        assert item["payload"]["normalized_subject_id"] == (
+            "development_edit/decision_apply"
+            if index == 0
+            else "development_edit/refactor"
+        )
+        key = machine_canonical_key(item)
+        aggregates = feedback_report._process_machine_observations(
+            root, {"cut_at": item["observed_at"]}, candidates, aggregates, {key: [item]}
+        )
+        # 異なる session で同じ用途が 2 回失敗した時点だけで候補を作る。
+        assert [candidate["canonical_key"] for candidate in candidates.values()] == (
+            [key] if index == 2 else []
+        )
+    assert len(calls) == 11

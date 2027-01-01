@@ -1,4 +1,4 @@
-"""realization refactor 永続 state の同期・選択規則を検証する。
+"""refactor 永続 state の同期・選択規則を検証する。
 
 正本仕様:
 - `{{work-root}}/spec/app_spec/sub_command/realization_refactor.md`
@@ -103,7 +103,7 @@ def test_refactor_cycle_initialization_avoids_redundant_io(
     inspect_changes.assert_called_once_with(root, include_rename_sources=True)
     assert save.call_count == (1 if initial_state == "new_entries" else 0)
     if initial_state == "new_entries":
-        commit.assert_called_once_with(root, "cmoc realization refactor cycle")
+        commit.assert_called_once_with(root, "cmoc refactor cycle")
     else:
         commit.assert_not_called()
         assert state_path.read_bytes() == before

@@ -196,7 +196,7 @@ def run_cli_subcommand(
         # refactor の停止後は、report・終端表示中の再中断も同じ正常な終了へ集約する。
         with (
             defer_recovery_interruption(check_pending=False, propagate=False)
-            if name == "realization refactor" and _CURRENT_USER_INTERRUPTION.get()
+            if name == "refactor" and _CURRENT_USER_INTERRUPTION.get()
             else nullcontext()
         ):
             stop_feedback()
@@ -474,7 +474,7 @@ def _finalize_subcommand(
             )
     # run 成立前や自動 join・保存の失敗時も、本命の確定実績だけを表示する。
     refactor_counts: dict[str, object] = {}
-    if command_name == "realization refactor":
+    if command_name == "refactor":
         fields = current_primary_report_fields()
         refactor_counts = {
             "changed_unit_count": fields["changed_unit_count"],

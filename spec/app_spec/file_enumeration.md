@@ -30,7 +30,7 @@ Git ignore 判定の意味は次のとおりとする。
 
 単純な `git ls-files` の結果だけを列挙結果として使用してはならない。
 
-doctor preprocess と realization refactor の refactor state 同期は、この列挙結果を使用する。そのため、列挙の最適化によって、entry 集合や対象 path の正規化を変更してはならない。同期で保持・更新する情報は、巡回記録の対象ファイルとの同期 [SPC-000432] に従う。
+doctor preprocess と `cmoc refactor` での巡回記録の同期は、この列挙結果を使用する。そのため、列挙の最適化によって、entry 集合や対象 path の正規化を変更してはならない。同期で保持・更新する情報は、巡回記録の対象ファイルとの同期 [SPC-000432] に従う。
 
 列挙順、repository context の検出手段、一括判定に使用する具体的な command または API、および call-local cache の内部構造は定義しない。
 

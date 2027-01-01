@@ -197,7 +197,7 @@ def config_path(root: Path) -> Path:
 
 
 def refactor_state_path(root: Path) -> Path:
-    """realization refactor の追跡 state 保存 path を返す。"""
+    """refactor の追跡 state 保存 path を返す。"""
     # {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
     return _tracked_data_dir(root) / "realization" / "refactor" / "state.json"
 

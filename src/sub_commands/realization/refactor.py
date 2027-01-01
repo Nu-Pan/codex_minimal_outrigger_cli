@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import NoReturn, TypedDict, cast
 
 from acp.builder.realization.refactor.fork.file_review_and_fix import (
-    build_realization_refactor_request,
+    build_refactor_request,
 )
 from cmoc_runtime import (
     CmocError,
@@ -29,6 +29,7 @@ from commons.runtime_codex_recovery import (
     defer_recovery_interruption,
     install_recovery_interruption,
 )
+from commons.runtime_errors import error_detail
 from commons.runtime_primary_report import (
     current_primary_report_fields,
     save_prepared_primary_report,
@@ -96,6 +97,7 @@ class _RefactorProgress:
     latest_change: str = "none"
     incomplete: _FileReviewOutput | None = None
     baseline: str | None = None
+    confirmed_head: str | None = None
     agent_head: str | None = None
     termination_phase: str | None = None
 
@@ -108,12 +110,13 @@ class _RefactorProgress:
         return sum(unit.unresolved for unit in self.processed.values())
 
 
-def cmoc_realization_refactor_impl() -> None:
-    """CLI runtime を通して realization refactor を実行する。"""
+def cmoc_refactor_impl() -> None:
+    """CLI runtime を通して refactor を実行する。"""
+    # 巡回中の停止要求は workload が確定処理と合わせて扱う。
     run_cli_subcommand(
-        _cmoc_realization_refactor_body,
-        command_name="realization refactor",
-        command_argv=["cmoc", "realization", "refactor"],
+        _cmoc_refactor_body,
+        command_name="refactor",
+        command_argv=["cmoc", "refactor"],
         # {{work-root}}/spec/app_spec/subcommand_interruption.md
         interruptible=True,
         doctor_preprocess=False,
@@ -121,8 +124,8 @@ def cmoc_realization_refactor_impl() -> None:
     )
 
 
-def _cmoc_realization_refactor_body() -> TerminalResult:
-    """realization file を順に調査・修正し、確定済み成果を中断後に自動 join する。"""
+def _cmoc_refactor_body() -> TerminalResult:
+    """四区分のファイルを順に調査し、確定済み成果を中断後に自動 join する。"""
     context: EditingRunContext | None = None
     cleanup_warnings: list[str] = []
     start_attempted = False
@@ -134,7 +137,7 @@ def _cmoc_realization_refactor_body() -> TerminalResult:
         run_doctor_preprocess(work_root(), rollback_on_interruption=True)
         check_recovery_interruption()
         progress.phase = "create run"
-        start_subcommand_step(2, "realization refactor run を作成", "create run")
+        start_subcommand_step(2, "refactor run を作成", "create run")
         start_was_ready = session_run_was_ready()
         start_attempted = True
         context = start_editing_run("realization_refactor")
@@ -233,9 +236,7 @@ def _cmoc_realization_refactor_body() -> TerminalResult:
             actions = (
                 join_recovery_actions(context)
                 if reason == "error"
-                else (
-                    "続ける場合は新しい `cmoc realization refactor` を開始してください。",
-                )
+                else ("続ける場合は新しい `cmoc refactor` を開始してください。",)
             )
             if report_path is None:
                 report_path = _write_refactor_report(
@@ -272,9 +273,7 @@ def _cmoc_realization_refactor_body() -> TerminalResult:
                 cleanup_warnings,
             ),
             details=joined.details,
-            next_actions=(
-                "続ける場合は新しい `cmoc realization refactor` を開始してください。",
-            ),
+            next_actions=("続ける場合は新しい `cmoc refactor` を開始してください。",),
         )
     except BaseException as exc:
         if context is None:
@@ -441,9 +440,9 @@ def _raise_refactor_error(
         next_actions=_refactor_next_actions(context, cleanup_errors),
     )
     cmoc_error = CmocError(
-        "realization refactor は error state で停止しました。",
+        "refactor は error state で停止しました。",
         list(terminal_result.next_actions),
-        f"report: {report}\nerror: {error!r}",
+        f"report: {report}\nerror: {error_detail(error)}",
         terminal_result=terminal_result,
     )
     raise cmoc_error from error
@@ -492,7 +491,9 @@ def _initialize_cycle(
     with defer_recovery_interruption():
         # 同期後の差分が空なら git add と commit 判定も不要。
         if pending_paths:
-            commit_work_unit(context.run_worktree, "cmoc realization refactor cycle")
+            commit = commit_work_unit(context.run_worktree, "cmoc refactor cycle")
+            if commit:
+                progress.confirmed_head = commit
         progress.cycle += 1
         progress.targets = set(pending)
         progress.processed.clear()
@@ -522,15 +523,17 @@ def _run_refactor_unit(
                 "\n".join(unexpected),
             )
         with defer_recovery_interruption():
-            commit_work_unit(
-                context.run_worktree, f"cmoc realization refactor sync {target}"
+            commit = commit_work_unit(
+                context.run_worktree, f"cmoc refactor sync {target}"
             )
+            if commit:
+                progress.confirmed_head = commit
         progress.targets.discard(target)
         return
     agent_head = run_git(["rev-parse", "HEAD"], context.run_worktree).stdout.strip()
 
     progress.agent_head = agent_head
-    parameter = build_realization_refactor_request(
+    parameter = build_refactor_request(
         target_path,
         context.run_worktree,
     )
@@ -538,7 +541,7 @@ def _run_refactor_unit(
         parameter,
         root=context.repo,
         config=load_config(context.run_worktree),
-        purpose=f"realization refactor: {target}",
+        purpose=f"refactor: {target}",
         structured_output_postcondition=lambda output, changed_paths: (
             _changed_path_postcondition(context, output, changed_paths)
         ),
@@ -566,11 +569,9 @@ def _run_refactor_unit(
     )
     unexpected = unexpected_agent_paths(context, actual_changed_paths)
     if unexpected:
-        # {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
-        # state は cmoc が更新するため、agent call 直後に realization
-        # file 以外の差分を拒否し、agent の変更を cmoc の更新として取り込まない。
+        # 巡回記録は cmoc が同期する前に、agent による変更を拒否する。
         raise CmocError(
-            "refactor agent が realization file 以外を変更しました。",
+            "refactor agent が spec・realization 以外を変更しました。",
             ["Codex call log と run worktree の差分を確認してください。"],
             "\n".join(unexpected),
         )
@@ -630,9 +631,7 @@ def _ensure_agent_did_not_commit(worktree: Path, before_head: str) -> None:
         ) from reset_error
     raise CmocError(
         "refactor agent が git commit を実行しました。",
-        [
-            "agent の commit を取り除いてから realization refactor を再実行してください。"
-        ],
+        ["agent の commit を取り除いてから refactor を再実行してください。"],
         f"before HEAD: {before_head}\nafter HEAD: {after_head}",
     )
 
@@ -654,9 +653,7 @@ def _commit_refactor_unit(
     with defer_recovery_interruption():
         commit = None
         try:
-            commit = commit_work_unit(
-                context.run_worktree, f"cmoc realization refactor {target}"
-            )
+            commit = commit_work_unit(context.run_worktree, f"cmoc refactor {target}")
         finally:
             # commit 成功直後に中断して hash が返らなかった場合も確定分を残す。
             if commit is None:
@@ -666,6 +663,7 @@ def _commit_refactor_unit(
                 if probe.returncode == 0:
                     commit = probe.stdout.strip()
             if commit and commit != before_head:
+                progress.confirmed_head = commit
                 unit = _ConfirmedUnit(
                     progress.cycle, target, output, actual_paths, commit, call_log
                 )
@@ -711,7 +709,7 @@ def _changed_path_postcondition(
         return ()
     return (
         StructuredOutputValidationIssue(
-            condition="changed_paths の集合が呼び出し全体の realization の変更パス集合と一致する",
+            condition="changed_paths の集合が呼び出し全体の spec と realization の変更パスの和集合と一致する",
             location="changed_paths",
             expected=repr(sorted(actual)),
             observed=repr(sorted(declared)),
@@ -745,7 +743,9 @@ def _write_refactor_report(
             f"uncommitted path inspection failed: {inspection_error!r}"
         )
     try:
-        changes = tree_changes(context.run_worktree, context.run_fork_commit)
+        # 巡回記録だけの確定も含め、join で取り込んだ session 側の編集は除く。
+        end = progress.confirmed_head or context.run_fork_commit
+        changes = tree_changes(context.run_worktree, context.run_fork_commit, end)
     except BaseException as change_error:
         if reason not in {"error", "user_interruption"}:
             raise
@@ -816,7 +816,7 @@ def _write_refactor_report(
             ]
         )
     if error is not None:
-        body.extend(["## Error", repr(error)])
+        body.extend(["## Error", fenced_text(error_detail(error))])
     body.extend(
         [
             "## Cleanup",
@@ -841,7 +841,7 @@ def _write_refactor_report(
                     _refactor_next_actions(context, report_cleanup_errors)
                     if reason == "error"
                     else (
-                        "終了処理の完了後、続ける場合は新しい `cmoc realization refactor` を開始してください。",
+                        "終了処理の完了後、続ける場合は新しい `cmoc refactor` を開始してください。",
                     )
                 )
             ],
@@ -868,7 +868,6 @@ def _write_refactor_report(
         )
     return write_workload_report(
         context,
-        "realization/refactor",
         summary=ReportSummary(
             terminal_outcome("error" if reason == "error" else "user_interruption"),
             (
@@ -888,7 +887,7 @@ def _write_refactor_report(
                 _refactor_next_actions(context, report_cleanup_errors)
                 if reason == "error"
                 else (
-                    "終了処理の完了後、続ける場合は新しい `cmoc realization refactor` を開始してください。",
+                    "終了処理の完了後、続ける場合は新しい `cmoc refactor` を開始してください。",
                 )
             ),
             verification=tuple(verification),
@@ -960,7 +959,7 @@ def _completion_result(
     """fork 固有の完了理由、report、次の lifecycle 操作を返す。"""
     return TerminalResult(
         primary_report=report,
-        primary_report_role="realization refactor report",
+        primary_report_role="refactor report",
         completion_reason=reason,
         warnings=tuple(warnings),
     )

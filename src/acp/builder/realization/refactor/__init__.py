@@ -1,1 +1,1 @@
-"""realization refactor の builder adapter。"""
+"""refactor の builder adapter。"""

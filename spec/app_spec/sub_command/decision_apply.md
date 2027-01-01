@@ -4,7 +4,7 @@
 
 Git の差分による反映 [DEC-000047] では、decision と委任先の変更を spec に同期し、同期後の spec と要求の両方に realization を追従させる [DEC-000004]。同じ session で比較の始点以降に spec だけを変更して commit した場合も、その差分を realization 追従の比較対象に含める [SPC-000314]。正常終了時は同じ invocation で session branch に取り込む。途中で止まった run の確定分を取り込んでも、未反映の変更を次回の比較範囲から外さない [DEC-000005]。
 
-ファイル単位の網羅的な調査と継続的な改善は realization refactor [SPC-000428] が担う。fork、join、abandon には編集 run の共通仕様 [SPC-000337] を適用する。
+ファイルを巡回して要求に照らし仕様・実装・テストを継続的に改善する作業は `cmoc refactor` [SPC-000428] が担う。fork、join、abandon には編集 run の共通仕様 [SPC-000337] を適用する。
 
 ## [SPC-000313] CLI 契約
 

@@ -384,7 +384,7 @@ def join_editing_run(
         else (
             "feedback invocation report"
             if original.kind == "feedback_report"
-            else f"{original.kind.replace('_', ' ')} report"
+            else f"{original.command_name} report"
         )
     )
     warnings = warnings if warnings is not None else []

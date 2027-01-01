@@ -108,7 +108,7 @@ collector は、call-scoped capability から次の context を確定する。ag
 
 subcommand の識別情報には、サブコマンド名と、実行 ID の開始表示 [SPC-000089] で定める `{{execution-id}}` を使用する。他の識別情報と log は、その観測を受理した実行 ID に対応付ける。
 
-cmoc が指定した作業と権限を、agent が申告した制約 `workload_limitation` [DEC-000023] と分けて記録する。例えば `decision assist` の相談・編集と `decision apply` の形式修正、同じ `realization_edit` 設定を使う apply の追従と refactor を区別する。権限の上限だけから対話中の依頼範囲を推測したり、依頼やプロンプトの全文を context に複製したりしない。
+cmoc が指定した作業と権限を、agent が申告した制約 `workload_limitation` [DEC-000023] と分けて記録する。例えば `decision assist` の相談・編集と `decision apply` の形式修正を区別する。`development_edit` を共有する apply の realization 追従と refactor も、作業別のアクセスモード [SPC-000017] を区別して記録する。権限の上限だけから対話中の依頼範囲を推測したり、依頼やプロンプトの全文を context に複製したりしない。
 
 reporter の提供が有効な call では、同一 agent call の初回 call と Structured Output の correction call は、同じ agent call ID を使用する。Codex call ID と capability は、初回 call、correction call、および TUI process ごとに分ける。
 
@@ -197,7 +197,7 @@ timestamp、session ID、run ID、call ID、自由文、一時 path、および 
 2 番目の rule は、受理失敗の event [SPC-000046] と観測元の実行情報から subject を決める。`agent_call_kind` は設定・ログと共通の値 [SPC-000003] を保つ。
 
 - 通常は `subject_type` を `agent_call_kind`、`normalized_subject_id` をその種別の値とする。同じ出力を求める呼び出しは、呼び出し元のサブコマンドが異なっても分けない。
-- `realization_edit` では `subject_type` を `agent_call_kind_and_task` とし、`normalized_subject_id` は `decision apply` の実装追従なら `realization_edit/decision_apply`、`realization refactor` なら `realization_edit/realization_refactor` とする。用途を確定できない記録を推測でどちらかに合算しない。
+- `development_edit` では `subject_type` を `agent_call_kind_and_task` とし、`normalized_subject_id` は `decision apply` の realization 追従なら `development_edit/decision_apply`、`refactor` なら `development_edit/refactor` とする。用途を確定できない記録を推測でどちらかに合算しない。
 - schema hash と最後の failure stage は調査用の evidence として保持し、issue key に含めない。
 
 sandbox escalation は、期待動作との区別と安定した subject を既存 event から決定できないため、初期 rule に含めない。必要な型付き field を producer が正本仕様化した後にだけ追加してよい。

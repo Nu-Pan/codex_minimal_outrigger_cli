@@ -74,7 +74,7 @@ primary report の重要事項確認にも、本節の schema の責務、機械
 - 次の agent call では、Structured Output の自然言語部分を原則として日本語にするよう、各出力 schema [DEC-000022] で指定する
     - decision apply の spec 同期と realization 追従
     - run join と session join の競合解消
-    - realization refactor
+    - refactor の調査・改善 [SPC-000429]
     - primary report の重要事項確認
 - 対象の Structured Output でも、識別子、path、command、log 原文、および引用は元の表記を維持してよい
 

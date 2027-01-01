@@ -1,4 +1,4 @@
-"""realization refactor の file review 正本 builder を再公開する adapter。
+"""refactor の file review 正本 builder を再公開する adapter。
 
 対応する仕様:
 `{{work-root}}/reference/src/reference/request_builder/realization/refactor/file_review_and_fix.py`
@@ -6,7 +6,7 @@
 """
 
 from reference.request_builder.realization.refactor.file_review_and_fix import (
-    build_realization_refactor_request,
+    build_refactor_request,
 )
 
-__all__ = ["build_realization_refactor_request"]
+__all__ = ["build_refactor_request"]

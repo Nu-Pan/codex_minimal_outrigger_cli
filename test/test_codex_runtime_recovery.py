@@ -214,7 +214,7 @@ def execute(case, **kwargs):
 
 
 @pytest.mark.parametrize(
-    "call_kind", ["realization_edit", "build_feedback_issue_normalization_request"]
+    "call_kind", ["development_edit", "build_feedback_issue_normalization_request"]
 )
 def test_reason_changes_preserve_settings_session_and_work(
     recovery_case, monkeypatch, call_kind
@@ -310,7 +310,7 @@ def test_reason_changes_preserve_settings_session_and_work(
 
 
 @pytest.mark.parametrize(
-    "call_kind", ["realization_edit", "build_feedback_issue_normalization_request"]
+    "call_kind", ["development_edit", "build_feedback_issue_normalization_request"]
 )
 def test_quota_to_capacity_inherits_only_until_resume(
     recovery_case, monkeypatch, call_kind

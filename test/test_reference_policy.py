@@ -70,7 +70,7 @@ from reference.request_builder.feedback.report.remediate_issue import (
     build_feedback_issue_remediation_request,
 )
 from reference.request_builder.realization.refactor.file_review_and_fix import (
-    build_realization_refactor_request,
+    build_refactor_request,
 )
 from reference.request_builder.run.join.conflict_resolution import (
     build_run_join_conflict_resolution_request,
@@ -250,6 +250,35 @@ _APPLY_OUTPUT = "decision/apply/build_request.json"
 _JOIN_OUTPUT = "common/conflict_resolution.json"
 
 
+def _refactor_case(target):
+    # 起点の区分にかかわらず同じ手順・権限・出力形式を使う。
+    def build_request(root):
+        worktree = root / "run"
+        path = worktree / target
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+        request = build_refactor_request(path, worktree)
+        assert f"- {{{{target-path}}}} = {path}" in request.prompt
+        return request
+
+    return pytest.param(
+        build_request,
+        FileAccessMode.SPEC_AND_REALIZATION_WRITE,
+        _WRITE,
+        _EDIT_BOTH,
+        "realization",
+        (
+            "要求から仕様・実装・テストをたどる手順",
+            "改善の判断基準",
+            "変更後の検証",
+            "Structured Output の決定論的事後条件",
+            "作業上の注意点",
+        ),
+        "realization/refactor/file_review_and_fix.json",
+        id=f"refactor-{target}",
+    )
+
+
 @pytest.mark.parametrize(
     ("build_request", "mode", "documents", "editing", "feedback", "sections", "output"),
     [
@@ -307,23 +336,10 @@ _JOIN_OUTPUT = "common/conflict_resolution.json"
             _APPLY_OUTPUT,
             id="decision-apply-realization",
         ),
-        pytest.param(
-            lambda root: build_realization_refactor_request(
-                root / "run/src/example.py", root / "run"
-            ),
-            FileAccessMode.REALIZATION_WRITE,
-            _CITE,
-            ("realization policy",),
-            "realization",
-            (
-                "改善の判断基準",
-                "変更後の検証",
-                "Structured Output の決定論的事後条件",
-                "作業上の注意点",
-            ),
-            "realization/refactor/file_review_and_fix.json",
-            id="realization-refactor",
-        ),
+        _refactor_case("decision/requirements.md"),
+        _refactor_case("reference/settings.py"),
+        _refactor_case("spec/behavior.md"),
+        _refactor_case("src/example.py"),
         pytest.param(
             lambda root: build_run_join_conflict_resolution_request(
                 "run", "session", root / "run", integration_issues=_QUOTE
@@ -500,7 +516,24 @@ def test_initial_prompt_and_output_at_fake_cli(
     if output == _APPLY_OUTPUT:
         assert "始点: `before`" in after and "終点: `after`" in after
     elif "改善の判断基準" in sections:
-        assert f"- {{{{target-path}}}} = {root / 'run/src/example.py'}" in definitions
+        assert "{{target-path}}" in objective["scope"]
+        steps = after.split("# 要求から仕様・実装・テストをたどる手順\n")[1].split(
+            "\n# "
+        )[0]
+        assert "reference に明示的に委ねた箇所の原文" in steps
+        assert "要求と spec を照合" in steps
+        assert "実装の挙動とテストの操作・期待結果" in steps
+        assert "必要な実装とテストの修正も今回の作業に含める" in steps
+        assert "人間の要求を最優先" in after
+        assert (
+            "正しさ・信頼性・必要な回帰検出能力、理解・変更・検証のしやすさ、実行効率の順"
+            in after
+        )
+        assert (
+            "仕様だけを変更する場合も、実装やテストの修正が不要なことを確かめる"
+            in after
+        )
+        assert "残す差分全体の最後の変更後に、この agent call 内で実施" in after
     elif output == _JOIN_OUTPUT:
         assert "結果を検証" in objective["task"]
         assert "未コミットで残す" in objective["scope"]

@@ -272,7 +272,6 @@ def _cmoc_decision_apply_body() -> TerminalResult:
         actions = join_recovery_actions(context) if reason == "error" else ()
         report_path = write_workload_report(
             context,
-            "decision/apply",
             summary=ReportSummary(
                 terminal_outcome(classification),
                 (
@@ -402,7 +401,6 @@ def _record_error(
     )
     return write_workload_report(
         context,
-        "decision/apply",
         summary=ReportSummary(
             terminal_outcome("error"),
             (
