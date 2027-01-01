@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _cli_support import terminal_primary_report
+from _cli_support import detail_path, terminal_primary_report
 from _codex_support import (
     codex_arg_value,
     codex_override_config,
@@ -852,7 +852,7 @@ def test_doctor_generates_config_in_isolated_installation(
 
     first = _run_with_report_review(cmoc, root, environment, "doctor")
     first_report_path = terminal_primary_report(first.stdout)
-    first_report = first_report_path.read_text(encoding="utf-8")
+    first_report = detail_path(first_report_path).read_text(encoding="utf-8")
     assert "新規生成" in first_report
     assert "document_search" not in first_report
     report_open_log = tmp_path / "editor-bin/report-open.log"
@@ -865,7 +865,7 @@ def test_doctor_generates_config_in_isolated_installation(
     ]
 
     repeated = _run_with_report_review(cmoc, root, environment, "doctor")
-    repeated_report = terminal_primary_report(repeated.stdout).read_text(
+    repeated_report = detail_path(terminal_primary_report(repeated.stdout)).read_text(
         encoding="utf-8"
     )
     assert "既存ファイル" in repeated_report
@@ -921,7 +921,7 @@ def test_all_noninteractive_leaf_commands_use_production_process_paths(
     feedback_report_result = run_production("feedback", "report")
     feedback_report = terminal_primary_report(feedback_report_result.stdout)
     assert feedback_report not in feedback_reports
-    feedback_report_text = feedback_report.read_text(encoding="utf-8")
+    feedback_report_text = detail_path(feedback_report).read_text(encoding="utf-8")
     # 実推論の分類は固定せず、仕様が許す正常 publication または incomplete を確認する。
     assert any(
         line
@@ -1038,7 +1038,9 @@ def test_all_noninteractive_leaf_commands_use_production_process_paths(
             "branch": None,
             "fork_commit": None,
         }
-        report = report_metadata(terminal_primary_report(completed.stdout).read_text())
+        report = report_metadata(
+            detail_path(terminal_primary_report(completed.stdout)).read_text()
+        )
         assert report["run_kind"] == kind
         assert report["state_after"] == "ready"
         assert report["cleanup"] == "completed"

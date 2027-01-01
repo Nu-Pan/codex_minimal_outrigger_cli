@@ -44,6 +44,7 @@ from .runtime_primary_report import (
     open_primary_report_in_editor,
     recover_primary_report_save_failure,
     reset_primary_report_context,
+    should_open_primary_report,
     start_primary_report_context,
 )
 from .runtime_results import TerminalResult
@@ -458,12 +459,18 @@ def _finalize_subcommand(
         # {{work-root}}/spec/app_spec/error_handling.md
         # report 保存失敗は元の終端結果に代わる internal failure とする。未保存の
         # role/path を持たない新しい result を使い、console へ候補 path を出さない。
-        recovered_result = recover_primary_report_save_failure()
+        recovered_result = (
+            report_error.recovered or recover_primary_report_save_failure()
+        )
         classification = "error"
         returncode = 1
         error = report_error
         terminal_result = _error_terminal_result(recovered_result, report_error)
-    if terminal_result.primary_report is not None:
+        if recovered_result.next_actions:
+            terminal_result = replace(
+                terminal_result, next_actions=recovered_result.next_actions
+            )
+    if terminal_result.primary_report is not None and should_open_primary_report():
         try:
             open_primary_report_in_editor(terminal_result.primary_report)
         except Exception as exc:
@@ -693,6 +700,8 @@ def _render_terminal_result(record: _TerminalResultRecord) -> str:
         f"- {detail['name']}: `{_display_value(detail['value'])}`"
         for detail in record["details"]
     )
+    if record["primary_report_path"] and not record["next_actions"]:
+        lines.append("- 次の操作: 操作不要")
     lines.extend(f"- 次の操作: {action}" for action in record["next_actions"])
     lines.extend(f"- warning: {warning}" for warning in record["warnings"])
     pending = record["pending_feedback_observation_count"]

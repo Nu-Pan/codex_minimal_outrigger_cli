@@ -32,13 +32,21 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from _cli_support import run_doctor, runner, seed_config, terminal_primary_report
+from _cli_support import (
+    detail_path,
+    run_doctor,
+    runner,
+    seed_config,
+    terminal_primary_report,
+)
+from _codex_support import script_codex_calls, setup_codex_home
 from _command_support import write_python_executable
 from _git_support import init_repo, make_repo, run_git
 from _report_support import report_section
 
 import commons.runtime_cli as cli_module
 import commons.runtime_doctor as doctor_module
+import commons.runtime_primary_report_review as review_module
 import commons.runtime_python as python_module
 from commons.runtime_config import config_to_dict
 from commons.runtime_errors import CmocError
@@ -152,10 +160,10 @@ def doctor_repair_events(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     original_config = doctor_module.sync_config
     original_state = doctor_module.sync_refactor_state
 
-    def observe_ignore(path: Path) -> None:
+    def observe_ignore(path: Path) -> bool:
         assert all((path / relative).is_dir() for relative in _WORK_DIRECTORIES)
         events.append("ignore")
-        original_ignore(path)
+        return original_ignore(path)
 
     def observe_agents(path: Path) -> bool:
         events.append("agents")
@@ -213,7 +221,7 @@ def test_refactor_preprocess_interruption_preserves_user_changes(
     assert all(
         not (root / relative).exists() for relative in ("decision", "reference", "spec")
     )
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert 'completion_reason: "user_interruption"' in report
     assert "run not established" in report
     assert "cmoc run join" not in result.output
@@ -252,7 +260,10 @@ def test_refactor_preprocess_interruption_keeps_committed_repairs(
     assert "src/new.py" in json.loads(
         doctor_module.refactor_state_path(root).read_text()
     )
-    assert "run not established" in terminal_primary_report(result).read_text()
+    assert (
+        "run not established"
+        in detail_path(terminal_primary_report(result)).read_text()
+    )
 
 
 def test_refactor_preprocess_stop_restores_pending_linked_worktree_index(
@@ -299,7 +310,10 @@ def test_refactor_preprocess_stop_restores_pending_linked_worktree_index(
         assert run_git(worktree, "diff", "--binary").stdout == unstaged
         assert run_git(worktree, "diff", "--cached", "--binary").stdout == staged
     assert not (linked / ".agents/.gitkeep").exists()
-    assert "run not established" in terminal_primary_report(result).read_text()
+    assert (
+        "run not established"
+        in detail_path(terminal_primary_report(result)).read_text()
+    )
 
 
 def _new_subcommand_events(root: Path, previous: set[Path]) -> list[dict[str, object]]:
@@ -345,7 +359,7 @@ def test_doctor_checks_its_own_python(
 
     # 系列が違えば、処理先の設定を生成する前に修復方法を報告する。
     result = runner.invoke(app, ["doctor"], catch_exceptions=False)
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     checks = report_section(report, "検証範囲")
     if supported:
         assert result.exit_code == 0, result.output
@@ -392,7 +406,7 @@ def test_doctor_preprocess_repairs_git_state(
     )
     report = terminal_primary_report(result)
     assert report.parent == root / ".cmoc" / "gu" / "report" / "doctor"
-    rendered_report = report.read_text(encoding="utf-8")
+    rendered_report = detail_path(report).read_text(encoding="utf-8")
     assert 'terminal_classification: "natural_completion"' in rendered_report
     assert "exit_code: 0" in rendered_report
     assert "doctor preprocess" in rendered_report
@@ -593,7 +607,7 @@ def test_preprocess_rejects_work_directory_collisions(
     assert collision.read_text() == "keep collision\n"
     assert run_git(root, "rev-parse", "HEAD").stdout == head_before
     assert run_git(root, "branch", "--show-current").stdout == branch_before
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "作業用配置先" in report
     assert f"work-root: {root}" in report
     assert f"path: {collision}" in report
@@ -645,7 +659,7 @@ def test_doctor_rechecks_work_directories_after_repair_commit(
 
     assert result.exit_code == 1
     assert (root / "reference").read_text() == "late collision\n"
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "作業用配置先" in report
     assert f"work-root: {root}" in report
     assert f"path: {root / 'reference'}" in report
@@ -712,7 +726,7 @@ def test_startup_preserves_existing_config(managed_repository, monkeypatch, lega
     assert path.read_bytes() == original
     assert not run_git(root, "status", "--porcelain").stdout
     result = run_doctor(root)
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "既存ファイル" in report and "- 保存: `False`" in report
     assert "管理ファイルの修復 commit: `差分なし`" in report
     assert "unused-legacy-field" not in report
@@ -1233,7 +1247,7 @@ def test_doctor_rejects_secret_before_saving_or_tracking(
     # 失敗時の出力・報告・ログにもダミー値を残さない。
     result = runner.invoke(app, ["doctor"], catch_exceptions=False)
     assert result.exit_code == 1, result.output
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert field in report and "手動" in report
     assert "設定: 失敗" in report_section(report, "検証範囲")
     assert secret not in result.output + report
@@ -1254,7 +1268,7 @@ def test_missing_config_requires_explicit_doctor(initial_repository, monkeypatch
     result = runner.invoke(app, ["session", "fork"], catch_exceptions=False)
     assert result.exit_code != 0
     assert "cmoc doctor" in result.output
-    assert str(path) in terminal_primary_report(result).read_text()
+    assert str(path) in detail_path(terminal_primary_report(result)).read_text()
     assert not path.exists()
     run_doctor(root)
     assert json.loads(path.read_text()) == config_to_dict(CmocConfig())
@@ -1817,7 +1831,10 @@ def test_doctor_preserves_separate_installation_and_explains_cleanup(
     assert not doctor_module.config_path(root).exists()
 
     result = run_doctor(root)
-    assert f'cmoc_root: "{installation}"' in terminal_primary_report(result).read_text()
+    assert (
+        f'cmoc_root: "{installation}"'
+        in detail_path(terminal_primary_report(result)).read_text()
+    )
     doctor_module.run_doctor_preprocess(root)
     assert not (installation / ".gitignore").exists()
     assert not (installation / ".git").exists()
@@ -1829,3 +1846,72 @@ def test_doctor_preserves_separate_installation_and_explains_cleanup(
             assert not path.exists()
     for event in _new_subcommand_events(root, set()):
         assert not event["event"].startswith(("document_search", "asset."))
+
+
+def test_doctor_opens_only_current_report_unless_all_conditions_hold(
+    initial_repository,
+    tmp_path,
+    monkeypatch,
+    nonpersistent_codex_ids,
+    primary_report_review_runner,
+    primary_report_review_builder,
+):
+    """同じ環境で修復・警告・確認状態だけを変え、自動表示と端末を照合する。"""
+    setup_codex_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(review_module, "run_codex_exec", primary_report_review_runner)
+    opened = []
+    monkeypatch.setattr(cli_module, "open_primary_report_in_editor", opened.append)
+    empty = {
+        "status": "no_findings",
+        "outcomes": [],
+        "verification": [],
+        "findings": [],
+    }
+    evidence = [{"location": "実行情報 management_validation", "quote": "成功"}]
+    checked = [{"summary": "管理物の検査に合格。", "evidence": evidence}]
+    changed = {
+        **empty,
+        "outcomes": [{"summary": "管理用ファイルを整備。", "evidence": evidence}],
+        "verification": checked,
+    }
+    partial = {
+        **empty,
+        "status": "incomplete",
+        "reason": "時間切れ",
+        "reviewed_scope": "実行情報だけ確認済み",
+    }
+    replies = [changed, empty, empty, partial, {**partial, "verification": checked}]
+    calls = []
+    script_codex_calls(
+        monkeypatch,
+        [
+            (0, '{"type":"turn.completed"}\n', json.dumps({"result": reply}))
+            for reply in replies
+        ],
+        on_call=lambda index, call: calls.append(index),
+    )
+    for index in range(len(replies)):
+        warning = ["pending observation が残っています。"] if index == 2 else []
+        monkeypatch.setattr(
+            cli_module,
+            "feedback_completion_counts",
+            lambda root: (len(warning), warning),
+        )
+        opened.clear()
+        result = run_doctor(initial_repository)
+        primary = terminal_primary_report(result)
+        text = primary.read_text()
+        detail = detail_path(primary).read_text()
+        assert calls == list(range(1, index + 2)), detail[-900:]
+        assert "操作不要" in text and "操作不要" in result.output
+        assert result.output.count(str(primary)) == 1
+        assert opened == ([] if index == 1 else [primary]), text
+        if index == 0:
+            assert "管理用ファイルを整備。" in text and "管理物の検査に合格。" in text
+        if warning:
+            assert warning[0] in text and warning[0] in result.output
+        if index >= 3:
+            assert "エージェントによる重要事項の確認は完了していません。" in text
+            assert "時間切れ" in text and "実行情報だけ確認済み" in text
+            assert "該当なし" not in text and "作業を開始できます" in text
+            assert ("管理物の検査に合格。" in text) == (index == 4)

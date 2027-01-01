@@ -32,7 +32,7 @@ from commons.runtime_codex_recovery import (
 from commons.runtime_errors import error_detail
 from commons.runtime_primary_report import (
     current_primary_report_fields,
-    save_prepared_primary_report,
+    save_prepared_detail,
     update_primary_report_fields,
 )
 from commons.runtime_primary_report_specs import TerminalClassification
@@ -248,7 +248,7 @@ def _cmoc_refactor_body() -> TerminalResult:
                 )
             else:
                 update_primary_report_fields(completion_reason=reason)
-                save_prepared_primary_report(
+                save_prepared_detail(
                     report_path, terminal, TerminalResult(next_actions=actions)
                 )
             return report_path
@@ -356,6 +356,7 @@ def _stop_and_rollback(
     except BaseException as exc:
         progress.phase = "rollback failed"
         return [*history_errors, f"rollback failed: {exc!r}"]
+    update_primary_report_fields(unconfirmed_work_rolled_back=True)
     progress.phase = "children stopped; uncommitted work rolled back"
     return history_errors
 
@@ -756,6 +757,22 @@ def _write_refactor_report(
         changes = None
     # 起点を移動・削除しても、そのパスから始めた調査結果は移し替えない。
     latest = {unit.target: unit for unit in progress.units}
+    # 巡回記録の更新を除き、削除も含めて今回の成果物の差分を判定する。
+    tracking = refactor_state_path(context.run_worktree).relative_to(
+        context.run_worktree
+    )
+    net_paths = (
+        sorted(
+            {
+                path
+                for change in changes
+                for path in change.paths
+                if Path(path) != tracking
+            }
+        )
+        if changes is not None
+        else None
+    )
     unresolved_targets = sorted(
         unit.target for unit in progress.processed.values() if unit.unresolved
     )
@@ -786,19 +803,8 @@ def _write_refactor_report(
         *_render_unresolved_reports(latest),
         "## Change summary",
         *(
-            _render_summary(
-                progress.units,
-                [
-                    path
-                    for change in changes
-                    for path in change.paths
-                    if Path(path)
-                    != refactor_state_path(context.run_worktree).relative_to(
-                        context.run_worktree
-                    )
-                ],
-            )
-            if changes is not None
+            _render_summary(progress.units, net_paths)
+            if net_paths is not None
             else ["- unavailable (change inspection failed)"]
         ),
         "## Test timing",
@@ -852,6 +858,10 @@ def _write_refactor_report(
         state_after=state_after,
         completion_reason=reason,
         changed_paths=changed_paths,
+        net_paths=net_paths,
+        confirmed_unit_calls=[str(unit.call_log) for unit in progress.units],
+        remaining_unresolved=sum(unit.unresolved for unit in latest.values()),
+        uninvestigated_targets=uninvestigated_targets,
         refactor_state_path=refactor_state_path(state_worktree).resolve(),
         changed_unit_count=progress.changed_unit_count,
         unresolved_target_count=len(unresolved_targets),

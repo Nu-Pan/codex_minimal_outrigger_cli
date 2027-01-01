@@ -113,7 +113,9 @@ def _cmoc_session_fork_body() -> TerminalResult:
             state_file_created = True
             write_state(path, state)
             state_written = True
-            update_primary_report_fields(session_state_after="active")
+            update_primary_report_fields(
+                session_state_after="active", current_branch=session_branch
+            )
         except BaseException as error:
             rollback_errors: list[str] = []
             # {{work-root}}/spec/app_spec/sub_command/session_fork.md
@@ -154,6 +156,9 @@ def _cmoc_session_fork_body() -> TerminalResult:
                     if state_written and path.is_file() and not path.is_symlink()
                     else None
                 ),
+                current_branch=current_branch(work),
+                session_branch_exists=branch_exists(root, session_branch),
+                state_file_exists=path.exists(),
                 rollback_status="failed" if rollback_errors else "completed",
             )
             details = [

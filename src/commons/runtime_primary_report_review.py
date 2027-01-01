@@ -1,4 +1,4 @@
-"""固定した primary report を確認し、本命の結果を変えず確認状態を加える。"""
+"""固定した詳細記録を要約・確認し、対象外の追記を作る。"""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,45 +15,42 @@ from .runtime_codex_recovery import (
 )
 from .runtime_errors import CmocError, CodexProcessStopError, safe_text
 from .runtime_logging import SubcommandLogger
-from .runtime_paths import codex_log_dir
 from .runtime_primary_report_render import execution_record_markdown
 from .runtime_report_markdown import fenced_text, inline_code
 
 
 @dataclass
 class PrimaryReportReviewState:
-    """同じ invocation の取消と、固定入力の保存先の採番を保持する。"""
+    """同じ実行の取消と、受理した要約・確認結果だけを保持する。"""
 
     cancelled: bool = False
-    input_count: int = 0
+    stop_error: CodexProcessStopError | None = None
+    accepted: dict[str, Any] | None = None
+    description: str = "エージェントによる重要事項の確認は完了していません。"
+
+    @property
+    def status(self) -> str:
+        """確認できなかった場合も正式な部分結果と同じ表示区分にする。"""
+        # 受理の有無は accepted で区別する。
+        return str(self.accepted["status"]) if self.accepted else "incomplete"
 
 
 def add_primary_report_review(
     repository: Path,
-    content: str,
+    input_path: Path,
     logger: SubcommandLogger,
     state: PrimaryReportReviewState,
 ) -> str:
-    """共通の回復・補正を使って確認し、その記録を機械生成版へ追記する。"""
-    # spec/app_spec/console_and_file_log.md の「重要事項確認用 call」。
-    # 入力の固定後は確認自身の記録を戻さず、report を再帰的に確認しない。
+    """固定済みの詳細記録だけを確認し、終了後の追記を返す。"""
+    # 取消後の再保存で別の入力へ結果を引き継がない。
+    state.accepted = None
     first_event = logger.event_count()
-    input_path: Path | None = None
     accepted: dict[str, Any] | None = None
     status = "not_started"
     reason = "同じ invocation で確認が取り消されたため開始していません。"
     if not state.cancelled:
         try:
-            with isolated_recovery_interruption() as cancellation:
-                state.input_count += 1
-                input_path = (
-                    codex_log_dir(repository)
-                    / logger.execution_id
-                    / f"primary_report_review_{state.input_count}.md"
-                ).resolve()
-                input_path.parent.mkdir(parents=True, exist_ok=True)
-                with input_path.open("x", encoding="utf-8", newline="") as stream:
-                    stream.write(content)
+            with isolated_recovery_interruption():
                 logger.event(
                     "primary_report_review",
                     status="input_frozen",
@@ -87,10 +84,11 @@ def add_primary_report_review(
             accepted = None
             status = "cancelled"
             reason = "重要事項の確認が取り消されました。"
-        except CodexProcessStopError:
-            # 停止確認の失敗を、確認未完了の例外で成功へ変換しない。
-            state.cancelled = cancellation.is_set()
-            raise
+        except CodexProcessStopError as exc:
+            # 取得済みの記録を先に残し、呼び出し元で終了失敗にする。
+            state.stop_error = exc
+            status = "stop_unconfirmed"
+            reason = f"プロセスの停止を確認できません。{safe_text(exc.summary)}"
         except CmocError as exc:
             status = "failed"
             reason = f"{safe_text(exc.summary)}\n{safe_text(exc.detail)}"
@@ -99,74 +97,48 @@ def add_primary_report_review(
     logger.event(
         "primary_report_review",
         status=status,
-        input_path=str(input_path) if input_path is not None else None,
+        input_path=str(input_path),
         accepted_status=accepted["status"] if accepted is not None else None,
         reason=reason,
     )
     events = logger.event_records(start=first_event)
-    review = _review_markdown(accepted, reason)
-    record = _review_record(logger, input_path, status, accepted, events)
-    intro, separator, rest = content.partition("\n\n## 元の指示\n\n")
-    body, footer, information = rest.rpartition("\n\n## 実行情報\n\n")
-    if not separator or not footer:
-        raise ValueError(
-            "primary report is missing its instruction or metadata section"
+    state.accepted = accepted
+    calls = [event for event in events if event["event"] == "codex_call"]
+    diagnostic = ""
+    if state.status == "incomplete":
+        # 未起動と、開始後に確認範囲を取得できなかった場合を分ける。
+        scope = (
+            "受理した応答がないため、確認できた範囲は不明です。"
+            if calls
+            else "未開始のため全文が未確認です。"
         )
+        if status == "failed":
+            reason, _, diagnostic = reason.partition("\n")
+        if state.stop_error:
+            scope = "停止未確認のため確認範囲は不明です。"
+        if accepted is not None:
+            reason, scope = accepted["reason"], accepted["reviewed_scope"]
+        state.description = (
+            "エージェントによる重要事項の確認は完了していません。"
+            f" 理由 {reason} 確認範囲 {scope}"
+        )
+    elif state.status == "no_findings":
+        state.description = "詳細記録の全文を確認した範囲では該当なし。実作業の正しさや記録外の問題の不存在を保証するものではありません。"
+    else:
+        state.description = "詳細記録の全文を確認し、重要事項を抽出しました。"
+    record = _review_record(logger, input_path, status, accepted, events)
     return (
-        intro
-        + "\n\n"
-        + review
-        + separator
-        + body
+        "\n\n## 重要事項の確認結果\n\n"
+        + fenced_text(state.description + ("\n" + diagnostic if diagnostic else ""))
         + "\n\n"
         + record
-        + footer
-        + information
+        + "\n"
     )
-
-
-def _review_markdown(accepted: dict[str, Any] | None, reason: str) -> str:
-    # 表示責務を prompt/schema に持ち込まず、未完了の固定文言も cmoc が生成する。
-    status = accepted["status"] if accepted is not None else "incomplete"
-    lines = ["## 重要事項の確認結果", ""]
-    if status == "incomplete":
-        lines.extend(
-            [
-                "エージェントによる重要事項の確認は完了していません。",
-                "",
-                "理由:",
-                fenced_text(accepted["reason"] if accepted is not None else reason),
-                "確認範囲:",
-                fenced_text(
-                    accepted["reviewed_scope"]
-                    if accepted is not None
-                    else "受理した応答がないため、確認できた範囲は不明です。"
-                ),
-            ]
-        )
-    elif status == "no_findings":
-        lines.append(
-            "固定した機械生成版の全文を確認した範囲では該当なし。"
-            "実作業の正しさや report 外の問題の不存在を保証するものではありません。"
-        )
-    else:
-        lines.append("固定した機械生成版の全文を確認し、重要事項を抽出しました。")
-    for finding in accepted["findings"] if accepted is not None else ():
-        lines.extend(["", fenced_text(finding["summary"])])
-        for evidence in finding["evidence"]:
-            lines.extend(
-                [
-                    "根拠位置: " + inline_code(evidence["location"]),
-                    "原文引用:",
-                    fenced_text(evidence["quote"]),
-                ]
-            )
-    return "\n".join(lines)
 
 
 def _review_record(
     logger: SubcommandLogger,
-    input_path: Path | None,
+    input_path: Path,
     status: str,
     accepted: dict[str, Any] | None,
     events: tuple[dict[str, Any], ...],
@@ -176,7 +148,7 @@ def _review_record(
         "## 重要事項確認の実行記録",
         "",
         "この確認自身の実行記録と確認結果は、固定した確認入力の対象外です。",
-        f"- 確認入力: {inline_code(str(input_path)) if input_path else '未作成'}",
+        f"- 確認入力: {inline_code(str(input_path))}",
         f"- 終了状況: {status}",
         f"- 出力の受理: {accepted['status'] if accepted is not None else '未受理'}",
     ]
@@ -186,17 +158,18 @@ def _review_record(
     lines.append(f"- 確認入力の固定時刻: {frozen['timestamp'] if frozen else '未固定'}")
     calls = [event for event in events if event["event"] == "codex_call"]
     if not calls:
-        lines.append("- Codex call: 未開始")
-    for call in calls:
         lines.append(
-            f"- call {inline_code(str(call['codex_call_id']))}: "
-            f"{call['purpose']} / {call['status']} / {inline_code(str(call['call_log_path']))}"
+            "- Codex call: 停止未確認"
+            if status == "stop_unconfirmed"
+            else "- Codex call: 未開始"
         )
+        return "\n".join(lines)
     record = execution_record_markdown(
         None,
         saved_events=events,
         execution_id=logger.execution_id,
         subcommand_log_path=logger.path,
+        fields={"review_status": status},
     )
     # 元の実行記録と区別し、Markdown の階層もこの章内に収める。
     record = record.removeprefix("## 実行記録\n\n")

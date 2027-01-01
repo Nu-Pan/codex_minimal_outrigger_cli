@@ -1,4 +1,4 @@
-"""確定済み runtime 情報から fallback primary report を描画する。
+"""確定済みの実行情報から今回の詳細記録を描画する。
 
 根拠:
 - {{work-root}}/spec/app_spec/console_and_file_log.md
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from .runtime_errors import safe_text
+from .runtime_feedback_render import render_current_cases
 from .runtime_feedback_store import mask_feedback_text
 from .runtime_logging import SubcommandLogger, current_subcommand_logger
 from .runtime_primary_report_specs import PrimaryReportSpec, TerminalClassification
@@ -35,7 +36,7 @@ class _JsonObjectPairs(NamedTuple):
     entries: list[tuple[str, Any]]
 
 
-def render_primary_report(
+def render_detail(
     spec: PrimaryReportSpec,
     fields: list[tuple[str, object]],
     classification: TerminalClassification,
@@ -80,7 +81,7 @@ def render_primary_report(
         _report_summary(spec, classification, result, logger, field_values),
         markdown_sections(body),
         original_input=original_input,
-        execution_record=execution_record_markdown(logger),
+        execution_record=execution_record_markdown(logger, fields=field_values),
     )
 
 
@@ -283,12 +284,35 @@ def saved_execution_notices(log_path: Path, execution_id: str) -> tuple[str, ...
     return execution_notices(None, saved_events=events)
 
 
+def _call_outcome(
+    call: dict[str, Any], fields: dict[str, object], confirmed: set[str]
+) -> str:
+    # 出力の受理と、個別処理での変更・判定の確定は別に扱う。
+    if call.get("status") != "succeeded":
+        return "不受理。この回答を成果に採用していません。"
+    path = call.get("call_log_path")
+    if path in confirmed or call.get("agent_call_id") in confirmed:
+        return "受理。処理単位を確定しました。"
+    if fields.get("unconfirmed_work_rolled_back") and str(
+        call.get("purpose", "")
+    ).startswith(("refactor: ", "decision apply ")):
+        return "受理。未確定の作業は取り消しました。"
+    if fields.get("review_status"):
+        return (
+            "受理（確認結果）"
+            if fields["review_status"] == "accepted"
+            else "確認結果は未受理"
+        )
+    return "受理。成果の確定・取消は詳細結果を参照してください。"
+
+
 def execution_record_markdown(
     logger: SubcommandLogger | None,
     *,
     saved_events: tuple[dict[str, Any], ...] = (),
     execution_id: str | None = None,
     subcommand_log_path: Path | None = None,
+    fields: dict[str, object] | None = None,
 ) -> str:
     """各 Codex call の最終出力と新規 observation を実行記録として掲載する。"""
     owner_id = execution_id or (logger.execution_id if logger is not None else None)
@@ -303,20 +327,59 @@ def execution_record_markdown(
         "",
     ]
     events = (*saved_events, *(logger.event_records() if logger else ()))
+    fields = fields or {}
+    units = fields.get("confirmed_unit_calls")
+    confirmed = set(units) if isinstance(units, list) else set()
+    stages = fields.get("apply_stages")
+    if isinstance(stages, dict):
+        confirmed.update(
+            stage["call_log"]
+            for stage in stages.values()
+            if stage.get("confirmed") and stage.get("call_log")
+        )
+    for event in events:
+        if event.get("event") == "feedback_issue_committed" and event.get("audit"):
+            confirmed.add(event["audit"]["agent_call_id"])
     calls = (event for event in events if event.get("event") == "codex_call")
     seen: set[str] = set()
     rendered_output = False
     for call in calls:
+        # 起動不能・取消・出力なしでも、試行ごとの指示と終了状況を残す。
+        identifier = call.get("codex_call_id", "未取得")
+        status = call.get("status", "不明")
+        lines.extend(
+            [
+                f"#### 呼び出し {identifier}（{_inline_text(call.get('purpose', '用途未取得'))}）",
+                "",
+                f"- agent call ID: {call.get('agent_call_id') or '未取得'}",
+                f"- 実行状態: {status} / 終了コード: {call.get('returncode')}",
+                f"- 呼び出しログ: {inline_code(str(call.get('call_log_path') or '未取得'))}",
+            ]
+        )
+        prompt = call.get("prompt_log_path")
+        if isinstance(prompt, str) and Path(prompt).is_file():
+            lines.extend(
+                [
+                    "",
+                    "指示全文",
+                    "",
+                    fenced_text(Path(prompt).read_text(encoding="utf-8", newline="")),
+                    "",
+                ]
+            )
         value = call.get("output_path")
-        if not isinstance(value, str) or value in seen:
+        if not isinstance(value, str) or not Path(value).is_file():
+            lines.extend(["最終回答なし（未受理）", ""])
+            continue
+        if value in seen:
+            lines.extend([f"出力は既出: {inline_code(value)}", ""])
             continue
         seen.add(value)
         path = Path(value)
-        if not path.is_file():
-            continue
+        lines.append("出力の受理: " + _call_outcome(call, fields, confirmed))
         is_structured = isinstance(call.get("schema_path"), str)
         try:
-            content = path.read_text(encoding="utf-8")
+            content = path.read_text(encoding="utf-8", newline="")
         except UnicodeDecodeError:
             content = path.read_text(
                 encoding="utf-8",
@@ -626,6 +689,36 @@ def _submission_lines(logger: SubcommandLogger) -> list[str]:
                 lines.append(
                     f"- {operation} `{event['issue_id']}`　提出状況 {status}、判定 {confirmed}"
                 )
+                if event.get("submitted_result") is not None:
+                    lines.append(
+                        fenced_text(
+                            mask_feedback_text(
+                                json.dumps(
+                                    event["submitted_result"],
+                                    ensure_ascii=False,
+                                    indent=2,
+                                )
+                            ),
+                            "json",
+                        )
+                    )
+            case "feedback_issue_committed":
+                lines.append(f"- 確定した判定と検査 {inline_code(event['issue_id'])}")
+                lines.append(
+                    fenced_text(
+                        mask_feedback_text(
+                            json.dumps(
+                                {
+                                    "result": event["result"],
+                                    "audit": event.get("audit"),
+                                },
+                                ensure_ascii=False,
+                                indent=2,
+                            )
+                        ),
+                        "json",
+                    )
+                )
             case "feedback_issue_failed":
                 failure = event["result"]
                 detail = mask_feedback_text(json.dumps(failure, ensure_ascii=False))
@@ -646,6 +739,16 @@ def feedback_invocation_lines(
 ) -> list[str]:
     """feedback publication と混同しない invocation summary を描画する。"""
     # 実行情報と同じ確定済み publication 状態を本文にも使う。
+    cases = fields.get("current_cases")
+    publication = []
+    if fields.get("publication_established") and isinstance(cases, dict):
+        publication = [
+            "## Publication",
+            f"- publication report: {inline_code(str(fields['publication_report']))}",
+            "- この一覧は publication が確定した generation の時点を示します。",
+            "",
+            render_current_cases(cases),
+        ]
     return [
         "この report は feedback publication または active state ではありません。",
         "## 実行段階",
@@ -672,6 +775,7 @@ def feedback_invocation_lines(
             else []
         ),
         *_submission_lines(logger),
+        *publication,
         "## 維持した state と未実行処理",
         f"- 最後に確定した generation/report: `{_field_status(fields.get('last_confirmed_generation'))}`",
         f"- 今回の publication 成立: `{_field_status(fields.get('publication_established'))}`",
@@ -684,7 +788,7 @@ def feedback_invocation_lines(
         "## 次の操作",
         *(
             [f"- {action}" for action in result.next_actions]
-            or ["- 状態を確認して再実行してください。"]
+            or ["- 共通の冒頭に確定した操作を示します。"]
         ),
         "## 関連ログ",
         *_log_lines(logger),

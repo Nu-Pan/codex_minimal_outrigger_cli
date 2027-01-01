@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from _cli_support import runner, terminal_primary_report
+from _cli_support import detail_path, runner, terminal_primary_report
 from _codex_support import (
     codex_arg_value,
     codex_override_config,
@@ -329,7 +329,7 @@ def test_retry_resume_proposal_and_receipt(issue_run, monkeypatch):
     audit = checkpoint["audit"]
     assert audit["submission"] == {"kind": "result", **submitted}
     assert audit["commit"] and len(set(audit["inspection_hashes"].values())) == 1
-    detail = terminal_primary_report(result.output).read_text()
+    detail = detail_path(terminal_primary_report(result.output)).read_text()
     assert submitted["validation_id"] in detail
     for call in attempts:
         assert (
@@ -426,7 +426,7 @@ def test_unconfirmed_submission_rolls_back(issue_run, monkeypatch, fault):
         manifest, _ = load_report_cut(root)
         assert not manifest["processing"]["remediation_checkpoints"]
         assert manifest["run"]["join_intent"] is None
-    text = terminal_primary_report(result.output).read_text()
+    text = detail_path(terminal_primary_report(result.output)).read_text()
     assert ("報告された作業失敗" in text) == reported
     assert ("処理の失敗" in text) == (fault not in ("failure", "interrupt"))
     if fault in ("answer", "validation"):

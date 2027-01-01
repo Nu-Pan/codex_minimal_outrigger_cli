@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from _cli_support import runner, seed_config, terminal_primary_report
+from _cli_support import detail_path, runner, seed_config, terminal_primary_report
 from _git_support import (
     RUN_BRANCH,
     SESSION_BRANCH,
@@ -87,7 +87,7 @@ def reported_case(ready_content_session, monkeypatch):
     assert not raw.exists()
     assert feedback_completion_counts(root)[0] == 0
     assert state.history[-1]["observations"][0]["observation_id"] == observation_id
-    text = terminal_primary_report(result).read_text()
+    text = detail_path(terminal_primary_report(result)).read_text()
     assert_report_layout(text)
     overview = text.split("## 元の指示", 1)[0]
     assert "完了" in overview
@@ -326,7 +326,14 @@ def test_close_publishes_immediately_keeps_pending_and_replay_reason(
     assert event["before"] == issue
     assert late.exists()
     assert feedback_completion_counts(root)[0] == 1
-    report = terminal_primary_report(result)
+    primary = terminal_primary_report(result)
+    assert primary.parent == root / ".cmoc/gu/report/feedback/invocation"
+    assert (
+        "今回終了" in primary.read_text() and "残件はありません" in primary.read_text()
+    )
+    assert original_report_input(detail_path(primary).read_text()) == reason
+    report = root / state.current["report_path"]
+    assert "重要事項確認の実行記録" not in report.read_text()
     report_bytes = report.read_bytes()
     text = report_bytes.decode()
     assert_report_layout(text)
@@ -346,11 +353,12 @@ def test_close_publishes_immediately_keeps_pending_and_replay_reason(
     assert after.history == history
     assert report.read_bytes() == report_bytes
     assert terminal_primary_report(repeated) != report
-    replay = terminal_primary_report(repeated).read_text()
+    assert list(report.parent.glob("*.md")) == [report]
+    replay = detail_path(terminal_primary_report(repeated)).read_text()
     assert_report_layout(replay)
     assert original_report_input(replay) == "別の理由"
     assert report_metadata(replay)["original_human_reason"] == reason
-    assert "already_closed" in replay.split("## 元の指示", 1)[0]
+    assert report_metadata(replay)["result"] == "already_closed"
     assert "手動 close 履歴" in report_section(replay, "検証範囲")
     assert state_before == list((root / ".cmoc/gu/session").glob("*.json"))
 
@@ -364,11 +372,15 @@ def test_close_review_incomplete_preserves_close_result_and_publication(
     reviewed = []
 
     def review(*args, **kwargs):
-        # 確認時点では current と入力がまだ切り替わっていない。
-        assert feedback_state.load_active_state(root).current == previous.current
-        frozen = next((root / ".cmoc/gu/log/codex").glob("*/*review*.md"))
+        # 確認は publication と cleanup の確定後に行う。
+        assert feedback_state.load_active_state(root).current != previous.current
+        frozen = (
+            root
+            / ".cmoc/gu/report/detail"
+            / (kwargs["subcommand_logger"].execution_id + ".md")
+        )
         source = frozen.read_text()
-        assert "publication・cleanup・終了処理は未完了" in source
+        assert report_metadata(source)["cleanup"] == "completed"
         assert "## 実行情報" in source and "## 実行記録" in source
         reviewed.append(source)
         if outcome == "cancel":
@@ -381,6 +393,8 @@ def test_close_review_incomplete_preserves_close_result_and_publication(
                     "status": "incomplete",
                     "reason": "全文確認不能",
                     "reviewed_scope": "冒頭のみ確認",
+                    "verification": [],
+                    "outcomes": [],
                     "findings": [],
                 }
             }
@@ -394,11 +408,13 @@ def test_close_review_incomplete_preserves_close_result_and_publication(
     assert issue["issue_id"] not in state.issues
     report = terminal_primary_report(result)
     assert "エージェントによる重要事項の確認は完了していません。" in report.read_text()
-    assert state.current["report_sha256"] == sha256_bytes(report.read_bytes())
+    assert state.current["report_sha256"] == sha256_bytes(
+        (root / state.current["report_path"]).read_bytes()
+    )
     assert close_state.load_close_work(root) is None
 
 
-def test_cancelled_close_review_is_not_restarted_for_error_report_or_recovery(
+def test_cancelled_close_review_runs_once_per_invocation_including_recovery(
     open_case, monkeypatch
 ):
     root, issue = open_case
@@ -422,7 +438,7 @@ def test_cancelled_close_review_is_not_restarted_for_error_report_or_recovery(
     failed = _close(issue)
     assert failed.exit_code == 1 and len(calls) == 1
     invocation = terminal_primary_report(failed).read_text()
-    assert "開始していません" in invocation
+    assert "取り消されました" in invocation
     fixed = close_state.load_close_work(root)
     target = root / fixed["report"]["path"]
     saved = target.read_bytes()
@@ -430,8 +446,14 @@ def test_cancelled_close_review_is_not_restarted_for_error_report_or_recovery(
     assert state.current["report_sha256"] == sha256_bytes(saved)
     monkeypatch.setattr(close_state, "_unlink_artifact_reference", unlink)
     resumed = _close(issue, "再開した実行の理由")
-    assert resumed.exit_code == 0 and len(calls) == 1
-    assert terminal_primary_report(resumed) == target
+    assert resumed.exit_code == 0 and len(calls) == 2
+    assert terminal_primary_report(resumed) != target
+    resumed_detail = detail_path(terminal_primary_report(resumed))
+    assert resumed_detail != detail_path(terminal_primary_report(failed))
+    assert (
+        report_metadata(resumed_detail.read_text())["publication_execution_id"]
+        == target.stem
+    )
     assert target.read_bytes() == saved
 
 
@@ -543,7 +565,13 @@ def test_close_failure_recovers_fixed_targets_and_preserves_confirmed_state(
     assert resumed.exit_code == 0, resumed.output
     assert "latest_state_summary: `ok`" in resumed.output
     assert "remaining_cases: `0`" in resumed.output
-    assert terminal_primary_report(resumed) == target
+    assert terminal_primary_report(resumed) != target
+    resumed_detail = detail_path(terminal_primary_report(resumed))
+    assert resumed_detail != detail_path(terminal_primary_report(failed))
+    assert (
+        report_metadata(resumed_detail.read_text())["publication_execution_id"]
+        == target.stem
+    )
     if saved is not None:
         assert target.read_bytes() == saved
     assert original_report_input(target.read_text()) == fixed["reason"]
@@ -678,7 +706,11 @@ def test_close_preserves_other_cases_and_subthreshold_aggregates(
     assert after.machine_aggregates == before.machine_aggregates
     text = terminal_primary_report(result).read_text()
     assert before.issues[other_id]["case_id"] in text
-    assert 'latest_state_summary: "attention"' in text
+    assert "人間の対応待ち" in text and "human_required" in text
+    assert (
+        'latest_state_summary: "attention"'
+        in detail_path(terminal_primary_report(result)).read_text()
+    )
 
 
 def test_close_rejects_writer_lock_and_pending_feedback_run(open_case):
@@ -738,7 +770,7 @@ def test_close_completion_log_failure_reports_published_state(open_case, monkeyp
     state = feedback_state.validate_feedback_state(root)
     assert state.issues == {}
     assert close_state.load_close_work(root) is None
-    text = terminal_primary_report(result).read_text()
+    text = detail_path(terminal_primary_report(result)).read_text()
     assert 'publication_status: "completed"' in text
     assert 'cleanup: "completed"' in text
     assert "current_pointer_update_status" not in text

@@ -767,6 +767,11 @@ def _remediate_issue(
                 issue_id=identity,
                 recheck=bool(recheck or payload.get("previous_verification")),
                 submission=call.accepted.receipt() if call.accepted else None,
+                submitted_result=call.accepted.value["result"]
+                if call.accepted
+                and not checkpoint_saved
+                and call.accepted.kind != "failure"
+                else None,
                 confirmed=checkpoint_saved,
             )
 
@@ -1344,6 +1349,10 @@ def _set_feedback_error_state(
         )
         update_primary_report_fields(
             last_confirmed_generation=current.current,
+            current_cases=current.issues if established else None,
+            publication_report=str(context.repo / current.current["report_path"])
+            if established and current.current
+            else None,
             publication_established=established,
             failure_stage=current_primary_report_fields().get("feedback_stage"),
         )

@@ -113,7 +113,12 @@ def successful_answer(request):
         },
         "common/conflict_resolution.json": {"status": "resolved", "report": "統合済み"},
         "common/primary_report_review.json": {
-            "result": {"status": "no_findings", "findings": []}
+            "result": {
+                "status": "no_findings",
+                "outcomes": [],
+                "verification": [],
+                "findings": [],
+            }
         },
         "feedback/report/normalize_issue.json": {"existing_issue_id": None},
     }

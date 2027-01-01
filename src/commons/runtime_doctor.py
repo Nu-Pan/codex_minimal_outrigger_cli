@@ -49,7 +49,10 @@ from .runtime_paths import (
     refactor_state_path,
     repo_root,
 )
-from .runtime_primary_report import update_primary_report_fields
+from .runtime_primary_report import (
+    current_primary_report_fields,
+    update_primary_report_fields,
+)
 from .runtime_python import require_cmoc_python
 from .runtime_refactor import sync_refactor_state
 
@@ -205,7 +208,9 @@ def run_doctor_preprocess(
                         if not parent.exists() and not parent.is_symlink():
                             missing_directories.add(parent)
         try:
-            ensure_work_directories(root)
+            created = ensure_work_directories(root)
+            changes = [f"作業ディレクトリを作成 {path}" for path in created]
+            update_primary_report_fields(doctor_repairs=changes)
             repairs: list[tuple[Path, Path, bool, bool, set[str]]] = []
             original_indexes: list[tuple[Path, Path]] = []
             try:
@@ -219,10 +224,13 @@ def run_doctor_preprocess(
                     )
                     # ensure_cmoc_ignored と _ensure_agents_tracked は通常 index を
                     # 変更するため、後続処理の失敗時も元の staged 状態へ戻せるようにする。
-                    ensure_cmoc_ignored(repair_root)
+                    if ensure_cmoc_ignored(repair_root):
+                        changes.append(f"管理領域の非追跡設定を修復 {repair_root}")
                     agents_gitkeep_added = (
                         _ensure_agents_tracked(repair_root) if include_agents else False
                     )
+                    if agents_gitkeep_added:
+                        changes.append(f".agents の追跡を修復 {repair_root}")
                     repairs.append(
                         (
                             repair_root,
@@ -256,7 +264,13 @@ def run_doctor_preprocess(
                         config_result.config.codex.model_providers
                     ),
                 )
+                if config_result.generated:
+                    changes.append(f"設定を作成 {config_path(root)}")
+                state_path = refactor_state_path(root)
+                before = state_path.stat().st_mtime_ns if state_path.is_file() else None
                 sync_refactor_state(root, sync_entries=sync_refactor_entries)
+                if state_path.is_file() and state_path.stat().st_mtime_ns != before:
+                    changes.append(f"巡回記録を同期 {state_path}")
                 # {{work-root}}/spec/app_spec/doctor_preprocess.md
                 # reporter 固有の不一致は修復や version command を行わず degraded にする。
                 try:
@@ -605,6 +619,9 @@ def _commit_doctor_repairs_from_head(
                 ["commit", "-m", "cmoc doctor preprocess"], root, index_path
             )
             update_primary_report_fields(management_commit="成功")
+            repairs = current_primary_report_fields().get("doctor_repairs")
+            if isinstance(repairs, list):
+                repairs.append(f"修復を commit {root}（{', '.join(paths)}）")
     finally:
         index_path.unlink(missing_ok=True)
 

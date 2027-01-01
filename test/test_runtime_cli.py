@@ -30,7 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 import typer
-from _cli_support import runner, terminal_primary_report
+from _cli_support import detail_path, runner, terminal_primary_report
 from _git_support import run_git
 
 import commons.runtime_cli as runtime_cli
@@ -521,7 +521,7 @@ def test_cli_wrapper_doctor_preprocess_failure_writes_subcommand_log(
     report_path = terminal_primary_report(captured.err)
     assert report_path.parent == root / ".cmoc/gu/report/doctor"
     assert captured.err.count(str(report_path)) == 1
-    rendered = report_path.read_text(encoding="utf-8")
+    rendered = detail_path(report_path).read_text(encoding="utf-8")
     assert 'terminal_classification: "error"' in rendered
     assert "exit_code: 1" in rendered
     assert "- 検査と修復: `error`" in rendered

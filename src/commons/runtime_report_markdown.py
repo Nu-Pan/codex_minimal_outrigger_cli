@@ -1,4 +1,4 @@
-"""primary report の読み順と、確定済み情報の Markdown 表示を共有する。"""
+"""実行報告・詳細記録と公開用一覧の Markdown 表示を共有する。"""
 
 import json
 import re
@@ -36,6 +36,12 @@ _PURPOSES = {
 }
 
 
+def report_purpose(command: str) -> str:
+    """コマンドの実行目的を両方の記録で共有する。"""
+    # 未登録のコマンドでは目的を推測しない。
+    return _PURPOSES.get(command, "確定した操作を実行する")
+
+
 def terminal_outcome(classification: TerminalClassification) -> str:
     """確定した invocation の終端分類を人間向けに表示する。"""
     # 問題の有無とは分け、実行自体の成否だけを示す。
@@ -66,8 +72,8 @@ def render_report_document(
         ),
         invocation.removeprefix("cmoc "),
     )
-    purpose = _PURPOSES.get(command, "確定した操作を実行する")
-    target = _report_target(command, fields)
+    purpose = report_purpose(command)
+    target = report_target(command, fields)
     accepts_input = command == "feedback close"
     identity = [
         f"# {title}",
@@ -85,8 +91,8 @@ def render_report_document(
             )
         )
     # 途中保存でも最終版でも、描画時点の検証記録を参照する。
-    stages, checks = _apply_progress(fields.get("apply_stages"))
-    verification = [*summary.verification, *checks, *_recorded_checks(fields)]
+    stages, checks = apply_progress(fields.get("apply_stages"))
+    verification = [*summary.verification, *checks, *recorded_checks(fields)]
     intro = markdown_sections(
         [
             *identity,
@@ -142,7 +148,8 @@ def render_report_document(
     )
 
 
-def _apply_progress(stages: object) -> tuple[list[str], list[str]]:
+def apply_progress(stages: object) -> tuple[list[str], list[str]]:
+    """各段階の確定範囲と検証を分けて示す。"""
     # 形式検証は保存内容との照合、同期と追従は受理済みの申告が根拠となる。
     execution: list[str] = []
     verification: list[str] = []
@@ -183,7 +190,8 @@ def _apply_progress(stages: object) -> tuple[list[str], list[str]]:
     return execution, verification
 
 
-def _recorded_checks(fields: dict[str, object]) -> list[str]:
+def recorded_checks(fields: dict[str, object]) -> list[str]:
+    """機械的に確認した検査結果を列挙する。"""
     # 終了コードや自由記述から検証の成否を推測しない。
     checks = []
     for name, label in (
@@ -197,6 +205,8 @@ def _recorded_checks(fields: dict[str, object]) -> list[str]:
     count = fields.get("remediation_checkpoint_count")
     if isinstance(count, int):
         lines.append(f"feedback の案件判定の確定記録: {count} 件")
+    if fields.get("result") == "already_closed":
+        lines.append("手動 close 履歴を確認しました。案件の再検証は行っていません。")
     if fields.get("result") == "recheck_pending":
         lines.append(
             "取り込み後に判定入力の変化を検出しました。新しい入力での再確認は未実施です。"
@@ -314,7 +324,9 @@ def yaml_scalar(value: object) -> str:
     return _METADATA_JSON_ENCODER.encode(safe_text(value))
 
 
-def _report_target(command: str, fields: dict[str, object]) -> str:
+def report_target(command: str, fields: dict[str, object]) -> str:
+    """実際の作業対象と比較範囲を報告用に示す。"""
+
     # 未取得の値を既定値で埋めず、操作ごとに確定した対象を示す。
     def value(key: str) -> str:
         item = fields.get(key)

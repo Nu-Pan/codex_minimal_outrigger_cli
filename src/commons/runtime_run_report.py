@@ -15,7 +15,7 @@ from .runtime_paths import (
 )
 from .runtime_primary_report import (
     current_primary_report_fields,
-    prepare_primary_report,
+    prepare_detail,
     rewrite_primary_report,
     write_reserved_primary_report,
 )
@@ -52,7 +52,7 @@ def write_workload_report(
     # 公開名と保存先は独立している。通常時も開始前の失敗時と同じ定義を使う。
     spec = primary_report_spec(context.command_name)
     assert spec is not None
-    directory = reports_dir(context.repo, spec.directory)
+    directory = reports_dir(context.repo, "detail")
     directory.mkdir(parents=True, exist_ok=True)
     generated_at = timestamp()
     execution_id = current_execution_id(context.repo)
@@ -147,7 +147,7 @@ def write_workload_report(
     )
     writer(
         path,
-        prepare_primary_report(
+        prepare_detail(
             path,
             spec.title,
             dict(fields),
@@ -171,7 +171,7 @@ def write_lifecycle_report(
 ) -> Path:
     """run join/abandon の共通情報と cleanup 結果を保存する。"""
     if report_path is None:
-        directory = reports_dir(context.repo, f"run/{operation}")
+        directory = reports_dir(context.repo, "detail")
         directory.mkdir(parents=True, exist_ok=True)
         generated_at = timestamp()
         execution_id = current_execution_id(context.repo)
@@ -260,7 +260,7 @@ def write_lifecycle_report(
         tuple(attention),
         (),
     )
-    content = prepare_primary_report(
+    content = prepare_detail(
         target_path,
         f"cmoc run {operation} report",
         dict(fields),

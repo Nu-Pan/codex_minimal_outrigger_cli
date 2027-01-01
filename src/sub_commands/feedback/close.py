@@ -1,4 +1,4 @@
-"""外部解決を宣言した inconclusive 案件を終了し、初回 report を確認する。"""
+"""外部解決を宣言した inconclusive 案件を終了し、公開一覧と今回の実行結果を分ける。"""
 
 from pathlib import Path
 from typing import Any
@@ -39,7 +39,6 @@ from commons.runtime_feedback_store import (
     mask_feedback_text,
     rfc3339_now,
     sha256_bytes,
-    write_immutable_bytes,
     write_immutable_json,
 )
 from commons.runtime_ids import is_common_id
@@ -47,7 +46,6 @@ from commons.runtime_join import MANUAL_RECOVERY
 from commons.runtime_logging import current_execution_id, current_subcommand_logger
 from commons.runtime_paths import reuse_root_queries, sessions_dir
 from commons.runtime_primary_report import (
-    review_primary_report,
     update_primary_report_fields,
     update_primary_report_input,
 )
@@ -138,18 +136,24 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
         cleanup_completed = False
         try:
             state = validate_feedback_state(repository)
+            _record_cases(state)
             _require_no_feedback_run(repository)
             update_primary_report_fields(
                 next_operation="同じ案件 ID と保存済み理由で close を再実行してください。"
             )
             work = load_close_work(repository)
             if work is not None:
-                fixed_update = work
                 published = (
                     state.current is not None
                     and state.current["generation_id"]
                     == work["generation"]["generation_id"]
                 )
+                if work["case_id"] == case_id:
+                    fixed_update = work
+                    _record_close(repository, work)
+                    update_primary_report_fields(
+                        close_previously_published=published, close_recovery=True
+                    )
                 if work["case_id"] != case_id or (
                     not published and work["reason"] != mask_feedback_text(reason)
                 ):
@@ -181,6 +185,10 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
                         prior = history, event
             if prior is not None:
                 history, event = prior
+                update_primary_report_fields(
+                    closed_issue=event["before"],
+                    previous_agent_result=event["before"]["verification"]["status"],
+                )
                 if event["kind"] != "manual_close":
                     raise CmocError(
                         "この案件は agent の判定により終了しており close の対象外です。",
@@ -190,7 +198,17 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
                         "feedback close",
                     )
                 update_primary_report_fields(close_preconditions="completed")
-                path = _already_closed_report(repository, state, history, event, reason)
+                path = repository / history["report"]
+                update_primary_report_fields(
+                    original_human_reason=event["human_reason"],
+                    original_closed_at=history["created_at"],
+                    history_path=str(
+                        feedback_root(repository)
+                        / "history"
+                        / (history["generation_id"] + ".json")
+                    ),
+                    close_previously_published=True,
+                )
                 return _completed(
                     state,
                     path,
@@ -215,6 +233,10 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
                     ["最新の feedback report にある案件 ID を指定してください。"],
                     "feedback close",
                 )
+            update_primary_report_fields(
+                target_issue=target,
+                previous_agent_result=target["verification"]["status"],
+            )
             if target["verification"]["status"] != "inconclusive":
                 raise CmocError(
                     "human_required の案件は手動 close の対象外です。",
@@ -226,6 +248,7 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
             update_primary_report_fields(close_preconditions="completed")
             fixed = _prepare_close(repository, state, target, reason)
             fixed_update = fixed
+            _record_close(repository, fixed)
             write_immutable_json(close_work_path(repository), fixed)
             path, state = complete_close(repository, fixed, state)
             cleanup_completed = True
@@ -240,11 +263,9 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
                     and state.current["generation_id"]
                     == fixed_update["generation"]["generation_id"]
                 )
+                _record_cases(state)
                 update_primary_report_fields(
                     publication_status="completed" if published else "not_completed",
-                    current_generation=state.current,
-                    remaining_cases=len(state.issues),
-                    latest_state_summary=state_summary(state.issues),
                     cleanup="completed" if cleanup_completed else "not_completed",
                 )
             except CmocError, OSError, ValueError:
@@ -344,7 +365,6 @@ def _prepare_close(
         execution_id,
         logger.path,
     )
-    report = review_primary_report(repo, report, logger)
     return {
         "schema_version": 1,
         "operation_id": operation_id,
@@ -440,70 +460,27 @@ def _render_close_report(
     )
 
 
-def _already_closed_report(
-    repo: Path,
-    state: ActiveState,
-    history: dict[str, Any],
-    event: dict[str, Any],
-    reason: str,
-) -> Path:
-    execution_id = current_execution_id(repo)
-    logger = current_subcommand_logger()
-    assert logger is not None
-    path = repo / f".cmoc/gu/report/feedback/close/{execution_id}.md"
-    fields = {
-        "command": "cmoc feedback close",
-        "execution_id": execution_id,
-        "generated_at": rfc3339_now(),
-        "repo_root": str(repo),
-        "subcommand_log_path": str(logger.path),
-        "case_id": event["case_id"],
-        "issue_id": event["issue_id"],
-        "result": "already_closed",
-        "input_reason": mask_feedback_text(reason),
-        "original_human_reason": event["human_reason"],
-        "original_closed_at": history["created_at"],
-        "original_report": history["report"],
-        "current_generation_id": state.current["generation_id"]
-        if state.current
-        else None,
-        "latest_state_summary": state_summary(state.issues),
-    }
-    notices = execution_notices(logger)
-    content = render_report_document(
-        "cmoc feedback close: already_closed",
-        fields,
-        feedback_report_summary(
-            state.issues,
-            "完了（already_closed）。確定済みの close を確認しました。今回の state publication は行っていません。",
-            scope=(
-                "今回の理由による更新はありません。元の close の理由・日時・履歴を維持しています。",
-            ),
-            verification=(
-                "対象案件の手動 close 履歴を確認しました。案件の再検証は行っていません。",
-            ),
-            notices=notices,
-        ),
-        "\n".join(
-            [
-                "確定済みの終了記録を確認しました。今回の理由は元の理由・履歴を変更しません。state の publication は行っていません。",
-                "",
-                f"History: `{feedback_root(repo) / 'history' / (history['generation_id'] + '.json')}`",
-                "",
-                render_current_cases(state.issues),
-                *(
-                    ["## warning と実行上の注意", "", fenced_text("\n".join(notices))]
-                    if notices
-                    else []
-                ),
-            ]
-        ),
-        original_input=reason,
-        execution_record=execution_record_markdown(logger),
+def _record_cases(state: ActiveState) -> None:
+    # 公開済みの現在の案件だけを実行報告へ渡す。
+    update_primary_report_fields(
+        current_generation=state.current,
+        remaining_cases=len(state.issues),
+        latest_state_summary=state_summary(state.issues),
+        current_cases=state.issues,
     )
-    content = review_primary_report(repo, content, logger)
-    write_immutable_bytes(path, content.encode())
-    return path
+
+
+def _record_close(repo: Path, record: dict[str, Any]) -> None:
+    # 復旧前の固定入力は今回の --reason とは独立して記録する。
+    update_primary_report_fields(
+        publication_execution_id=record["execution_id"],
+        publication_report=str(repo / record["report"]["path"]),
+        original_human_reason=record["reason"],
+        original_closed_at=record["closed_at"],
+        history_path=str(repo / record["history"]["path"]),
+        closed_issue=record["before"],
+        previous_agent_result=record["before"]["verification"]["status"],
+    )
 
 
 def _completed(
@@ -528,14 +505,16 @@ def _completed(
             current=state.current,
             cleanup="completed",
         )
+    _record_cases(state)
     update_primary_report_fields(
+        publication_execution_id=record["execution_id"],
+        publication_report=str(path),
         publication_status="completed",
+        next_operation=None,
         cleanup="completed",
         current_generation=state.current,
     )
     return TerminalResult(
-        primary_report=path,
-        primary_report_role="feedback close report",
         result=result,
         details=(
             ("latest_state_summary", state_summary(state.issues)),

@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from _cli_support import runner, terminal_primary_report
+from _cli_support import detail_path, runner, terminal_primary_report
 from _git_support import SESSION_ID, current_branch, run_git
 from _report_support import report_metadata, report_section
 from reference.mcp.feedback.remediation import RemediationTool
@@ -20,7 +20,7 @@ from sub_commands.feedback import decision, recovery, remediation, report
 def _invoke():
     result = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
     assert result.exit_code == 0, result.output
-    content = terminal_primary_report(result).read_text()
+    content = detail_path(terminal_primary_report(result)).read_text()
     metadata = report_metadata(content)
     if metadata["result"] == "recheck_pending":
         assert "新しい入力での再確認は未実施" in report_section(content, "検証範囲")
@@ -272,7 +272,9 @@ def test_feedback_seal_failure_reports_only_preliminary_diff_check(
     monkeypatch.setattr(remediation, "_seal", fail_seal)
     result = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
     assert result.exit_code == 1, result.output
-    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    checks = report_section(
+        detail_path(terminal_primary_report(result)).read_text(), "検証範囲"
+    )
     assert "取り込み対象の差分検査: 封印前の検査のみ完了" in checks
     assert "取り込み対象の差分検査: 完了" not in checks
 
