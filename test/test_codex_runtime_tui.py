@@ -27,7 +27,12 @@ from _codex_support import (
 from _command_support import write_python_executable
 from _git_support import run_git
 from _handoff_support import handoff_input
-from _request_builder_support import objective_sections, prompt_outside_fences
+from _request_builder_support import (
+    assert_assist_investigation,
+    assert_request_review_policy,
+    objective_sections,
+    prompt_outside_fences,
+)
 from reference.mcp.editor_input_handoff.body import build_editor_input_handoff_body
 from reference.mcp.editor_input_handoff.guide import build_editor_input_handoff_guide
 from reference.other.cmoc_config import CodexCallConfig
@@ -1347,7 +1352,7 @@ def test_tui_process_waits_with_inherited_output_and_records_exit(
     ("instruction", "validation"),
     [
         (
-            "自分の変更案です。引用「自分です。」は編集しないでください。\n# spec policy",
+            "自分の変更案です。相談だけです。引用「自分です。」は編集しないでください。\n# spec policy",
             "unused",
         ),
         ("決定が分かりにくい。", "violations"),
@@ -1452,21 +1457,27 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
     assert "# reference integrity policy" in prompt
     assert "# spec policy" not in prompt and "# realization policy" not in prompt
     assert "# decision policy" not in prompt
-    assert "相談や案の提示だけ" in prompt
+    objective = objective_sections(prompt)
+    scope = objective["scope"]
+    assert_assist_investigation(prompt, scope)
+    assert_request_review_policy(prompt, selected=True)
+    assert "相談や案の提示だけ" in scope
+    assert "編集を委ねる意思が読み取れない場合は、調査・提案にとどめる" in scope
     assert (
         "編集を依頼されたと判断できない場合は、形式修正を含め decision, reference, spec を変更してはいけない"
         in prompt
     )
-    assert "最初からでも、相談の途中からでも" in prompt
-    assert "要否や方法も任された場合は、案の事前承認を一律に求めず" in prompt
+    assert "最初からでも、相談の途中からでも" in scope
+    assert (
+        "編集を依頼されたらその範囲で decision・reference の変更や参照の修正" in scope
+    )
+    assert "編集の要否や方法まで任された場合は、それらも自ら判断する" in scope
     assert "決定についての相談に答えること。" in prompt
     assert (
         "エージェントが補った条件は spec に書かれただけでは人間の決定にならない"
         in prompt
     )
-    assert "調査・提案にとどめる" in prompt
     assert "realization は読み書き禁止" in prompt
-    assert "実装の現状や不具合の有無を断定しない" in prompt
     assert (
         "参照関係の修正を依頼された範囲で decision・spec への参照先 ID と付随する短い説明"
         in prompt
@@ -1477,7 +1488,7 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
     )
     assert "ステージ済み・未ステージ・未追跡の変更を保つ" in prompt
     assert "退避・巻き戻し・ステージ・commit は行わず" in prompt
-    criteria = objective_sections(prompt)["completion criteria"]
+    criteria = objective["completion criteria"]
     assert "提案と実際の変更が区別" in criteria
     assert "編集したファイルと該当する項目 ID が元からの変更と区別" in criteria
     assert (
