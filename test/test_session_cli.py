@@ -28,6 +28,7 @@ from unittest.mock import Mock
 
 import pytest
 from _cli_support import (
+    detail_path,
     runner,
     seed_config,
     terminal_primary_report,
@@ -223,7 +224,7 @@ def test_session_fork_and_abandon_update_branch_state_and_reports(
     )
     assert run_git(root, "status", "--short").stdout.strip() == ""
     report = terminal_primary_report(result)
-    rendered_report = report.read_text(encoding="utf-8")
+    rendered_report = detail_path(report).read_text(encoding="utf-8")
     assert report.parent == root / ".cmoc" / "gu" / "report" / "session" / "fork"
     assert f'session_branch: "{session_branch}"' in rendered_report
     assert f'home_branch: "{home_branch}"' in rendered_report
@@ -250,7 +251,7 @@ def test_session_fork_and_abandon_update_branch_state_and_reports(
     assert f"- abandoned_branch: `{session_branch}`" in result.output
     assert "- session_state: `abandoned`" in result.output
     report = terminal_primary_report(result)
-    rendered_report = report.read_text(encoding="utf-8")
+    rendered_report = detail_path(report).read_text(encoding="utf-8")
     assert f'session_branch: "{session_branch}"' in rendered_report
     assert f'home_branch: "{home_branch}"' in rendered_report
     assert 'session_state_after: "abandoned"' in rendered_report
@@ -410,7 +411,9 @@ def test_session_fork_rolls_back_when_state_save_fails(
     assert "session fork の作成に失敗しました。" in result.stderr
     assert "session_branch_exists: False" in result.stderr
     assert "session_state_file_exists: False" in result.stderr
-    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    checks = report_section(
+        detail_path(terminal_primary_report(result)).read_text(), "検証範囲"
+    )
     assert "session の開始条件: 完了" in checks
 
 
@@ -510,7 +513,9 @@ def test_session_fork_does_not_overwrite_state_from_id_collision_race(
     assert result.exit_code != 0
     assert path.read_text() == original
     report = terminal_primary_report(result)
-    assert "session_state_after: null" in report.read_text(encoding="utf-8")
+    assert "session_state_after: null" in detail_path(report).read_text(
+        encoding="utf-8"
+    )
     assert (
         subprocess.run(
             ["git", "rev-parse", "--verify", session_branch],
@@ -693,7 +698,9 @@ def test_session_abandon_report_keeps_known_state_on_dirty_precondition(
 
     assert session_preprocess == [root]
     assert result.exit_code != 0
-    rendered_report = terminal_primary_report(result).read_text(encoding="utf-8")
+    rendered_report = detail_path(terminal_primary_report(result)).read_text(
+        encoding="utf-8"
+    )
     assert f'home_branch: "{home_branch}"' in rendered_report
     assert f'abandoned_branch_start_commit: "{session_commit}"' in rendered_report
     assert 'session_state_before: "active"' in rendered_report
@@ -891,7 +898,9 @@ def test_session_completion_rejects_missing_state_fields(
     assert "session state file が不正です。" in result.stderr
     assert "必須 field" in result.stderr
     assert current_branch(root) == session_branch
-    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    checks = report_section(
+        detail_path(terminal_primary_report(result)).read_text(), "検証範囲"
+    )
     target = "破棄" if command == "abandon" else "取り込み"
     assert f"session の{target}条件: 成立を確認できません" in checks
 
@@ -1120,7 +1129,7 @@ def test_session_join_rolls_back_unresolved_preparation(
     assert not moved.exists()
     assert not added.exists()
     assert pending_session_join(root, root) is None
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert 'merge_rollback: "completed"' in report
     assert agent_report in report
     assert "- conflict 解消用 agent call: `completed`" in report
@@ -1275,7 +1284,9 @@ def test_session_join_merges_conflict_and_incidental_changes(
     assert not deleted_target.exists()
     assert not delete_modify_target.exists()
     assert newline_target.read_text() == "resolved change\n"
-    rendered_report = terminal_primary_report(result).read_text(encoding="utf-8")
+    rendered_report = detail_path(terminal_primary_report(result)).read_text(
+        encoding="utf-8"
+    )
     assert f"- `{context_target}`" in rendered_report
     assert "- conflict 解消用 agent call: `completed`" in rendered_report
     assert "- 機械検査後の merge 確定: `confirmed`" in rendered_report
@@ -1442,7 +1453,7 @@ def test_session_fork_and_join_repair_linked_worktree_before_failure_and_complet
     state = json.loads(session_state_path(root, session_branch).read_text())
     assert state["session"]["state"] == "joined"
     report = terminal_primary_report(result)
-    rendered_report = report.read_text(encoding="utf-8")
+    rendered_report = detail_path(report).read_text(encoding="utf-8")
     assert f'session_branch: "{session_branch}"' in rendered_report
     assert f'home_branch: "{home_branch}"' in rendered_report
     assert 'session_state_after: "joined"' in rendered_report
@@ -1570,7 +1581,9 @@ def test_session_join_rejects_missing_home_branch_before_remote_guess(
     assert current_branch(root) == session_branch
     assert "session home branch が存在しません。" in result.stderr
     assert result.stdout == ""
-    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    checks = report_section(
+        detail_path(terminal_primary_report(result)).read_text(), "検証範囲"
+    )
     assert "session の取り込み条件: 成立を確認できません" in checks
     assert (
         run_git(
@@ -1602,7 +1615,9 @@ def test_session_join_handled_failure_is_written_to_stderr(
     assert "# 失敗: cmoc session join" in result.stderr
     assert "git 未コミット差分が存在します。" in result.stderr
     assert "Traceback" not in result.stderr
-    rendered_report = terminal_primary_report(result).read_text(encoding="utf-8")
+    rendered_report = detail_path(terminal_primary_report(result)).read_text(
+        encoding="utf-8"
+    )
     assert f'home_branch: "{home_branch}"' in rendered_report
     assert 'session_state_before: "active"' in rendered_report
 
@@ -1637,7 +1652,9 @@ def test_session_join_codex_failure_reports_unresolved_merge(
     assert run_git(root, "status", "--porcelain").stdout == ""
     assert "Codex CLI 呼び出しが失敗しました。" in result.stderr
     assert "stderr/stdout log を確認して原因を解消してください。" in result.stderr
-    rendered_report = terminal_primary_report(result).read_text(encoding="utf-8")
+    rendered_report = detail_path(terminal_primary_report(result)).read_text(
+        encoding="utf-8"
+    )
     assert f"- `{target}`" in rendered_report
     assert "- 機械検査後の merge 確定: `未確認`" in rendered_report
 
@@ -1713,7 +1730,7 @@ def test_session_join_resumes_post_join_after_partial_completion(
         for command in (["session", "join"], ["session", "fork"]):
             blocked = runner.invoke(app, command, catch_exceptions=False)
             assert blocked.exit_code == 1
-            report = terminal_primary_report(blocked).read_text()
+            report = detail_path(terminal_primary_report(blocked)).read_text()
             assert "pending.txt" in report
             for text in (blocked.output, report_section(report, "次の操作")):
                 assert "未確定差分" in text and "`cmoc session join`" not in text
@@ -1735,7 +1752,9 @@ def test_session_join_resumes_post_join_after_partial_completion(
 
     assert result.exit_code == 0, result.output
     assert session_preprocess == [root]
-    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    checks = report_section(
+        detail_path(terminal_primary_report(result)).read_text(), "検証範囲"
+    )
     assert "session の後処理の再開条件: 完了" in checks
     assert "session の取り込み条件" not in checks
     assert "準備済みの成果の一致を確認" in checks
@@ -1863,7 +1882,7 @@ def test_session_join_rechecks_new_problems_against_original_heads(
     )
     result = runner.invoke(app, ["session", "join"], catch_exceptions=False)
     assert len(calls) == count, result.output
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert all(f"修正 {i}" in report for i in range(1, count + 1))
     assert "duplicate [SPC-000001]" in report
     assert run_git(root, "status", "--porcelain").stdout == ""
@@ -1911,7 +1930,7 @@ def test_session_join_rejects_unconfirmed_import(
     for operation in ("join", "abandon"):
         result = runner.invoke(app, ["session", operation], catch_exceptions=False)
         assert result.exit_code == 1
-        report = terminal_primary_report(result).read_text()
+        report = detail_path(terminal_primary_report(result)).read_text()
         metadata = report_metadata(report)
         assert metadata["merge_status"] == "not_confirmed"
         assert "取り込みの成立を確認できません" in report_section(report, "検証範囲")
@@ -1950,7 +1969,10 @@ def test_session_join_keeps_unconfirmed_writes_and_blocks_retry_guidance(
         assert result.exit_code == 1 and "Codex CLI" in result.output
         assert "`cmoc session join`" not in result.output
         if status == "unresolved" and operation == "join":
-            assert "差分案の保存が未確認" in terminal_primary_report(result).read_text()
+            assert (
+                "差分案の保存が未確認"
+                in detail_path(terminal_primary_report(result)).read_text()
+            )
         assert run_git(root, "rev-parse", home).stdout.strip() == baseline
         assert (root / "spec/spec.md").read_text() == "pending\n"
         assert merge_conflict_module.unmerged_paths(root) == ["spec/spec.md"]
@@ -1965,7 +1987,7 @@ def test_session_join_keeps_unconfirmed_writes_and_blocks_retry_guidance(
     retry = runner.invoke(app, ["session", "join"], catch_exceptions=False)
     assert retry.exit_code == 1
     reason = "差分案" if status == "unresolved" else "帰属"
-    assert reason in terminal_primary_report(retry).read_text()
+    assert reason in detail_path(terminal_primary_report(retry)).read_text()
     assert (root / "spec/spec.md").read_text() == (
         "pending\n" if status == "unresolved" else "human change\n"
     )
@@ -1990,7 +2012,7 @@ def test_session_join_leaves_unowned_index_untouched(
     monkeypatch.setattr(session_join_module, "run_codex_exec", index_changed)
     result = runner.invoke(app, ["session", "join"], catch_exceptions=False)
     assert result.exit_code == 1
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "帰属を確認できません" in report and "external.txt" in report
     assert "Codex CLI" in result.output
     assert "`cmoc session join`" not in result.output
@@ -2032,7 +2054,7 @@ def test_session_join_preserves_partial_work_on_proposal_failure(
         assert extra.read_text() == "partial\n"
         assert run_git(root, "rev-parse", home).stdout == saved
         assert merge_conflict_module.unmerged_paths(root) == ["spec/spec.md"]
-        report = terminal_primary_report(result).read_text()
+        report = detail_path(terminal_primary_report(result)).read_text()
         assert "cannot save patch" in report and "result.txt" in report
         assert "退避" in report
         assert (
@@ -2101,7 +2123,7 @@ def test_session_join_modify_delete_without_markers(
     )
     result = runner.invoke(app, ["session", "join"], catch_exceptions=False)
     assert len(calls) == count, result.output
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "DU" in report and chosen in report
     assert run_git(root, "status", "--porcelain").stdout == ""
     if status == "resolved":

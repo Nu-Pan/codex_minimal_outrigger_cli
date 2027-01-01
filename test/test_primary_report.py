@@ -22,7 +22,7 @@ from unittest.mock import Mock
 
 import pytest
 import typer
-from _cli_support import terminal_primary_report
+from _cli_support import detail_path, terminal_primary_report
 from _report_support import (
     assert_report_layout,
     original_report_input,
@@ -225,7 +225,7 @@ def test_formatted_primary_report_is_opened_once_before_terminal_event(
         logger = runtime_cli.current_subcommand_logger()
         assert logger is not None
         assert path.is_file()
-        rendered = path.read_text(encoding="utf-8")
+        rendered = detail_path(path).read_text(encoding="utf-8")
         assert_report_layout(rendered)
         assert "# cmoc doctor report" in rendered
         assert '"message": "first\nsecond"' in rendered
@@ -506,7 +506,7 @@ def test_early_error_saves_command_specific_primary_report(
     assert report_path.parent == (root / ".cmoc" / "gu" / "report" / report_directory)
     assert report_path.is_file()
     assert captured.err.count(str(report_path)) == 1
-    rendered = report_path.read_text(encoding="utf-8")
+    rendered = detail_path(report_path).read_text(encoding="utf-8")
     assert_report_layout(rendered)
     assert "検証範囲を特定できません" in report_section(rendered, "検証範囲")
     information = report_section(rendered, "実行情報")
@@ -575,7 +575,7 @@ def test_user_interruption_saves_feedback_invocation_summary(
 
     captured = capsys.readouterr()
     report_path = terminal_primary_report(captured.out)
-    rendered = report_path.read_text(encoding="utf-8")
+    rendered = detail_path(report_path).read_text(encoding="utf-8")
     assert "# 中断完了: cmoc feedback report" in captured.out
     assert 'terminal_classification: "user_interruption"' in rendered
     assert "feedback publication または active state ではありません" in rendered
@@ -641,9 +641,11 @@ def test_primary_report_keeps_outputs_observations_and_artifact_paths(
             payload=observation,
         )
         if supplied_report:
-            saved = logger.path.with_suffix(".md")
+            saved = root / ".cmoc/gu/report/detail" / (logger.execution_id + ".md")
+            saved.parent.mkdir(parents=True)
             saved.write_text(
-                render_report_document(
+                primary_report_module.prepare_detail(
+                    saved,
                     "Workload report",
                     {"command": "cmoc doctor", "execution_id": logger.execution_id},
                     ReportSummary("完了"),
@@ -657,7 +659,7 @@ def test_primary_report_keeps_outputs_observations_and_artifact_paths(
 
     runtime_cli.run_cli_subcommand(body, command_name="doctor", doctor_preprocess=False)
     captured = capsys.readouterr()
-    report = terminal_primary_report(captured.out).read_text()
+    report = detail_path(terminal_primary_report(captured.out)).read_text()
     for output, call_log, content in artifacts:
         assert content in report
         assert f"出力: ``{output.resolve()}``" in report
@@ -679,8 +681,9 @@ def test_saved_individual_report_uses_final_result_and_late_notices(
 
     def body():
         logger = runtime_cli.current_subcommand_logger()
-        path = root / "individual.md"
-        content = primary_report_module.prepare_primary_report(
+        path = root / ".cmoc/gu/report/detail" / (logger.execution_id + ".md")
+        path.parent.mkdir(parents=True)
+        content = primary_report_module.prepare_detail(
             path,
             "cmoc run join report",
             {
@@ -714,7 +717,7 @@ def test_saved_individual_report_uses_final_result_and_late_notices(
         runtime_cli.run_cli_subcommand(
             body, command_name="run join", doctor_preprocess=False
         )
-    report = terminal_primary_report(capsys.readouterr().err).read_text()
+    report = detail_path(terminal_primary_report(capsys.readouterr().err)).read_text()
     assert_report_layout(report)
     assert "失敗" in report_section(report, "実行結果")
     assert "merge は確定済み" in report_section(report, "実行結果")
@@ -888,7 +891,7 @@ def test_refactor_fallback_records_user_interruption_reason(
 
     captured = capsys.readouterr()
     report_path = terminal_primary_report(captured.out)
-    information = report_metadata(report_path.read_text(encoding="utf-8"))
+    information = report_metadata(detail_path(report_path).read_text(encoding="utf-8"))
     assert information["terminal_classification"] == "user_interruption"
     assert information["completion_reason"] == "user_interruption"
 
@@ -1009,3 +1012,117 @@ def test_invalid_report_save_becomes_internal_failure_without_path_display(
     assert finished["failure"]["classification"] == "internal_failure"
     assert finished["failure"]["target_path"] == str(unsaved_path.absolute())
     assert finished["terminal_result"]["primary_report_path"] is None
+
+
+@pytest.mark.parametrize("failure", ["detail", "doctor", "completion"])
+def test_required_report_failure_preserves_original_outcome(
+    primary_report_directory,
+    monkeypatch,
+    capsys,
+    failure,
+):
+    """ファイルの保存失敗と最後の完了記録の失敗を、確認未完了と区別する。"""
+    opened = []
+    reviews = []
+    monkeypatch.setattr(runtime_cli, "open_primary_report_in_editor", opened.append)
+    write = primary_report_module.write_reserved_primary_report
+    review = primary_report_module.add_primary_report_review
+
+    def fail_save(path, content):
+        if path.parent.name == failure:
+            raise PermissionError(13, "permission denied", str(path))
+        write(path, content)
+
+    def observe_review(repo, detail, logger, state):
+        reviews.append(detail)
+        return review(repo, detail, logger, state)
+
+    monkeypatch.setattr(
+        primary_report_module, "write_reserved_primary_report", fail_save
+    )
+    monkeypatch.setattr(
+        primary_report_module, "add_primary_report_review", observe_review
+    )
+
+    def fail_completion():
+        raise PermissionError(13, "permission denied")
+
+    def body():
+        if failure == "completion":
+            primary_report_module.set_primary_report_completion_handler(fail_completion)
+        return TerminalResult()
+
+    with pytest.raises(typer.Exit) as exc:
+        runtime_cli.run_cli_subcommand(
+            body, command_name="doctor", doctor_preprocess=False
+        )
+    assert exc.value.exit_code == 1
+    output = capsys.readouterr().err
+    assert "失敗" in output and "permission denied" in output
+    assert len(reviews) == (0 if failure == "detail" else 1)
+    if failure == "doctor":
+        assert opened == [] and "primary report (" not in output
+        assert str(primary_report_directory / ".cmoc/gu/report/doctor") not in output
+    else:
+        primary = terminal_primary_report(output)
+        assert opened == [primary] and output.count(str(primary)) == 1
+        assert "本命処理の結果 natural_completion" in primary.read_text()
+        assert "失敗" in primary.read_text()
+        if failure == "detail":
+            assert (
+                str(primary.parent.parent / "detail")
+                not in output + primary.read_text()
+            )
+    if reviews:
+        detail = reviews[0].read_text()
+        assert "本命処理の結果 natural_completion" in detail
+        assert "終了結果 error" in detail and "permission denied" in detail
+
+
+@pytest.mark.parametrize(
+    "condition", ["action", "unknown", "error", "user_interruption"]
+)
+def test_doctor_does_not_skip_an_uncertain_or_actionable_report(
+    primary_report_directory,
+    monkeypatch,
+    capsys,
+    condition,
+):
+    """変更なし・重要事項なしでも、次操作あり、未確定、中断、失敗を除外する。"""
+    opened = []
+    monkeypatch.setattr(runtime_cli, "open_primary_report_in_editor", opened.append)
+
+    def body():
+        primary_report_module.update_primary_report_fields(
+            common_environment="成功",
+            management_validation="成功",
+            config_validation="成功",
+            management_commit="差分なし",
+            doctor_repairs=None if condition == "unknown" else [],
+        )
+        if condition == "error":
+            raise CmocError("処理失敗", ["状態を確認してください。"], "")
+        if condition == "user_interruption":
+            runtime_cli.mark_current_subcommand_interrupted()
+        return TerminalResult(
+            next_actions=("状態を確認してください。",) if condition == "action" else ()
+        )
+
+    def invoke():
+        runtime_cli.run_cli_subcommand(
+            body, command_name="doctor", doctor_preprocess=False
+        )
+
+    if condition == "error":
+        with pytest.raises(typer.Exit):
+            invoke()
+    else:
+        invoke()
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    primary = terminal_primary_report(output)
+    assert opened == [primary] and detail_path(primary).is_file()
+    action = (
+        "状態を確認してください。" if condition in ("action", "error") else "操作不要"
+    )
+    assert action in output and action in primary.read_text()

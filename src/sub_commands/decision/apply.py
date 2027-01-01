@@ -212,10 +212,12 @@ def _cmoc_decision_apply_body() -> TerminalResult:
                 stage.update(commit=committed, changed_paths=paths, confirmed=True)
                 stage = None
                 require_clean_worktree(worktree)
-        changed_paths = flattened_change_paths(
-            tree_changes(worktree, context.run_fork_commit)
+        changes = tree_changes(worktree, context.run_fork_commit)
+        changed_paths = flattened_change_paths(changes)
+        update_primary_report_fields(
+            changed_paths=changed_paths,
+            net_paths=sorted({path for change in changes for path in change.paths}),
         )
-        update_primary_report_fields(changed_paths=changed_paths)
     except BaseException as exc:
         if stage is not None:
             if stage["status"] == "started":
@@ -369,6 +371,7 @@ def _record_error(
                     )
                 if head_commit(context.run_worktree) == agent_head:
                     rollback_work_unit(context.run_worktree)
+                    update_primary_report_fields(unconfirmed_work_rolled_back=True)
             except BaseException as cleanup_error:
                 cleanup_errors.append(f"rollback failed: {cleanup_error!r}")
     state_updated = False
@@ -387,9 +390,12 @@ def _record_error(
     # 最終 git inspection が失敗しても error report を保存できるようにする。
     # 根拠: {{work-root}}/spec/app_spec/sub_command/decision_apply.md。
     try:
-        changed_paths: list[str] | None = flattened_change_paths(
-            tree_changes(context.run_worktree, context.run_fork_commit)
-        )
+        changes = tree_changes(context.run_worktree, context.run_fork_commit)
+        changed_paths: list[str] | None = flattened_change_paths(changes)
+        if agent_head is None or head_commit(context.run_worktree) == agent_head:
+            update_primary_report_fields(
+                net_paths=sorted({path for change in changes for path in change.paths})
+            )
     except BaseException as change_error:
         cleanup_errors.append(f"change inspection failed: {change_error!r}")
         # 検査失敗は空差分ではなく、report に未確定として記録する。

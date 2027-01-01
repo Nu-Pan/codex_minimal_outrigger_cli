@@ -217,7 +217,7 @@ def _tracked_data_dir(root: Path) -> Path:
 WORK_DIRECTORIES = ("decision", "reference", "spec")
 
 
-def ensure_work_directories(root: Path, *, create_missing: bool = True) -> None:
+def ensure_work_directories(root: Path, *, create_missing: bool = True) -> list[str]:
     """処理対象 work-root の固定配置先を補完・検証する。
 
     Args:
@@ -226,6 +226,7 @@ def ensure_work_directories(root: Path, *, create_missing: bool = True) -> None:
     """
     # {{cmoc-root}}/spec/app_spec/doctor_preprocess.md の
     # 「作業用配置先の存在保証」
+    created = []
     for relative in WORK_DIRECTORIES:
         path = root / relative
         try:
@@ -236,6 +237,7 @@ def ensure_work_directories(root: Path, *, create_missing: bool = True) -> None:
                 if not create_missing:
                     raise
                 path.mkdir(parents=True, exist_ok=True)
+                created.append(str(path))
                 mode = path.lstat().st_mode
             if not stat.S_ISDIR(mode):
                 raise NotADirectoryError(f"not a directory: {path}")
@@ -248,6 +250,7 @@ def ensure_work_directories(root: Path, *, create_missing: bool = True) -> None:
                 ],
                 f"work-root: {root}\npath: {path}\nreason: {exc}",
             ) from exc
+    return created
 
 
 @contextmanager

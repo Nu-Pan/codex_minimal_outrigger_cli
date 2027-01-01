@@ -150,13 +150,13 @@ workload または join の停止失敗後は、書き込み得る process の�
 #### [SPC-000353] 後処理
 
 1. active workload が定める join 後 hook を実行する。apply の比較始点は、apply の join 後の処理 [SPC-000320] に従う。
-2. workload 固有の取り込み後処理を完了する。feedback の自然完了では join 後検査・publication・入力と work artifact の cleanup、中断後または明示 join では publication 未実施の記録を行う。
-3. 準備、取り込み、hook、および workload 固有処理の結果と、run identity を含む report を保存する。その後 `run.state=ready` とし、active run 情報を初期化する。
-4. 使用済み branch と worktree の削除 [SPC-000357] に従い隔離資源を回収する。state 更新と cleanup の実際の結果を同じ invocation の primary report の機械生成版に反映する。その後、重要事項の確認用呼び出し [SPC-000104] に従って確認結果と確認自身の記録を加え、primary report を保存してから terminal result を確定する。report に後続処理の成功を先取りして記載しない。
+2. workload 固有の取り込み後処理を完了する。feedback の自然完了経路では join 後検査に応じ、公開 [SPC-000396] と入力・work artifact の cleanup、または公開を保留した再確認待ちの終了記録 [SPC-000243] を行う。中断後または明示 join では publication 未実施を記録する。
+3. 準備、取り込み、hook、および workload 固有処理の結果と run identity を今回の詳細記録に中間保存する。その後 `run.state=ready` とし、active run 情報を初期化する。
+4. 使用済み branch と worktree の削除 [SPC-000357] に従い隔離資源を回収する。state 更新と cleanup の実際の結果を同じ詳細記録に加えてから、要約・確認の呼び出し [SPC-000104] と報告の保存を経て terminal result を確定する。後続処理の成功を先取りして記載しない。
 
 refactor state の同期保証は、取り込み成立時の tree に対するものとする。その後の人間編集への追従は次の通常同期で行い、この後処理や取り込み済みの復旧では再同期しない。
 
-自然完了した feedback の publication artifact は immutable のまま保ち、最外側の実行結果は起動ごとの invocation report [SPC-000409] に保存する。
+feedback の公開済みの案件一覧は immutable のまま保ち、最外側の実行結果は起動ごとの invocation report [SPC-000409] に保存する。
 
 ### [SPC-000354] 競合解消
 
@@ -199,7 +199,7 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 - `run.state` が `ready` である。
 - 残存資源の帰属 [SPC-000290] を確認でき、旧版の保存物の保護 [SPC-000291] を満たす。
 - 取り込み成立を確認でき、記録された準備完了 run HEAD が `{{cmoc-session-branch}}` から到達可能である。残存する run branch・worktree はその成果を指し、新しい未確定差分を持たない。
-- 必要な後処理の結果と report が保存済みであり、隔離資源を削除しても取り込みと未完了処理を判別できる復旧情報が保持される。
+- 後処理の結果の中間保存 [SPC-000353] が済み、隔離資源を削除しても取り込みと未完了処理を判別できる復旧情報が保持される。
 
 確認に失敗した場合は削除せず、warning として report する。取り込みの成否や変更の帰属が不明なら共通の停止条件 [SPC-000258] を適用する。cleanup の保留と、削除操作自体の失敗を区別し、後者は run の join 失敗と復旧 [SPC-000355] に従う。`ready` であることだけで、資源削除まで完了したとは表示しない。
 
@@ -223,12 +223,12 @@ join の事前検査で停止した場合は、取り込みを開始せず、既
 
 ### [SPC-000361] 破棄と cleanup
 
-- session branch、その commit、session home branch、保存済み report、session state file 自体を破棄してはいけない。
+- session branch、その commit、session home branch、保存済みの報告と詳細記録、session state file 自体を破棄してはいけない。
 - `run.state` が `running` の場合は対象を照合して対応する process を停止し、停止を確認してから cleanup する [SPC-000506]。停止失敗後の run も、`error` であることを理由に停止確認を省略しない。refactor 固有の停止確認は、エラー処理 [SPC-000447] に従う。
 - 停止確認後、破棄に入る前に、対象が同じ run で未取り込みのままであること [DEC-000042] と破棄の事前条件 [SPC-000360] を再確認する。途中で自動 join に移った場合は破棄しない。
 - 削除対象の外から、対象を再確認して run worktree、run branch の順で取り除く。未 merge の成果や対象 run の未確定差分は破棄してよい。旧版の保存物の保護 [SPC-000291] で削除を保留した場合は cleanup 未完了として扱う。
 - cleanup 後に `run.state` を `ready` にして active run 情報を初期化する。
-- 破棄作業そのものに agent call を使わない。primary report の重要事項確認 [SPC-000104] は共通規則に従う。
+- 破棄作業そのものに agent call を使わない。報告のための要約・確認 [SPC-000104] は共通規則に従う。
 - 対象 run の資源がすでに削除済みと確認できた場合は warning を記録し、再作成せずに残りの cleanup を進めてよい。帰属を確認できない資源は削除しない [SPC-000290]。cleanup または `ready` への初期化に失敗したらエラー終了し、復旧に必要な記録を残す。
 
 active workload が `feedback_report` の場合は、abandon する commit に依存する `fixed` result を publication 可能な state から除外する。raw observation と直前の current pointer を保持し、破棄済み修正を適用済みとして扱ってはならない。
@@ -239,11 +239,11 @@ active workload が `feedback_report` の場合は、abandon する commit に�
 
 ### [SPC-000363] 共通内容
 
-workload、明示 join、および abandon の report から、run kind、branch、worktree、fork commit、実行前後の state、warning、および cleanup 結果を判別可能にする。同じ commit の記載をまとめても、apply の各段階で比較した始点・終点と分岐元の対応 [SPC-000319] を保つ。
+workload、明示 join、および abandon の詳細記録から、run kind、branch、worktree、fork commit、実行前後の state、warning、および cleanup 結果を判別可能にする。同じ commit の記載をまとめても、apply の各段階で比較した始点・終点と分岐元の対応 [SPC-000319] を保つ。
 
 ### [SPC-000364] join の共通記録
 
-自動 join を含む workload と明示 join の primary report は、次を判別可能にする。
+自動 join を含む workload と明示 join の primary report では、session への取り込みの成否、残る後処理と次の操作を優先する。復旧時は元の取り込みと今回進めた後処理を区別する。根拠として、詳細記録には次を残す。
 
 - 事前条件の検査結果、統合前 run HEAD、基準 session HEAD、準備完了 run HEAD、および差分検査の範囲と結果。
 - 差分検査 [SPC-000349] で見つかった想定外差分の箇所と理由、session → run の統合、競合解消 call、機械検査、run 側の refactor state 同期と commit の結果。
@@ -258,7 +258,7 @@ workload、明示 join、および abandon の report から、run kind、branch
 
 ### [SPC-000365] workload の report
 
-workload の report の実行情報には、少なくとも次の項目を含める。
+workload の詳細記録の実行情報には、少なくとも次の項目を含める。
 
 - workload：`run_kind`
 - branch：`session_branch`、`run_branch`
@@ -268,9 +268,7 @@ workload の report の実行情報には、少なくとも次の項目を含め
 
 確定できない項目は `null` とし、存在しない branch、commit、worktree、または state を作ってはならない。変更 path と完了理由も含める。保存先と workload 固有項目は、workload 固有仕様で定める。
 
-最外側の invocation の primary report は、上記に加えて join の共通記録 [SPC-000364] を含む。
-
-重要事項の確認入力は、これらを掲載した機械生成版とする。run の取り込みと後処理 [SPC-000350] の state 初期化前の保存 report を最終版とみなしたり、内部 join で確認用 call を追加したりしない。失敗経路では、その時点で確定できた結果と未完了処理を含める。
+最外側の実行の報告には join の共通記録 [SPC-000364] を適用する。失敗経路でも、その時点で確定できた結果と未完了処理を含める。run の取り込みと後処理 [SPC-000350] で state 初期化前に中間保存した内容だけで詳細記録を固定したり、内部 join で確認用 call を追加したりしない。
 
 自動 join は親の実行 ID と command を引き継ぐ内部処理とし、独立した primary report、terminal result、完了時のエディタ表示、または完了通知を追加しない。正常終了後の追加の手動 join は案内しない。
 
@@ -278,7 +276,7 @@ feedback の publication または cleanup の再開では、再開時の報告�
 
 ### [SPC-000366] join と abandon の report
 
-明示 join と abandon は、`natural_completion` と `error` のすべての終了経路で report を保存する。共通事前条件に違反して開始できなかった場合も対象とする。両 report の実行情報には、少なくとも次の項目を含める。
+明示 join と abandon は、共通事前条件に違反して開始できなかった場合も含め、`natural_completion` と `error` のすべての終了経路で primary report と詳細記録を保存する。両コマンドの詳細記録の実行情報には、少なくとも次の項目を含める。
 
 - 実行情報：command、生成日時、repo root、terminal result の共通分類、終了コード
 - workload：`run_kind`
@@ -286,9 +284,9 @@ feedback の publication または cleanup の再開では、再開時の報告�
 - fork commit と worktree：`run_fork_commit`、`run_worktree`
 - 実行前後の state：`state_before`、`state_after`
 
-join report には join の共通記録 [SPC-000364] を含める。確定できない項目は `null` とする。
+join の報告は join の共通記録 [SPC-000364] に従う。abandon の primary report では、破棄した run の成果と資源、残った作業先・成果・資源を示す。詳細記録で確定できない項目は `null` とする。
 
-| report | 保存先と役割 | 詳細結果に含める内容 |
+| report | 保存先と役割 | 詳細記録に含める内容 |
 |---|---|---|
 | join report | `{{repo-root}}/.cmoc/gu/report/run/join/{{execution-id}}.md` に保存し、`cmoc run join` の primary report とする。 | join の共通記録、事前条件違反、エラー、および関連ログ。 |
 | abandon report | `{{repo-root}}/.cmoc/gu/report/run/abandon/{{execution-id}}.md` に保存し、`cmoc run abandon` の primary report とする。 | 停止した process、破棄対象、state 遷移、cleanup、残存資源、エラー、および関連ログ。 |

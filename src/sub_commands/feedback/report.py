@@ -84,7 +84,8 @@ from commons.runtime_logging import current_execution_id, current_subcommand_log
 from commons.runtime_paths import reports_dir
 from commons.runtime_primary_report import (
     current_primary_report_fields,
-    prepare_primary_report,
+    prepare_detail,
+    prepared_detail_path,
     rewrite_primary_report,
     update_primary_report_fields,
     write_reserved_primary_report,
@@ -137,12 +138,12 @@ def save_feedback_invocation_report(
     *,
     publication_report: Path | None = None,
 ) -> Path:
-    """publication を変更せず、今回の run 終了結果を primary report に保存する。"""
+    """publication を変更せず、今回の run 終了結果を詳細記録に保存する。"""
     # 保存先は今回の execution ID に固定し、recovery 元の入力を付け替えない。
     logger = current_subcommand_logger()
     if logger is None:
         raise RuntimeError("feedback invocation logger is unavailable")
-    path = reports_dir(repo, "feedback/invocation") / f"{current_execution_id(repo)}.md"
+    path = reports_dir(repo, "detail") / f"{current_execution_id(repo)}.md"
     fields = {
         "command": "cmoc feedback report",
         "execution_id": logger.execution_id,
@@ -156,7 +157,6 @@ def save_feedback_invocation_report(
     }
     if result.result is not None:
         fields["result"] = result.result
-    body = feedback_invocation_lines(classification, result, logger, fields)
     if publication_report is not None:
         # publication の generation と一覧を使い、現時点の未確定 candidate は載せない。
         state = load_active_state(repo)
@@ -164,6 +164,7 @@ def save_feedback_invocation_report(
             publication_established=True,
             publication_report=str(publication_report),
             published_generation=state.current,
+            current_cases=state.issues,
         )
         if fields["current_pointer_update_status"] != "completed":
             # recovery は今回 pointer を切り替えず、元の publication の成立を確認する。
@@ -180,15 +181,6 @@ def save_feedback_invocation_report(
                 ),
                 current_pointer_update_status="previously_completed",
             )
-        body.extend(
-            [
-                "## Publication",
-                f"- publication report: `{publication_report}`",
-                "- この一覧は publication が確定した generation の時点を示します。",
-                "",
-                render_current_cases(state.issues),
-            ]
-        )
         summary = feedback_report_summary(
             state.issues,
             terminal_outcome(classification),
@@ -221,18 +213,21 @@ def save_feedback_invocation_report(
             summary,
             outcome="取り込み後の終了処理は未完了です。state 初期化と cleanup の結果を確認してください。",
         )
-    content = prepare_primary_report(
+    body = feedback_invocation_lines(classification, result, logger, fields)
+    existing = prepared_detail_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if existing != path:
+        path.open("x").close()
+    content = prepare_detail(
         path,
         "cmoc feedback report invocation report",
         fields,
         summary,
         markdown_sections(body),
     )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
+    if existing == path:
         rewrite_primary_report(path, content)
     else:
-        path.open("x").close()
         write_reserved_primary_report(path, content)
     return path.resolve()
 

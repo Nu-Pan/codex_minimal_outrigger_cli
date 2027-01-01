@@ -50,6 +50,7 @@ def _cmoc_session_abandon_body() -> TerminalResult:
         branch = current_branch(work)
         update_primary_report_fields(
             session_branch=branch,
+            current_branch=branch,
             session_state_before=None,
             session_state_after=None,
         )
@@ -96,7 +97,9 @@ def _cmoc_session_abandon_body() -> TerminalResult:
             run_git(["switch", "--no-guess", home], work)
             state.session.state = "abandoned"
             write_state(path, state)
-            update_primary_report_fields(session_state_after="abandoned")
+            update_primary_report_fields(
+                session_state_after="abandoned", current_branch=home
+            )
             # {{work-root}}/spec/app_spec/sub_command/session_abandon.md
             # home branch を保持したまま session branch だけを削除する必要がある。
             delete_result = delete_branch(repo, branch, force=True)
@@ -143,6 +146,9 @@ def _cmoc_session_abandon_body() -> TerminalResult:
             ]
             update_primary_report_fields(
                 session_state_after="active" if state_rollback_completed else None,
+                current_branch=current_branch(work),
+                session_branch_exists=branch_exists(repo, branch),
+                state_file_exists=path.is_file(),
                 rollback_status="failed" if rollback_errors else "completed",
             )
             raise CmocError(

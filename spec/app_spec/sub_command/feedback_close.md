@@ -1,6 +1,6 @@
 # [SPC-000368] `cmoc feedback close`
 
-人間が外部で解決を確認した `inconclusive` 案件を、理由を伴う宣言によって終了する [DEC-000040]。close の本処理では agent を呼ばず、外部解決の妥当性を再判定しない。primary report の重要事項確認は、`feedback close` の報告と終了結果 [SPC-000375] に従う資料の確認であり、close の判定には関与しない。
+人間が外部で解決を確認した `inconclusive` 案件を、理由を伴う宣言によって終了する [DEC-000040]。close の本処理では agent を呼ばず、外部解決の妥当性を再判定しない。実行報告 [SPC-000375] のための要約と確認は、案件の判定や終了処理には関与しない。
 
 用語と agent の結果分類は、feedback の用語と結果分類 [SPC-000199]、保存と状態遷移は、案件 ID と状態遷移 [SPC-000232]、最新状態の一括公開 [SPC-000246] を正本とする。
 
@@ -61,7 +61,7 @@ close 後の一覧の表示は、現在の案件一覧 [SPC-000405] に従う。
 
 ## [SPC-000374] 保存失敗と recovery
 
-確定点前後の保持、atomicity、および再適用防止は、最新状態の一括公開 [SPC-000246] に従う。保存に失敗した invocation はエラー終了し、確定済みの内容と未完了処理を report・log に示す。
+確定点前後の保持、atomicity、および再適用防止は、最新状態の一括公開 [SPC-000246] に従う。保存に失敗した invocation はエラー終了し、確定済みの内容と未完了処理を今回の実行報告とログに示す。
 
 未 publication の作業記録がある場合は、同じ案件 ID と固定済みの理由による close の再実行でだけ recovery する。base、対象 record、および保存済み artifact を検証できれば、同じ generation・history・report target を再利用する。理由や対象が異なる操作とは競合として扱い、黙って置換しない。
 
@@ -71,31 +71,23 @@ publication 済みで cleanup などが未完了の場合は、同じ案件 ID �
 
 ## [SPC-000375] primary report と終了結果
 
-実行 ID、本節の各 report の共通表示契約、および terminal result の共通規則は、実行 ID の開始表示 [SPC-000089]、primary report の共通規則 [SPC-000095]、terminal result の共通規則 [SPC-000111] に従う。エラーの分類と report 保存自体の失敗は、エラー処理の共通規則 [SPC-000188] に従う。
+実行 ID の開始表示 [SPC-000089]、primary report と詳細記録 [SPC-000095]、terminal result の共通規則 [SPC-000111] に従う。報告自体の保存失敗を含むエラーには、エラー処理の共通規則 [SPC-000188] を適用する。
 
-close report は次へ保存する。publication する report の掲載時点と、保存後に確定する処理結果の記録先は、公開用の報告と終了時の記録 [SPC-000404] に従う。
+close report は、更新後の案件一覧を載せる publication report [SPC-000404] として、最初に固定した実行 ID で次へ保存する。
 
 ```text
 {{repo-root}}/.cmoc/gu/report/feedback/close/{{execution-id}}.md
 ```
 
-新しい close の publication target には、最初に固定した実行 ID を使用する。自由記述入力として、案件終了の確定と最新状態 [SPC-000373] で固定した人間の理由を掲載する。実行情報には対象案件 ID と issue ID、元の判定、理由とともに固定した日時、更新前後の generation、および history への参照を含め、詳細結果には更新後の現在の案件一覧を含める。close による更新であり、他の案件の再確認を行っていないことを判別可能にする。
+案件終了の確定と最新状態 [SPC-000373] で固定した人間の理由の原文、日時、対象案件 ID と issue ID、元の判定、更新前後の generation、history への参照を残す。close による更新であり、他の案件の再確認を行っていないことを示す。
 
-正常に完了した新規 close では、その publication 済み report を primary report とする。確定済み close の再実行で recovery が不要な場合は、今回の実行 ID で `already_closed` の report を作り、元の close と現在の state を参照する。自由記述入力には今回の理由を掲載し、保存済みの元の理由と区別する。この report を current pointer の参照先にしない。
+復旧 [SPC-000374] では、未保存なら固定済み target へ同じ入力で保存し、保存済みなら path と hash を検証して再利用する。公開済みの一覧、理由、掲載時点を変えない。確定済み close の再実行だけなら新しい一覧を作らない。
 
-primary report を兼ねる publication report は、初回の durable 保存前に、その掲載時点の機械生成版の全文を対象とする確認工程を行い、確認状態・結果と確認自身の実行記録を組み込む。確認には重要事項の確認用呼び出し [SPC-000104] を適用し、終了結果への影響と必要な保存・終了処理の失敗との区別は、確認結果と終了結果の分離 [SPC-000110] に従う。current pointer 切替や cleanup の前であることを維持し、それらを完了済みとは記載しない。確認用 agent に、人間の外部解決宣言や直前の issue 判定を再検証させない。
+新規 close、`already_closed`、復旧、事前条件違反を含むエラーのすべてで、今回の実行 ID による invocation report を primary report として、feedback の配置 [SPC-000226] に従って保存する。
 
-recovery では元の publication report を書き換えず、未保存なら固定済み target へ上記の初回保存手順で保存し、保存済みなら path と hash を検証して再利用する。保存済み report は、冒頭の要約、重要事項の確認結果と確認自身の記録、元の指示も含めて固定済みの理由と掲載時点を維持し、今回の入力や結果に置き換えない。保存済みの確認が未完了でも再確認 call を開始せず、確認結果の追記・差し替え・report の上書きを行わない。正常に recovery を完了した場合は、その report の保存確認を primary report の要件を満たすものとする。再開した実行には新しい実行 ID を付与し、今回の入力・作業・終端結果と共通掲載内容をその実行のサブコマンドログに残して、元の実行・report・close との対応を示す。
-
-エラー時は、今回の実行 ID を使った次の invocation report を primary report とする。
-
-```text
-{{repo-root}}/.cmoc/gu/report/feedback/invocation/{{execution-id}}.md
-```
-
-事前条件違反で本処理を開始しなかった場合も対象とする。確認できた入力と state、理由、publication の成立有無、未実行・未完了の処理、次の操作、および関連ログを記載し、確定できない値や成功した操作を作らない。
-
-今回の `already_closed` report とエラー時の invocation report は、新規 primary report として共通の重要事項確認を行う。確認の取消を受理済みの場合の扱いは、重要事項確認の停止・失敗と保存 [SPC-000109] に従う。保存済み publication report の再利用と、この別の report の生成を混同しない。
+- primary report には、対象案件の概要と今回閉じたか・すでに閉じていたか・閉じられなかったかを示す。現在残る案件の概要を人間の対応待ちと判定不能に分け、残件がなければその旨を示す。状態を確認できなければ不明とし、未公開の一覧で補わない。
+- 詳細記録には今回の案件 ID と `--reason` の確定原文、確認できた元の close と固定済みの理由、対象の判定と state、公開の成立有無、一覧・履歴への参照と残件の根拠、cleanup の実績、失敗理由と関連ログを残す。今回の入力と保存済みの理由を混同しない。
+- 復旧時も元の実行 ID と今回の実行 ID の対応を詳細記録とログに残し、以前の確定分、今回完了した処理、残る処理と次の操作を区別して報告する。一覧の再利用で今回の報告や要約・確認 [SPC-000104] を省かない。確認の取消・失敗 [SPC-000109] と終了結果への影響 [SPC-000110] は共通規則に従う。
 
 | 終端結果 | 共通分類 | 終了コード |
 |---|---|---|

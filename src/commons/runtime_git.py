@@ -862,7 +862,7 @@ def _validate_ignore_path(path: Path, description: str) -> None:
     _reject_non_file_path(path, description)
 
 
-def ensure_cmoc_ignored(root: Path) -> None:
+def ensure_cmoc_ignored(root: Path) -> bool:
     """.gitignore と index を更新できる場面で .cmoc/gu を追跡対象外にする。"""
     # 更新・Git 実行の前に全 source を検証し、内容と index の修復を先に済ませる。
     _validate_git_ignore_sources(root, (root / CMOC_IGNORE_PROBE,), strict_local=True)
@@ -870,6 +870,7 @@ def ensure_cmoc_ignored(root: Path) -> None:
     gitignore = root / ".gitignore"
     content = gitignore.read_text() if gitignore.exists() else ""
     updated_content = with_cmoc_ignore_pattern(content)
+    repaired = bool(tracked) or updated_content != content
     if updated_content != content:
         gitignore.write_text(updated_content)
 
@@ -886,6 +887,7 @@ def ensure_cmoc_ignored(root: Path) -> None:
             [".gitignore と git index の状態を確認してください。"],
             f"tracked:\n{tracked}\ncheck-ignore returncode: {ignored_returncode}",
         )
+    return repaired
 
 
 @reuse_git_path_queries()

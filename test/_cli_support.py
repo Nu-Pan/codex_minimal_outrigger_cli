@@ -52,3 +52,14 @@ def terminal_primary_report(result: Result | str) -> Path:
         if line.startswith(prefix) and "): `" in line and line.endswith("`"):
             return Path(line.split("): `", 1)[1][:-1])
     raise AssertionError(f"primary report is missing from terminal result:\n{output}")
+
+
+def detail_path(primary: Path) -> Path:
+    """端末で案内した今回の報告に、同じ実行の詳細記録が示されていることを確認する。"""
+    root = next(path for path in primary.parents if path.name == "report")
+    detail = root / "detail" / primary.name
+    text = primary.read_text()
+    assert str(detail) in text and primary != detail
+    assert "## 実行記録" not in text and "## 元の指示" not in text
+    assert detail.is_file()
+    return detail

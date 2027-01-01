@@ -49,7 +49,7 @@
 
 実行 ID と primary report の共通表示契約は、実行 ID の開始表示 [SPC-000089]、primary report の共通規則 [SPC-000095] に従う。
 
-- `natural_completion` と `error` のすべての終了経路で、session fork 実行要約を primary report として保存する。doctor preprocess または事前条件で終了した場合も対象とする。
-- report は `{{repo-root}}/.cmoc/gu/report/session/fork/{{execution-id}}.md` に保存する。
-- 実行情報には、command、生成日時、repo root、terminal result の共通分類、終了コード、session ID、home branch、session branch、session fork commit、および session state の実行前後の値を含める。確定できなかった値は `null` とする。
+- doctor preprocess や事前条件での停止を含め、primary report には session 開始の成否、分岐元と実際の作業先、失敗時に残った資源と対処を示す。
+- primary report は `{{repo-root}}/.cmoc/gu/report/session/fork/{{execution-id}}.md` に保存する。
+- 詳細記録の実行情報には、command、生成日時、repo root、terminal result の共通分類、終了コード、session ID、home branch、session branch、session fork commit、および session state の実行前後の値を含める。確定できなかった値は `null` とする。
 - 詳細結果には、branch の作成と checkout、session state file の作成と状態遷移、失敗時の rollback または残存資源、warning またはエラーを含める。

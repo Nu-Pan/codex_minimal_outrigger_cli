@@ -25,7 +25,7 @@ merge source、merge target、および `{{repository-default-branch}}` の扱�
 3. session branch 上で基準 home HEAD を merge し、競合の有無を問わず統合結果の検査・再検査 [SPC-000647] と管理物の同期を完了する。
 4. 同じ worktree を home branch へ切り替え、準備完了の session を取り込む。未取り込み commit がなければ共通の no-op 条件を適用する。
 5. `{{cmoc-session-state-file}}` の `session.state` を `joined` にする。
-6. 安全に削除できる場合のみ session branch を削除する。実際の state と cleanup 結果を primary report に保存した後、join の完了を記録する。
+6. 安全に削除できる場合のみ session branch を削除する。実際の state と cleanup 結果を含めて詳細記録と primary report [SPC-000493] を保存した後、join の完了を記録する。
 
 ## [SPC-000487] `{{cmoc-session-home-branch}}` が進んでいた場合
 
@@ -66,9 +66,9 @@ home への取り込み成立後の失敗も `error` とし、確定した home 
 
 実行 ID と primary report の共通表示契約は、実行 ID の開始表示 [SPC-000089]、primary report の共通規則 [SPC-000095] に従う。
 
-- `natural_completion` と `error` のすべての終了経路で、session join 実行要約を primary report として保存する。doctor preprocess または事前条件で終了した場合も対象とする。
-- report は `{{repo-root}}/.cmoc/gu/report/session/join/{{execution-id}}.md` に保存する。
-- 実行情報には、command、生成日時、repo root、terminal result の共通分類、終了コード、session branch、home branch、準備前の session HEAD、基準 home HEAD、作成した merge commit、および session state の実行前後の値を含める。確定できなかった値は `null` とする。
+- doctor preprocess や事前条件での停止を含め、primary report には home への取り込みの成否と残る後処理を示す。取り込み前の停止、no-op による成立、取り込み後の失敗を区別し、復旧時は元の取り込みと今回完了した処理を分ける。
+- primary report は `{{repo-root}}/.cmoc/gu/report/session/join/{{execution-id}}.md` に保存する。
+- 詳細記録の実行情報には、command、生成日時、repo root、terminal result の共通分類、終了コード、session branch、home branch、準備前の session HEAD、基準 home HEAD、作成した merge commit、および session state の実行前後の値を含める。確定できなかった値は `null` とする。
 - 詳細結果には、事前検証、準備完了 session HEAD、取り込み成立の commit と tree、branch 切替、merge 結果、準備の取消と復旧結果、conflict path、conflict 解消用 agent call の実行状態と機械検査後の merge の確定、state 遷移、session branch の cleanup、warning またはエラー、および Codex call log を含める。
 - 停止した場合は両 join に共通の停止時の報告 [SPC-000258] と、session の復旧条件 [SPC-000491] に応じた次の操作を含める。
 - 各回の回答原文、付随編集、検査結果、未解消事項と差分案の所在を含む解消の記録は、競合解消の受理と報告 [SPC-000261] に従う。

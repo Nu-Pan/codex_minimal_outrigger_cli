@@ -37,7 +37,7 @@ from unittest.mock import Mock
 
 import pytest
 import reference.other.path_model as path_model_module
-from _cli_support import runner, seed_config, terminal_primary_report
+from _cli_support import detail_path, runner, seed_config, terminal_primary_report
 from _codex_support import codex_override_config, script_codex_calls, setup_codex_home
 from _git_support import SESSION_ID, current_branch, make_repo, run_git
 from _report_support import assert_report_layout, report_metadata, report_section
@@ -3745,7 +3745,9 @@ def test_feedback_preconditions_preserve_existing_changes_and_raw(
             else "git 未コミット差分が存在します。"
         )
         assert expected_error in result.output, (condition, result.output)
-        checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+        checks = report_section(
+            detail_path(terminal_primary_report(result)).read_text(), "検証範囲"
+        )
         if condition == "inactive":
             assert (
                 "feedback report の session・排他条件: 成立を確認できません" in checks
@@ -4020,7 +4022,7 @@ def test_feedback_interrupt_after_run_start_reports_retained_run(
     assert result.exit_code == 0, result.output
     session_state = json.loads(session_path.read_text())
     assert session_state["run"]["state"] == "ready"
-    report_text = terminal_primary_report(result).read_text()
+    report_text = detail_path(terminal_primary_report(result)).read_text()
     assert 'terminal_classification: "user_interruption"' in report_text
     assert 'run_kind: "feedback_report"' in report_text
     assert 'state_before: "ready"' in report_text
@@ -4071,7 +4073,7 @@ def test_feedback_interruption_joins_commits_and_next_report_reconfirms(
     [checkpoint] = manifest["processing"]["remediation_checkpoints"]
     checkpoint_path = root / checkpoint["path"]
     checkpoint_content = checkpoint_path.read_bytes()
-    text = terminal_primary_report(interrupted).read_text()
+    text = detail_path(terminal_primary_report(interrupted)).read_text()
     assert 'state_after: "ready"' in text
     assert 'terminal_classification: "user_interruption"' in text
     assert "publication は行っていません" in text
@@ -4173,7 +4175,7 @@ def test_feedback_interrupt_after_report_cut_write_recovers_manifest(
     assert (manifest_path.parent / "join_result.json").is_file()
     assert manifest["processing"]["status"] == "interrupted"
     assert 'terminal_classification: "user_interruption"' in (
-        terminal_primary_report(result).read_text()
+        detail_path(terminal_primary_report(result)).read_text()
     )
 
     # 保存済み cut を使い、close の事前条件だけのために別の report/run を作らない。
@@ -4224,7 +4226,7 @@ def test_feedback_interrupt_cleanup_failure_sets_error_and_reports(
     assert result.exit_code == 1, result.output
     session_state = json.loads(session_path.read_text())
     assert session_state["run"]["state"] == "error"
-    report_text = terminal_primary_report(result).read_text()
+    report_text = detail_path(terminal_primary_report(result)).read_text()
     assert 'terminal_classification: "error"' in report_text
     assert 'state_after: "error"' in report_text
     assert "rollback failed" in result.output
@@ -4289,7 +4291,10 @@ def test_feedback_recovers_after_auto_join_without_new_calls(
     result = runner.invoke(app, ["feedback", "report"], catch_exceptions=False)
     assert result.exit_code == 1, result.output
     assert (root / "README.md").read_text() == "joined repair\n"
-    report_text = terminal_primary_report(result).read_text()
+    original_primary = terminal_primary_report(result)
+    original_content = original_primary.read_bytes()
+    report_text = detail_path(original_primary).read_text()
+    assert "修正確定" in original_primary.read_text()
     publication_status = (
         "completed"
         if fault in {"raw_cleanup", "cleanup", "branch_cleanup"}
@@ -4326,7 +4331,7 @@ def test_feedback_recovers_after_auto_join_without_new_calls(
             rejected = runner.invoke(app, ["run", operation], catch_exceptions=False)
             assert rejected.exit_code == 1, rejected.output
             assert "feedback run は自動 join 済みです。" in rejected.output
-            rejected_report = terminal_primary_report(rejected).read_text(
+            rejected_report = detail_path(terminal_primary_report(rejected)).read_text(
                 encoding="utf-8"
             )
             assert 'run_kind: "feedback_report"' in rejected_report
@@ -4343,8 +4348,15 @@ def test_feedback_recovers_after_auto_join_without_new_calls(
     assert recovered.exit_code == 0, recovered.output
     invocation = terminal_primary_report(recovered)
     assert invocation.parent == root / ".cmoc/gu/report/feedback/invocation"
-    assert invocation != terminal_primary_report(result)
-    metadata = report_metadata(invocation.read_text())
+    assert invocation != original_primary
+    assert original_primary.read_bytes() == original_content
+    assert detail_path(original_primary).read_text() == report_text
+    assert (
+        "以前の実行でsession" in invocation.read_text()
+        and "修正確定" not in invocation.read_text()
+    )
+    assert "ready" in invocation.read_text() and "completed" in invocation.read_text()
+    metadata = report_metadata(detail_path(invocation).read_text())
     assert metadata["execution_id"] == invocation.stem
     assert metadata["publication_execution_id"] == terminal_primary_report(result).stem
     assert metadata["state_before"] == "error"
@@ -4355,8 +4367,8 @@ def test_feedback_recovers_after_auto_join_without_new_calls(
         Path(metadata["publication_report"]).stem
         == metadata["publication_execution_id"]
     )
-    assert_report_layout(invocation.read_text())
-    checks = report_section(invocation.read_text(), "検証範囲")
+    assert_report_layout(detail_path(invocation).read_text())
+    checks = report_section(detail_path(invocation).read_text(), "検証範囲")
     assert "公開済みの generation と案件一覧" in checks
     assert "取り込み対象の差分検査: 以前の実行で完了" in checks
     assert run_git(root, "rev-parse", "HEAD").stdout == joined_head
@@ -4437,7 +4449,7 @@ def test_agent_issues_are_compacted_then_removed_for_terminal_verdicts(
     assert set(first_state.issues) == set(cases)
     assert first_state.current is not None
     assert first_state.current["result"] == "attention"
-    first_text = terminal_primary_report(first).read_text()
+    first_text = detail_path(terminal_primary_report(first)).read_text()
     for identity, case in cases.items():
         assert not case["raw_path"].exists()
         issue = first_state.issues[identity]
@@ -4775,7 +4787,9 @@ def test_invalid_raw_observation_blocks_publication(
     assert not list((root / ".cmoc/gu/report/feedback").glob("*.md"))
     invocation_report = terminal_primary_report(result)
     assert invocation_report.parent.name == "invocation"
-    assert 'terminal_classification: "error"' in invocation_report.read_text()
+    assert (
+        'terminal_classification: "error"' in detail_path(invocation_report).read_text()
+    )
 
 
 def test_cleanup_corruption_is_a_required_recovery_failure(

@@ -328,35 +328,14 @@ def _finish_from_journal(
                     raise _failure(
                         "feedback finalization の run tree が変更されています。"
                     )
-            if published:
-                if (
-                    state.current is None
-                    or state.current["report_cut_id"] != journal["report_cut_id"]
-                    or state.current["report_path"] != report_reference["path"]
-                    or state.current["report_sha256"] != report_reference["sha256"]
-                ):
-                    raise _failure("feedback publication point を確認できません。")
-                # 同じ排他区間で検証した cleanup manifest を再読・再検証しない。
-                manifest = state.cleanup_manifest
-                if manifest is None:
-                    # cleanup 完了後も、別の未完了 cut を見逃さず identity を検査する。
-                    work = load_report_cut(repo)
-                    manifest = work[0] if work is not None else None
-                if manifest is not None:
-                    if (
-                        manifest["report_cut_id"] != journal["report_cut_id"]
-                        or manifest["run"]["identity"] != journal["identity"]
-                    ):
-                        raise _failure(
-                            "feedback finalization の cleanup 対象が一致しません。"
-                        )
-                    phase = "publication cleanup"
-                    update_primary_report_fields(feedback_stage=phase)
-                    cleanup_published_report(repo, state)
-            else:
-                phase = "retain recheck inputs"
-                _retain_for_recheck(context, journal)
-            # work artifact の cleanup と結果保存の後に state と隔離資源を回収する。
+            if published and (
+                state.current is None
+                or state.current["report_cut_id"] != journal["report_cut_id"]
+                or state.current["report_path"] != report_reference["path"]
+                or state.current["report_sha256"] != report_reference["sha256"]
+            ):
+                raise _failure("feedback publication point を確認できません。")
+            # 照合済みの取り込み・公開は、その後の cleanup に失敗しても保持する。
             update_primary_report_fields(
                 run_kind=context.kind,
                 session_branch=context.session_branch,
@@ -367,6 +346,8 @@ def _finish_from_journal(
                 state_before=state_before,
                 state_after="joinable",
                 publication_established=published,
+                current_cases=state.issues if published else None,
+                published_generation=state.current if published else None,
                 publication_report=str(report_path)
                 if report_path is not None
                 else None,
@@ -396,6 +377,28 @@ def _finish_from_journal(
                 cleanup="pending",
                 state_reset="not_run",
             )
+            if published:
+                # 同じ排他区間で検証した cleanup manifest を再読・再検証しない。
+                manifest = state.cleanup_manifest
+                if manifest is None:
+                    # cleanup 完了後も、別の未完了 cut を見逃さず identity を検査する。
+                    work = load_report_cut(repo)
+                    manifest = work[0] if work is not None else None
+                if manifest is not None:
+                    if (
+                        manifest["report_cut_id"] != journal["report_cut_id"]
+                        or manifest["run"]["identity"] != journal["identity"]
+                    ):
+                        raise _failure(
+                            "feedback finalization の cleanup 対象が一致しません。"
+                        )
+                    phase = "publication cleanup"
+                    update_primary_report_fields(feedback_stage=phase)
+                    cleanup_published_report(repo, state)
+            else:
+                phase = "retain recheck inputs"
+                _retain_for_recheck(context, journal)
+            # work artifact の cleanup と結果保存の後に state と隔離資源を回収する。
             phase = "invocation report save"
             invocation_report = save_feedback_invocation_report(
                 repo,

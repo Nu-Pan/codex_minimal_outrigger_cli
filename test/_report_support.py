@@ -97,5 +97,11 @@ def assert_report_layout(content):
     assert headings.index("次の操作") < headings.index("元の指示")
     assert headings.index("元の指示") < headings.index("詳細結果")
     assert headings.index("詳細結果") < headings.index("実行記録")
-    assert headings[-1] == "実行情報"
+    if "重要事項確認の実行記録" in headings:
+        assert headings.index("実行情報") < headings.index("重要事項の確認結果")
+        assert headings.index("重要事項の確認結果") < headings.index(
+            "重要事項確認の実行記録"
+        )
+    else:
+        assert headings[-1] == "実行情報"
     assert report_metadata(content)["execution_id"]

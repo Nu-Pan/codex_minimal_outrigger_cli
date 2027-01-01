@@ -374,7 +374,7 @@ def _refactor_case(target):
             (),
             (),
             None,
-            ("全文の読み取りと判断の基準", "確認対象 report のパス"),
+            ("詳細記録の読み方", "詳細記録のパス"),
             "common/primary_report_review.json",
             id="primary-report-review",
         ),
@@ -551,12 +551,9 @@ def test_initial_prompt_and_output_at_fake_cli(
         assert "未コミットで残す" in objective["scope"]
     elif output == "common/primary_report_review.json":
         assert str(root / "report.md") in prompt
-        assert "全文の確認未完了を区別" in objective["goal"]
-        assert (
-            "「確認対象 report のパス」が指すファイルの本文だけを読み"
-            in objective["scope"]
-        )
-        assert "追加調査しない" in objective["scope"]
+        assert "説明ごとに記録中の根拠をたどれる" in objective["goal"]
+        assert "「詳細記録のパス」が指すファイルの本文だけを読む" in objective["scope"]
+        assert "追加調査せず" in objective["scope"]
     elif build_request is build_quota_availability_probe_request:
         assert "追加の調査や作業を行わない" in objective["scope"]
     assert "referenece format" not in instructions

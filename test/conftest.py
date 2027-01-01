@@ -391,7 +391,14 @@ def primary_report_review_runner(monkeypatch):
         report_review,
         "run_codex_exec",
         lambda *_args, **_kwargs: SimpleNamespace(
-            output_json={"result": {"status": "no_findings", "findings": []}}
+            output_json={
+                "result": {
+                    "status": "no_findings",
+                    "outcomes": [],
+                    "verification": [],
+                    "findings": [],
+                }
+            }
         ),
     )
     return runner

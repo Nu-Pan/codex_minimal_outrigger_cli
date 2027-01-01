@@ -16,7 +16,7 @@ feedback state は、通常の確認・操作に使う active と、経緯を確
 - close の確定と recovery に必要な固定入力・進行記録
 - publication 済み report と、最新状態を選ぶ current pointer
 
-`fixed`、`already_resolved`、`not_actionable`、終了案件、処理済み raw observation、および完了済み checkpoint を active の問題一覧へ残してはならない。issue commit、変更 path、および検証結果の監査情報は、history から参照できる run report、invocation report、または subcommand log に保持してよい。
+`fixed`、`already_resolved`、`not_actionable`、終了案件、処理済み raw observation、および完了済み checkpoint を active の問題一覧へ残してはならない。issue commit、変更 path、および検証結果の監査情報は、history から参照できる run report、起動ごとの詳細記録、または subcommand log に保持してよい。
 
 ## [SPC-000226] 所有範囲と配置
 
@@ -56,7 +56,7 @@ feedback state は `{{repo-root}}` が所有する。branch、`{{work-root}}`、
 
 `{{repo-root}}/.cmoc/gu` 全体を Git 追跡対象外とする。session と run の join または abandon は、feedback state を暗黙に取り込み、巻き戻し、複製、または削除してはならない。
 
-`invocation/{{execution-id}}.md` は最外側の実行結果を示す primary report であり、feedback state または publication artifact ではない。current pointer の参照先にしない。内容と生成条件は、起動ごとの invocation report [SPC-000409] と、`feedback close` の報告と終了結果 [SPC-000375] を正本とする。
+`feedback report` と `feedback close` の各実行の primary report は `{{repo-root}}/.cmoc/gu/report/feedback/invocation/{{execution-id}}.md` に保存する。別に保存する詳細記録 [SPC-000095] とともに feedback state や publication artifact には含めず、current pointer の参照先にしない。内容と生成条件は、起動ごとの invocation report [SPC-000409] と、`feedback close` の報告と終了結果 [SPC-000375] を正本とする。
 
 まだ publication がない repository では、state root または current pointer が存在しない状態を有効な初期状態とする。既存の確定済み state の欠落を初期状態として扱ってはならない。空 directory や `.gitkeep` は作らない。
 
@@ -262,7 +262,7 @@ publication completion record は、feedback の join 後の検証と記録 [SPC
 
 cmoc は、run identity、取り込み済み session commit、保持した manifest の path と hash、および再確認対象の issue identity を含む未公開での終了記録を durable に保存する。この記録で終了済み cut と未完了の publication recovery を区別する。raw observation、直前の active record、report cut と checkpoint を保持し、新しい report は現在の入力から判定し直す。
 
-終了記録の保存、未公開生成物の回収、report 保存、state 初期化、および run 資源 cleanup の途中で停止した場合は、同じ選択と対象で終了処理を再開する。復旧に必要な journal は最外側の invocation report 保存まで保持する。未公開生成物を回収する際は、manifest が特定した generation・history・report の path と hash だけを使用し、raw・旧 active・checkpoint を削除しない。
+終了記録の保存、未公開生成物の回収、後処理 [SPC-000353] または実行報告の保存中に停止した場合は、同じ選択と対象で終了処理を再開する。復旧に必要な journal は、詳細記録の中間保存後も、最外側の invocation report [SPC-000409] の保存まで保持する。未公開生成物を回収する際は、manifest が特定した generation・history・report の path と hash だけを使用し、raw・旧 active・checkpoint を削除しない。
 
 ## [SPC-000244] 入力の消費と cleanup
 
@@ -294,7 +294,7 @@ report の開始条件は、案件一覧の公開 [SPC-000396]、close の開始
 
 1. base current pointer、操作の固定入力、次の generation・history・report の target、および消費・cleanup 対象を durable な作業記録へ結び付ける。
 2. 新しい generation の record と manifest、追加する history、および入力消費の記録を durable 保存する。これらはまだ公開しない。
-3. その generation の最新一覧を載せた Markdown report を、固定済み target の最終 path へ durable 保存する。primary report を兼ねる close report の初回保存前の重要事項確認は、`feedback close` の報告と終了結果 [SPC-000375] に従う。
+3. その generation の最新一覧を載せた Markdown report を、固定済み target の最終 path へ durable 保存する。close の一覧 [SPC-000375] も含め、公開用の報告と終了時の記録 [SPC-000404] を分ける。
 4. 各 artifact の path と hash、および current pointer が base から変わっていないことを検証する。
 5. generation、report、および引き継ぐ履歴と追加履歴・消費記録を一体として選ぶ current pointer を atomic に切り替え、durable にする。
 6. 切替後にだけ、入力の消費と後始末 [SPC-000244] に従って raw observation、切替前の generation、および完了済み work artifact を cleanup する。

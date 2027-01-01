@@ -22,7 +22,7 @@ from unittest.mock import Mock
 from unittest.mock import call as mock_call
 
 import pytest
-from _cli_support import runner, terminal_primary_report
+from _cli_support import detail_path, runner, terminal_primary_report
 from _codex_support import (
     call_decision_validation,
     script_codex_calls,
@@ -42,7 +42,14 @@ from _report_support import (
     report_section,
     report_text,
 )
-from _request_builder_support import assert_join_call, configure_join
+from _request_builder_support import (
+    assert_join_call,
+    assert_output_schema,
+    configure_join,
+)
+from reference.request_builder.common.primary_report_review import (
+    build_primary_report_review_request,
+)
 from reference.request_builder.common.quota_probe import PROBE_RESPONSE
 from reference.request_builder.decision.assist.build_request import (
     build_decision_assist_request,
@@ -822,7 +829,9 @@ def test_decision_apply_automatically_joins_changes_and_noop(
             assert list(cache.parent.iterdir()) == [cache]
         else:
             assert not (root / ".cmoc/gu/document_search").exists()
-        assert "検索索引" not in terminal_primary_report(result).read_text()
+        assert (
+            "検索索引" not in detail_path(terminal_primary_report(result)).read_text()
+        )
         for log in (root / ".cmoc/gu/log/sub_command").glob("*.jsonl"):
             assert not any(
                 json.loads(line)["event"].startswith(("document_search", "asset."))
@@ -842,24 +851,30 @@ def test_decision_apply_automatically_joins_changes_and_noop(
         assert not worktree.exists()
         assert current_branch(root) == session_branch
         report = terminal_primary_report(result)
-        metadata = report_metadata(report.read_text())
+        metadata = report_metadata(detail_path(report).read_text())
         assert report.parent == root / ".cmoc/gu/report/decision/apply"
         assert metadata["command"] == "cmoc decision apply"
         assert metadata["state_before"] == "ready"
         assert metadata["state_after"] == "ready"
         assert metadata["cleanup"] == "completed"
         assert metadata["merge_status"] == ("merged" if index == 0 else "no_op")
-        checks = report_section(report.read_text(), "検証範囲")
+        assert ("成果物の変更はありません" in report.read_text()) == (index == 1)
+        assert ("実装・テストの追従 比較の結果、変更不要" in report.read_text()) == (
+            index == 1
+        )
+        checks = report_section(detail_path(report).read_text(), "検証範囲")
         assert "編集 run の開始条件: 完了" in checks
         assert "取り込みの事前条件: 完了" in checks
         assert "取り込み対象の差分検査: 完了" in checks
         for label in ("spec 同期", "realization 追従"):
             assert f"{label}に必要な確認・検証: 完了（エージェントの報告）" in checks
         assert (metadata["run_join_commit"] is None) is bool(index)
-        assert "cmoc run join" not in report_section(report.read_text(), "次の操作")
+        assert "cmoc run join" not in report_section(
+            detail_path(report).read_text(), "次の操作"
+        )
         assert not (root / ".cmoc/gu/report/run/join").exists()
         assert not run_git(root, "branch", "--list", metadata["run_branch"]).stdout
-        assert_report_layout(report.read_text())
+        assert_report_layout(detail_path(report).read_text())
         expected_base = fork_commit
     assert len(calls) == len(built) == 2
     assert notifications == [("decision apply", "completed")] * 2
@@ -938,7 +953,7 @@ def test_apply_join_hook_runs_after_merge_or_noop(
     assert saved["session"]["last_joined_apply_fork_commit"] == (
         context.run_fork_commit if run_state == "joinable" else previous
     )
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     metadata = report_metadata(report)
     hook = "updated" if run_state == "joinable" else "preserved"
     other_hook = "preserved" if run_state == "joinable" else "updated"
@@ -1039,8 +1054,8 @@ def test_run_join_report_tracks_cleanup_and_child_stop_warnings(
     assert result.exit_code == 0, result.output
     report_path = terminal_primary_report(result)
     assert events == ["report", "cleanup", "report"]
-    assert saved_reports == [report_path, report_path]
-    rendered = report_path.read_text()
+    assert saved_reports == [detail_path(report_path)] * 2
+    rendered = detail_path(report_path).read_text()
     assert 'cleanup: "completed"' in rendered
     assert "run child process already stopped: 789" in rendered
     assert not context.run_worktree.exists()
@@ -1054,7 +1069,7 @@ def test_run_cleanup_protects_legacy_index(ready_join_session, operation):
     index.parent.mkdir(parents=True)
     index.write_bytes(b"legacy index")
     result = runner.invoke(app, ["run", operation], catch_exceptions=False)
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert str(index.parent) in report and "cmoc doctor --help" in report
     assert index.read_bytes() == b"legacy index"
     assert git_module.branch_exists(context.repo, context.run_branch)
@@ -1103,7 +1118,7 @@ def test_run_abandon_accepts_already_removed_run_worktree(
     assert run_git(root, "branch", "--list", context.run_branch).stdout == ""
     reports = list((root / ".cmoc" / "gu" / "report" / "run" / "abandon").glob("*.md"))
     assert len(reports) == 1
-    report = reports[0].read_text()
+    report = detail_path(reports[0]).read_text()
     assert "run worktree was already absent" in report
     assert "破棄条件の検査: 完了" in report_section(report, "検証範囲")
 
@@ -1147,7 +1162,9 @@ def test_run_abandon_requires_process_stop_confirmation(
 
     assert result.exit_code != 0
     assert "process 停止を確認できません" in result.output
-    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    checks = report_section(
+        detail_path(terminal_primary_report(result)).read_text(), "検証範囲"
+    )
     assert "破棄条件の検査: 未完了" in checks
     assert _state(state_path)["run"]["state"] == "running"
     assert context.run_worktree.exists()
@@ -1228,7 +1245,7 @@ def test_run_abandon_reports_stale_child_stop_warning(
     assert result.exit_code == 0, result.output
     reports = list((root / ".cmoc" / "gu" / "report" / "run" / "abandon").glob("*.md"))
     assert len(reports) == 1
-    report_text = reports[0].read_text()
+    report_text = detail_path(reports[0]).read_text()
     assert "run child process already stopped: 789" in report_text
 
 
@@ -1272,7 +1289,7 @@ def test_apply_report_fields_include_accepted_feedback_paths(
         "feedback_observations": observations,
     }
     assert result.primary_report is not None
-    report = result.primary_report.read_text(encoding="utf-8")
+    report = detail_path(result.primary_report).read_text(encoding="utf-8")
     assert_report_layout(report)
     metadata = report_metadata(report)
     assert metadata["feedback_observation_count"] == 1
@@ -1395,7 +1412,7 @@ def test_run_abandon_preserves_resources_and_reports_stop_on_cleanup_retries(
         report_path = terminal_primary_report(result)
         assert report_path not in reports
         reports.add(report_path)
-        report = report_path.read_text(encoding="utf-8")
+        report = detail_path(report_path).read_text(encoding="utf-8")
         assert 'process_stop: "stopped"' in report
         assert "破棄条件の検査: 完了" in report_section(report, "検証範囲")
 
@@ -1465,7 +1482,7 @@ def test_apply_fork_checks_stopped_children_before_commit(
         )
         assert len(reports) == 1
         assert terminal_primary_report(result) == reports[0]
-        report_text = reports[0].read_text()
+        report_text = detail_path(reports[0]).read_text()
         assert "run child process already stopped: 123" in report_text
         assert "feedback_observation_count: 0" in report_text
         assert "feedback_observations: []" in report_text
@@ -1614,7 +1631,7 @@ def test_refactor_fork_keeps_original_investigation_target_after_rename(
         (root / ".cmoc" / "gu" / "report" / "realization" / "refactor").glob("*.md")
     )
     assert len(reports) == 1
-    report = reports[0].read_text()
+    report = detail_path(reports[0]).read_text()
     assert_report_layout(report)
     assert "中断完了" in report_section(report, "実行結果")
     checks = report_section(report, "検証範囲")
@@ -1757,7 +1774,7 @@ def test_refactor_rejects_out_of_scope_changes_after_path_validation(
     assert "refactor agent が spec・realization 以外を変更しました" in result.output
     assert forbidden in result.output
     assert forbidden in report_section(
-        terminal_primary_report(result).read_text(), "Error"
+        detail_path(terminal_primary_report(result)).read_text(), "Error"
     )
     assert _state(state_path)["run"]["state"] == "error"
     worktree = calls[0]["cwd"]
@@ -1798,7 +1815,7 @@ def test_refactor_rejects_unreported_changed_paths(refactor_cli, monkeypatch):
     assert (worktree / "README.md").read_text() == "# repo\n"
     assert not (worktree / "unattributed.py").exists()
     assert not worktree_change_paths(worktree)
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "Accepted incomplete report" not in report
     assert "- committed processing units: 0" in report
 
@@ -1938,7 +1955,7 @@ def test_apply_report_failure_after_joinable_publication_sets_error_state(
     assert report_states == ["joinable", "error"]
     assert _state(state_path)["run"]["state"] == "error"
     report = terminal_primary_report(result)
-    assert 'state_after: "error"' in report.read_text()
+    assert 'state_after: "error"' in detail_path(report).read_text()
 
 
 def test_refactor_report_failure_after_joinable_publication_sets_error_state(
@@ -1974,7 +1991,7 @@ def test_refactor_report_failure_after_joinable_publication_sets_error_state(
     assert report_states == ["joinable", "error"]
     assert _state(state_path)["run"]["state"] == "error"
     report = terminal_primary_report(result)
-    assert 'state_after: "error"' in report.read_text()
+    assert 'state_after: "error"' in detail_path(report).read_text()
 
 
 @pytest.mark.parametrize("stored_running_run", ["decision_apply"], indirect=True)
@@ -2062,7 +2079,7 @@ def test_refactor_terminal_report_survives_change_inspection_failure(
         (root / ".cmoc" / "gu" / "report" / "realization" / "refactor").glob("*.md")
     )
     assert len(reports) == 1
-    report_text = reports[0].read_text()
+    report_text = detail_path(reports[0]).read_text()
     assert "change inspection failed" in report_text
     assert "## Changed paths\n\n- unavailable" in report_text
     assert f'completion_reason: "{expected_reason}"' in report_text
@@ -2147,7 +2164,7 @@ def test_apply_error_cleanup_rejects_delayed_agent_commit_when_inspection_fails(
         (root / ".cmoc" / "gu" / "report" / "decision" / "apply").glob("*.md")
     )
     assert reports == [report_path]
-    report_text = report_path.read_text()
+    report_text = detail_path(report_path).read_text()
     assert 'state_after: "error"' in report_text
     assert 'completion_reason: "error"' in report_text
     assert "exit_code: 1" in report_text
@@ -2201,7 +2218,7 @@ def test_apply_start_failure_after_run_publish_is_reported(
     )
     assert len(reports) == 1
     assert terminal_primary_report(result) == reports[0]
-    assert 'state_before: "ready"' in reports[0].read_text()
+    assert 'state_before: "ready"' in detail_path(reports[0]).read_text()
 
 
 @pytest.mark.parametrize("workload", ["apply", "refactor"])
@@ -2246,7 +2263,9 @@ def test_workload_start_failure_does_not_recover_existing_error_run(
 
     assert result.exit_code == 1, result.output
     assert "editing run を開始できる session state ではありません。" in result.output
-    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    checks = report_section(
+        detail_path(terminal_primary_report(result)).read_text(), "検証範囲"
+    )
     assert "編集 run の開始条件: 成立を確認できません" in checks
     recover.assert_not_called()
     assert path.read_bytes() == state_before
@@ -2465,7 +2484,7 @@ def test_run_join_uses_post_doctor_head_only_for_integration(
     assert target and target != original
     assert f"- {{{{target_commit}}}} = {target}" in call["prompt"]
     assert f"- {{{{source_commit}}}} = {baseline}" in call["prompt"]
-    metadata = report_metadata(terminal_primary_report(result).read_text())
+    metadata = report_metadata(detail_path(terminal_primary_report(result)).read_text())
     assert metadata["original_run_head"] == original
     assert metadata["join_diff_end"] == {"same_as": "original_run_head"}
     assert (root / ".agents/managed.md").read_text() == "doctor update\n"
@@ -2531,7 +2550,9 @@ def test_run_join_rejects_incomplete_config_without_rewriting(
     assert run_git(root, "branch", "--list", context.run_branch).stdout.strip()
     assert config.is_file()
     assert "num_parallel" not in json.loads(config.read_text())
-    checks = report_section(terminal_primary_report(result).read_text(), "検証範囲")
+    checks = report_section(
+        detail_path(terminal_primary_report(result)).read_text(), "検証範囲"
+    )
     assert "取り込みの事前条件: 未完了" in checks
     assert "取り込み対象の差分検査: 未実行" in checks
 
@@ -2811,7 +2832,7 @@ def test_run_join_preserves_unexpected_paths(
         assert rejected.exit_code == 1
         assert "run branch に想定外差分があります" in rejected.output
         assert _state(state_path)["run"]["state"] == "error"
-        report = terminal_primary_report(rejected).read_text()
+        report = detail_path(terminal_primary_report(rejected)).read_text()
         metadata = report_metadata(report)
         assert set(metadata["unexpected_paths"]) == set(unexpected_paths)
         for path in unexpected_paths:
@@ -2859,7 +2880,7 @@ def test_unexpected_commit_blocks_automatic_and_manual_join(
     for command in (["decision", "apply"], ["run", "join"]):
         failed = runner.invoke(app, command, catch_exceptions=False)
         assert failed.exit_code == 1, failed.output
-        report = terminal_primary_report(failed).read_text()
+        report = detail_path(terminal_primary_report(failed)).read_text()
         metadata = report_metadata(report)
         assert metadata["original_run_head"] == original[0]
         assert metadata["run_fork_commit"] == before
@@ -3083,7 +3104,10 @@ def test_run_join_rolls_back_preparation_when_sync_fails(
     assert joined.exit_code == 0
     assert (root / "README.md").read_text() == "realized\n"
     assert _state(state_path)["session"]["last_joined_apply_fork_commit"] is None
-    for output in (joined.output, terminal_primary_report(joined).read_text()):
+    for output in (
+        joined.output,
+        detail_path(terminal_primary_report(joined)).read_text(),
+    ):
         assert "session.last_joined_apply_fork_commit updated" not in output
 
 
@@ -3295,7 +3319,7 @@ def test_run_join_conflict_launch_uses_shared_settings(
     else:
         preprocess.assert_not_called()
     assert len(calls) == (4 if automatic else 1) + git_conflict
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "duplicate [SPC-000077]" in report and "両側の変更を統合しました。" in report
     assert (root / "spec/run.md").read_text() == "# [SPC-000078] Run\n"
     if git_conflict:
@@ -3362,7 +3386,7 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
 
     assert len(calls) == 1
     assert failed.exit_code == 1
-    failed_report = terminal_primary_report(failed).read_text()
+    failed_report = detail_path(terminal_primary_report(failed)).read_text()
     assert recommendation in failed_report
     assert "cmoc run join" not in report_section(failed_report, "次の操作")
     assert "未解決の競合があります。" in failed_report
@@ -3414,7 +3438,7 @@ def test_run_join_rolls_back_unresolved_content_conflict_and_accepts_retry(
     assert (root / "README.md").read_text() == "session change\nrun change\n"
     assert (root / "src" / "related.py").read_text() == "value = 1\n"
     assert _state(state_path)["run"]["state"] == "ready"
-    assert "src/related.py" in terminal_primary_report(result).read_text()
+    assert "src/related.py" in detail_path(terminal_primary_report(result)).read_text()
     assert patch.is_file()
 
 
@@ -3456,7 +3480,7 @@ def test_run_join_keeps_completed_merge_when_final_report_update_fails(
     assert not run_git(root, "branch", "--list", context.run_branch).stdout.strip()
     reports = list(root.joinpath(".cmoc", "gu", "report", "run", "join").glob("*.md"))
     assert reports == [terminal_primary_report(result)]
-    rendered = reports[0].read_text()
+    rendered = detail_path(reports[0]).read_text()
     assert 'terminal_classification: "error"' in rendered
     assert 'state_after: "error"' in rendered
     assert 'cleanup: "completed"' in rendered
@@ -3615,7 +3639,7 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
     assert "- unresolved targets: `1`" in result.output
     report = terminal_primary_report(result)
     assert list(report.parent.glob("*.md")) == [report]
-    report_text = report.read_text()
+    report_text = detail_path(report).read_text()
     assert cleanup_warning in report_text
     assert "- `.gitignore`: completed" in report_text
     assert "- `reference/spec.md`: completed" in report_text
@@ -3633,6 +3657,7 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
     assert "人間の判断が必要" in unresolved and "変更不要" not in unresolved
     assert f"Codex call log: `{call_log}`" in report_text
     assert "## Change summary\n\n- none\n" in report_text
+    assert "成果物の変更はありません" in report.read_text()
     assert "## Refactor state" not in report_text
     assert "investigation_required" not in report_text
 
@@ -3643,6 +3668,8 @@ def test_refactor_interrupt_after_run_publish_is_joinable(
 ) -> None:
     """run 公開直後の中断を joinable state として report する。"""
     _root, _session_branch, state_path = refactor_after_preprocess
+    opened = []
+    monkeypatch.setattr(runtime_cli, "open_primary_report_in_editor", opened.append)
     original_start = refactor_module.start_editing_run
 
     def interrupt_after_start(kind: str) -> EditingRunContext:
@@ -3667,7 +3694,9 @@ def test_refactor_interrupt_after_run_publish_is_joinable(
     assert result.exit_code == 0
     assert _state(state_path)["run"]["state"] == "ready"
     report = terminal_primary_report(result)
-    assert 'completion_reason: "user_interruption"' in report.read_text()
+    assert opened == [report] and "中断完了" in report.read_text()
+    assert result.output.count(str(report)) == 1
+    assert 'completion_reason: "user_interruption"' in detail_path(report).read_text()
     assert notifications == [("refactor", "interrupted")]
 
 
@@ -3860,8 +3889,8 @@ def test_refactor_start_failure_after_run_publish_is_reported(
     assert result.exit_code == 1
     assert _state(state_path)["run"]["state"] == "error"
     report = terminal_primary_report(result)
-    assert 'completion_reason: "error"' in report.read_text()
-    assert 'state_before: "ready"' in report.read_text()
+    assert 'completion_reason: "error"' in detail_path(report).read_text()
+    assert 'state_before: "ready"' in detail_path(report).read_text()
 
 
 def test_refactor_start_interruption_with_broken_tracking_reports_existing_run(
@@ -3885,7 +3914,7 @@ def test_refactor_start_interruption_with_broken_tracking_reports_existing_run(
     worktree = root / ".cmoc/gu/worktree" / Path(*run["branch"].split("/")[2:])
     assert worktree.is_dir()
     assert tracking.read_bytes() == b"\xff"
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "run not established" not in report
     assert "Codex child stop failed" in report
     assert "rollback not attempted" in report
@@ -3953,7 +3982,7 @@ def test_refactor_interrupt_rolls_back_current_unit_and_is_joinable(
     assert (run_worktree / "README.md").read_text() == "# repo\n"
     assert not worktree_change_paths(run_worktree)
     report = terminal_primary_report(result)
-    assert 'completion_reason: "user_interruption"' in report.read_text()
+    assert 'completion_reason: "user_interruption"' in detail_path(report).read_text()
     assert "- completion_reason: `user_interruption`" in result.output
     assert "- unresolved targets: `0`" in result.output
     # {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
@@ -4028,7 +4057,7 @@ def test_refactor_interrupt_before_run_creation_is_normal_completion(
     assert not (root / ".cmoc/gu/worktree").exists()
     assert "# 失敗" not in result.output
     report = terminal_primary_report(result)
-    report_text = report.read_text()
+    report_text = detail_path(report).read_text()
     assert 'terminal_classification: "user_interruption"' in report_text
     assert 'completion_reason: "user_interruption"' in report_text
     assert 'refactor_stage: "create run"' in report_text
@@ -4147,7 +4176,7 @@ def test_refactor_interrupt_after_unit_commit_reports_confirmed_unit(
         == "cmoc refactor README.md"
     )
     report = terminal_primary_report(result)
-    report_text = report.read_text()
+    report_text = detail_path(report).read_text()
     assert "- processed targets: 1" in report_text
     assert "- completed cycles: 0" in report_text
     assert "- `README.md`: completed_with_unresolved" in report_text
@@ -4192,7 +4221,7 @@ def test_refactor_interrupt_cleanup_failure_sets_error_and_reports(
     assert result.exit_code == 1
     assert _state(state_path)["run"]["state"] == "error"
     report = terminal_primary_report(result)
-    report_text = report.read_text()
+    report_text = detail_path(report).read_text()
     assert 'completion_reason: "error"' in report_text
     assert "rollback failed" in report_text
 
@@ -4220,7 +4249,7 @@ def test_refactor_second_interruption_during_auto_join_is_error(
     assert validations == ["join"]
     saved = _state(state_path)
     assert saved["run"]["state"] == "error"
-    metadata = report_metadata(terminal_primary_report(result).read_text())
+    metadata = report_metadata(detail_path(terminal_primary_report(result)).read_text())
     assert metadata["completion_reason"] == "error"
     assert metadata["failure_stage"] == "join diff validation"
     assert metadata["unresolved_target_count"] == 0
@@ -4271,7 +4300,7 @@ def test_apply_auto_join_rechecks_session_changes(
         == user_diff[0]
     )
     assert not (root / "result.txt").exists()
-    metadata = report_metadata(terminal_primary_report(result).read_text())
+    metadata = report_metadata(detail_path(terminal_primary_report(result)).read_text())
     assert metadata["merge_status"] == "not_run"
     assert metadata["failure_stage"] == "join preconditions"
     assert "cmoc run join" not in result.output
@@ -4350,7 +4379,7 @@ def test_refactor_interruption_allows_only_join_conflict_call(
     assert conflicts == ["join conflict resolution"]
     assert (root / "README.md").read_text() == "session result\nrefactor result\n"
     assert _state(state_path)["run"]["state"] == "ready"
-    metadata = report_metadata(terminal_primary_report(result).read_text())
+    metadata = report_metadata(detail_path(terminal_primary_report(result)).read_text())
     assert metadata["conflict_resolution"]["agent_status"] == "completed"
     assert not (root / ".cmoc/gu/report/run/join").exists()
 
@@ -4373,7 +4402,7 @@ def test_join_rejects_abandon_after_noop_during_stop(ready_abandon_run, monkeypa
     monkeypatch.setattr(run_abandon_module, "_stop_joinable_run", import_while_stopping)
     result = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
     assert result.exit_code == 1 and "取り込み済み" in result.output
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "cmoc run join" in report_section(report, "次の操作")
     assert "破棄条件の検査: 成立を確認できません" in report_section(report, "検証範囲")
     assert context.run_worktree.is_dir()
@@ -4424,7 +4453,7 @@ def test_join_preserves_resources_when_import_receipt_is_invalid(
     ):
         result = runner.invoke(app, command, catch_exceptions=False)
         assert result.exit_code == 1 and "Codex CLI" in result.output
-        report = terminal_primary_report(result).read_text()
+        report = detail_path(terminal_primary_report(result)).read_text()
         assert "取り込み記録が不完全" in report
         assert report_metadata(report)["merge_status"] == "not_confirmed"
         assert "cmoc run" not in report_section(report, "次の操作")
@@ -4459,7 +4488,7 @@ def test_join_keeps_merge_when_writer_stop_unconfirmed(
     failed = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert failed.exit_code == 1 and "Codex CLI" in failed.output
     stop.assert_called_once()
-    report = terminal_primary_report(failed).read_text()
+    report = detail_path(terminal_primary_report(failed)).read_text()
     assert "writer alive" in report and "README.md" in report
     assert "cmoc run" not in report_section(report, "次の操作")
     assert _state(path)["run"]["state"] == "error"
@@ -4485,7 +4514,7 @@ def test_join_keeps_merge_when_writer_stop_unconfirmed(
     )
     assert run_git(root, "rev-parse", "HEAD").stdout.strip() == baseline
     assert retry.exit_code == 1 and "Codex CLI" in retry.output
-    assert "帰属" in terminal_primary_report(retry).read_text()
+    assert "帰属" in detail_path(terminal_primary_report(retry)).read_text()
 
 
 def test_join_partial_cleanup_failure_keeps_identity_and_recovery_actions(
@@ -4508,9 +4537,11 @@ def test_join_partial_cleanup_failure_keeps_identity_and_recovery_actions(
         == context.run_fork_commit
     )
     assert not context.run_worktree.exists()
-    metadata = report_metadata(terminal_primary_report(result).read_text())
+    metadata = report_metadata(detail_path(terminal_primary_report(result)).read_text())
     assert metadata["remaining_resources"] == {"branch": True, "worktree": False}
-    actions = report_section(terminal_primary_report(result).read_text(), "次の操作")
+    actions = report_section(
+        detail_path(terminal_primary_report(result)).read_text(), "次の操作"
+    )
     assert "cmoc run join" in actions
     assert "cmoc run abandon" not in actions
     abandoned = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
@@ -4577,7 +4608,7 @@ def test_interruption_while_publishing_run_tracking_automatically_joins(
         mock_call(root, sync_refactor_entries=False, run_join_preparation=True),
     ]
     assert _state(state_path)["run"]["state"] == "ready"
-    metadata = report_metadata(terminal_primary_report(result).read_text())
+    metadata = report_metadata(detail_path(terminal_primary_report(result)).read_text())
     assert metadata["terminal_classification"] == "user_interruption"
     assert metadata["state_before"] == "ready"
     assert metadata["state_after"] == "ready"
@@ -4672,7 +4703,11 @@ def test_review_failure_preserves_completed_join_state_and_artifacts(
         # cleanup 済みの run を使わず、実際の state と成果を含む全文を確認する。
         assert not context.run_worktree.exists()
         assert _state(state_path)["run"]["state"] == "ready"
-        frozen = next((root / ".cmoc/gu/log/codex").glob("*/*review*.md"))
+        frozen = (
+            root
+            / ".cmoc/gu/report/detail"
+            / (kwargs["subcommand_logger"].execution_id + ".md")
+        )
         metadata = report_metadata(frozen.read_text())
         assert metadata["run_kind"] == kind
         assert metadata["state_after"] == "ready" and metadata["cleanup"] == "completed"
@@ -4693,7 +4728,7 @@ def test_review_failure_preserves_completed_join_state_and_artifacts(
     assert not run_git(root, "branch", "--list", context.run_branch).stdout.strip()
     assert (
         "エージェントによる重要事項の確認は完了していません。"
-        in terminal_primary_report(result).read_text()
+        in detail_path(terminal_primary_report(result)).read_text()
     )
 
 
@@ -4719,7 +4754,7 @@ def test_outer_report_save_failure_restores_joined_run_error(
     )
     assert (root / "README.md").read_text() == "joined\n"
     assert not context.run_worktree.exists()
-    assert "primary report (" not in result.output
+    assert "詳細記録の保存に失敗" in terminal_primary_report(result).read_text()
     assert "state_after: `error`" in result.output
     assert "cmoc run abandon" not in result.output
     assert "cmoc run join" in result.output
@@ -4752,7 +4787,7 @@ def test_refactor_with_no_targets_keeps_synchronizing(
     assert result.exit_code == 0, result.output
     assert len(synchronized) == 2
     assert _state(state_path)["run"]["state"] == "ready"
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "- completed cycles: 2" in report
     assert "- cycle targets: 0" in report
     assert "- committed processing units: 0" in report
@@ -4808,7 +4843,7 @@ def test_refactor_summary_distinguishes_net_artifacts_from_unit_history(
     assert refactor_unit_diff_queries == []
     assert _state(state_path)["run"]["state"] == "ready"
     worktree = root
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     summary = report.split("## Change summary\n", 1)[1].split("## Test timing", 1)[0]
     assert not (worktree / deleted_path).exists()
     assert (worktree / "README.md").read_text() == "# repo\n"
@@ -4865,7 +4900,7 @@ def test_refactor_cycle_interruption_respects_state_commit_boundary(
     assert state["README.md"] == previous
     assert state["new.txt"] == {"last_investigated_at": None}
     assert not worktree_change_paths(worktree)
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert f"- current cycle: {int(during_commit)}" in report
     assert "- cycle confirmed investigations: 0" in report
     # 巡回で確定した管理更新だけを記録し、join 時の同期や成果物と区別する。
@@ -4914,7 +4949,7 @@ def test_refactor_keeps_unresolved_reports_when_next_cycle_start_is_interrupted(
     assert result.exit_code == 0, result.output
     assert refactor_unit_diff_queries == []
     assert _state(state_path)["run"]["state"] == "ready"
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert reviewed == ["README.md"]
     assert "- completed cycles: 1" in report
     assert "- current cycle: 2" in report
@@ -4990,7 +5025,7 @@ def test_refactor_repeats_cycles_with_oldest_timestamp_priority(
     assert reviewed.count("src/new.py") == 1
     assert (root / "README.md").read_text() == "related edit\n"
     assert (root / "src/new.py").read_text() == "VALUE = 1\n"
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "- completed cycles: 2" in report
     assert "- processed targets: 4" in report
     assert "- committed processing units: 7" in report
@@ -5043,7 +5078,7 @@ def test_refactor_latest_resolution_survives_commit_inspection_failure(
     )
     assert (worktree / "README.md").read_text() == "resolved\n"
     assert not worktree_change_paths(worktree)
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "## Latest unresolved reports\n\n- none" in report
     assert "committed unit inspection failed" in report
 
@@ -5086,7 +5121,7 @@ def test_refactor_summary_excludes_reverted_artifacts_and_session_edits(
     result = runner.invoke(app, ["refactor"], catch_exceptions=False)
     assert result.exit_code == 0 and len(calls) == 3, result.output
     assert (root / "README.md").read_text() == "session only\n"
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "差し戻しと検証" in report_section(report, "Processing units")
     summary = report_section(report, "Change summary")
     if keep_spec:
@@ -5155,7 +5190,7 @@ def test_refactor_corrects_paths_but_never_corrects_accepted_incomplete(
     assert run_git(worktree, "rev-parse", "HEAD").stdout.strip() == run["fork_commit"]
     assert load_refactor_state(worktree) == load_refactor_state(root)
     assert not worktree_change_paths(worktree)
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert reason in report_section(
         report, "Accepted incomplete report (not committed)"
     )
@@ -5190,7 +5225,7 @@ def test_refactor_snapshot_failure_rejects_output_without_correction(
     assert _state(state_path)["run"]["state"] == "error"
     assert not worktree_change_paths(calls[0]["cwd"])
     assert load_refactor_state(calls[0]["cwd"]) == load_refactor_state(root)
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     metadata = report_metadata(report)
     events = [
         json.loads(line)
@@ -5269,7 +5304,7 @@ def test_refactor_counts_confirmed_units_and_rechecks_both_unresolved_targets(
     assert (root / "README.md").read_text() == "verified\n"
     assert all(item["last_investigated_at"] for item in first_state.values())
     assert load_refactor_state(root)["README.md"] == first_state["README.md"]
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     metadata = report_metadata(report)
     events = [
         json.loads(line)
@@ -5338,7 +5373,7 @@ def test_refactor_stop_failure_preserves_uncommitted_work(
     assert run["state"] == "error"
     worktree = root / ".cmoc/gu/worktree" / Path(*run["branch"].split("/")[2:])
     assert (worktree / "README.md").read_text() == "still owned by child\n"
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "rollback not attempted" in report
     assert "observed uncommitted paths" in report
     assert "  - `README.md`" in report
@@ -5371,7 +5406,7 @@ def test_refactor_interrupted_agent_commit_rolls_back_remaining_untracked_files(
     assert (
         "forbidden agent commit" not in run_git(worktree, "log", "--format=%s").stdout
     )
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     assert "- committed processing units: 0" in report
     assert "uncommitted work rolled back" in report
 
@@ -5499,9 +5534,9 @@ def test_join_merges_committed_timestamps_before_sync(
 
     assert joined.exit_code == 0, joined.output
     assert _state(state_path)["run"]["state"] == "ready"
-    resolution = report_metadata(terminal_primary_report(joined).read_text())[
-        "conflict_resolution"
-    ]
+    resolution = report_metadata(
+        detail_path(terminal_primary_report(joined)).read_text()
+    )["conflict_resolution"]
     assert resolution["initial_conflicts"] == (
         [".cmoc/gt/realization/refactor/state.json"] if conflicting else []
     )
@@ -5641,7 +5676,7 @@ def test_join_recovers_import_after_missing_receipt_and_partial_cleanup(
         )
     joined = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert joined.exit_code == 0, joined.output
-    report = terminal_primary_report(joined).read_text()
+    report = detail_path(terminal_primary_report(joined)).read_text()
     checks = report_section(report, "検証範囲")
     assert "取り込みの事前条件: 以前の実行で完了" in checks
     assert "取り込み対象の差分検査: 以前の検査結果を使用" in checks
@@ -5717,7 +5752,7 @@ def test_join_preserves_unattributed_run_commit(
         == unexpected[0]
     )
     assert (context.run_worktree / "foreign.txt").read_text() == "unknown owner\n"
-    report = terminal_primary_report(failed).read_text()
+    report = detail_path(terminal_primary_report(failed)).read_text()
     assert "帰属" in report and "Codex CLI" in report_section(report, "次の操作")
     assert "cmoc run join" not in report_section(report, "次の操作")
     assert "cmoc run abandon" not in failed.output
@@ -5761,7 +5796,7 @@ def test_join_identifies_import_before_later_session_commit(
     monkeypatch.setattr(merge_module, "confirm_import", confirm_with_bounded_queries)
     joined = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert joined.exit_code == 0, joined.output
-    metadata = report_metadata(terminal_primary_report(joined).read_text())
+    metadata = report_metadata(detail_path(terminal_primary_report(joined)).read_text())
     assert metadata["run_join_commit"] == imported[0]
     assert run_git(root, "rev-parse", "HEAD").stdout.strip() != imported[0]
     assert (root / "human.txt").read_text() == "later human change\n"
@@ -5842,7 +5877,7 @@ def test_apply_confirms_only_complete_units_and_reuses_original_baseline(
     monkeypatch.setattr(apply_module, "run_codex_exec", execute)
     result = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
     assert result.exit_code == (1 if failed else 0), result.output
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     metadata = report_metadata(report)
     stages = metadata["apply_stages"]
     order = ["decision", "spec", "realization"]
@@ -5933,7 +5968,7 @@ def test_apply_rejects_cross_role_edits_before_each_commit(
     failed = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
     assert failed.exit_code == 1
     assert calls[-1] == role
-    report = terminal_primary_report(failed).read_text()
+    report = detail_path(terminal_primary_report(failed)).read_text()
     assert forbidden in report
     assert _state(state_path)["run"]["state"] == "error"
     assert not (Path(report_metadata(report)["run_worktree"]) / forbidden).exists()
@@ -6023,7 +6058,7 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
     )
     result = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert len(calls) == bool(expected), result.output
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     if expected:
         assert expected in report and response["report"] in report
     if case != "dangling":
@@ -6062,6 +6097,7 @@ def test_apply_reports_verification_and_review_when_spec_sync_is_incomplete(
     quote = "参照元の読み取りに失敗したため、別ファイルの参照は未確認です。"
     location = "spec 同期 (incomplete)"
     finding = {
+        "kind": "verification_gap",
         "summary": "同期で確認できなかった参照があります。",
         "evidence": [{"location": location, "quote": quote}],
     }
@@ -6074,7 +6110,7 @@ def test_apply_reports_verification_and_review_when_spec_sync_is_incomplete(
             }
         elif index == 3:
             assert call["cwd"] == root
-            assert "確認対象 report のパス" in call["prompt"]
+            assert "詳細記録のパス" in call["prompt"]
 
     calls = script_codex_calls(
         monkeypatch,
@@ -6084,7 +6120,16 @@ def test_apply_reports_verification_and_review_when_spec_sync_is_incomplete(
             (
                 0,
                 completed,
-                json.dumps({"result": {"status": "findings", "findings": [finding]}}),
+                json.dumps(
+                    {
+                        "result": {
+                            "status": "findings",
+                            "outcomes": [],
+                            "verification": [],
+                            "findings": [finding],
+                        }
+                    }
+                ),
             ),
         ],
         on_call=inspect,
@@ -6093,14 +6138,14 @@ def test_apply_reports_verification_and_review_when_spec_sync_is_incomplete(
     assert result.exit_code == 1, result.output
     assert len(calls) == 3
     assert _state(state_path)["run"]["state"] == "error"
-    report = terminal_primary_report(result).read_text()
+    report = detail_path(terminal_primary_report(result)).read_text()
     metadata = report_metadata(report)
     assert metadata["exit_code"] == 1 and metadata["terminal_classification"] == "error"
     assert metadata["apply_stages"]["spec"]["returncode"] == 0
     assert metadata["apply_stages"]["realization"]["status"] == "not_started"
 
     # 重要事項の抽出前から、機械生成した冒頭だけで各段階を識別できる。
-    frozen = next((root / ".cmoc/gu/log/codex").glob("*/*review*.md"))
+    frozen = detail_path(terminal_primary_report(result))
     assert str(frozen) in calls[-1]["prompt"]
     source = frozen.read_text()
     assert quote in report_section(source, location)
@@ -6111,9 +6156,12 @@ def test_apply_reports_verification_and_review_when_spec_sync_is_incomplete(
     assert "decision 全体の形式検証（検証 MCP）: 合格" in checks
     assert "spec 同期に必要な確認・検証: 未完了" in checks
     assert "realization 追従に必要な確認・検証: 未実行" in checks
-    assert report_section(report, "実行結果") == execution
-    assert report_section(report, "検証範囲") == checks
-    review = report_section(report, "重要事項の確認結果")
+    primary = terminal_primary_report(result).read_text()
+    assert "失敗" in primary and "spec 同期: 未完了" in primary
+    assert "realization 追従: 未実行" in primary
+    assert "decision 全体の形式検証（検証 MCP）: 合格" in primary
+    assert primary.count(finding["summary"]) == 1
+    review = report_section(primary, "検証範囲")
     assert finding["summary"] in review and location in review and quote in review
 
 
@@ -6164,7 +6212,7 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
     first = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
     assert first.exit_code == 1, first.output
     assert len(calls) == 3
-    report = terminal_primary_report(first).read_text()
+    report = detail_path(terminal_primary_report(first)).read_text()
     metadata = report_metadata(report)
     assert metadata["diff_base_commit"] == base
     for role in ("spec", "realization"):
@@ -6186,8 +6234,133 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
     assert len(calls) == 4
     second = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
     assert second.exit_code == 1 and len(calls) == 5
-    failed_report = terminal_primary_report(second).read_text()
+    failed_report = detail_path(terminal_primary_report(second)).read_text()
     assert "検証 MCP の実行結果がありません" in failed_report
     assert "合格" not in report_section(failed_report, "検証範囲")
     assert "spec 同期: 未実行" in report_section(failed_report, "実行結果")
     assert _state(state_path)["session"]["last_joined_apply_fork_commit"] is None
+
+
+def test_apply_reviews_final_detail_once_and_links_all_evidence(
+    ready_join_session,
+    tmp_path,
+    monkeypatch,
+    nonpersistent_codex_ids,
+    primary_report_review_runner,
+    primary_report_review_builder,
+):
+    """補正と自動 join を含め、確定分と要約の根拠を端末からたどる。"""
+    root, _, state_path = ready_join_session
+    setup_codex_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(review_module, "run_codex_exec", primary_report_review_runner)
+    opened = []
+    monkeypatch.setattr(runtime_cli, "open_primary_report_in_editor", opened.append)
+    completed = '{"type":"thread.started","thread_id":"apply-session"}\n{"type":"turn.completed"}\n'
+    choice = "既定値は A と B。互換性を保つ A を推奨。B は移行が必要です。"
+    evidence = [
+        {"location": "spec 同期 (completed)", "quote": "選択肢は A と B"},
+        {
+            "location": "realization 追従 (completed)",
+            "quote": "A は互換、B は移行が必要",
+        },
+    ]
+    summary = {
+        "status": "findings",
+        "outcomes": [
+            {
+                "summary": "表示を更新しました。",
+                "evidence": [
+                    {"location": "realization 追従 (completed)", "quote": "表示更新"}
+                ],
+            }
+        ],
+        "verification": [
+            {
+                "summary": "表示の検査に合格。",
+                "evidence": [
+                    {
+                        "location": "realization 追従 (completed)",
+                        "quote": "表示テスト合格",
+                    }
+                ],
+            }
+        ],
+        "findings": [
+            {"kind": kind, "summary": choice, "evidence": [item]}
+            for kind, item in zip(("caution", "decision"), evidence, strict=True)
+        ],
+    }
+    frozen = []
+    calls = []
+
+    def observe(index, call):
+        calls.append(call)
+        if index == 1:
+            assert call_decision_validation(call["argv"])["status"] == "ok"
+        if index == 4:
+            (call["cwd"] / "README.md").write_text("更新\n")
+        if index in (5, 6):
+            assert call["cwd"] == root and not calls[0]["cwd"].exists()
+            assert _state(state_path)["run"]["state"] == "ready"
+            detail = next((root / ".cmoc/gu/report/detail").glob("*.md"))
+            snapshot = detail.read_text()
+            frozen.append(snapshot)
+            parameter = build_primary_report_review_request(detail, root)
+            assert_output_schema(
+                call["argv"], root, parameter.structured_output_schema_path.read_bytes()
+            )
+            if index == 5:
+                assert call["prompt"] == parameter.prompt
+            else:
+                assert "resume" in call["argv"]
+            assert report_metadata(snapshot)["cleanup"] == "completed"
+            assert "検証不合格" in snapshot and "補正前の回答" in snapshot
+            assert snapshot.count("受理。処理単位を確定しました。") == 3
+            assert "不受理。この回答を成果に採用していません。" in snapshot
+            assert (
+                "表示テスト合格" in snapshot
+                and "重要事項確認の実行記録" not in snapshot
+            )
+            for prior in calls[:4]:
+                assert prior["prompt"] in snapshot
+
+    replies = [
+        "形式を確認",
+        "補正前の回答。取り消した変更。cmoc run abandon",
+        json.dumps({"status": "completed", "report": "選択肢は A と B"}),
+        json.dumps(
+            {
+                "status": "completed",
+                "report": "表示更新。表示テスト合格。A は互換、B は移行が必要",
+            }
+        ),
+        "確認の不受理出力",
+        json.dumps({"result": summary}),
+    ]
+    script_codex_calls(
+        monkeypatch, [(0, completed, text) for text in replies], on_call=observe
+    )
+    result = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 6 and frozen[0] == frozen[1]
+    primary = terminal_primary_report(result)
+    assert opened == [primary] and "人間の判断" in result.output
+    assert result.output.count(str(primary)) == 1
+    text = primary.read_text()
+    assert text.index("完了") < text.index("次の操作") < text.index(choice)
+    assert text.count(choice) == 1 and choice in report_section(text, "人間の判断")
+    assert "表示を更新しました。" in text and "表示の検査に合格。" in text
+    assert "取り消した変更" not in text and "cmoc run abandon" not in text
+    assert "確認の不受理出力" not in text
+    record = detail_path(primary).read_text()
+    assert record.startswith(frozen[0])
+    suffix = record[len(frozen[0]) :]
+    assert (
+        "確認の不受理出力" in suffix
+        and calls[4]["prompt"] in suffix
+        and calls[5]["prompt"] in suffix
+    )
+    for item in evidence:
+        assert item["location"] in text and item["quote"] in text
+        assert item["quote"] in report_section(record, item["location"])
+    assert (root / "README.md").read_text() == "更新\n"

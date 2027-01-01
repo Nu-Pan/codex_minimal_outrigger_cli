@@ -1,4 +1,4 @@
-"""非対話サブコマンドの primary report を保存してエディタで開く。
+"""非対話サブコマンドの詳細記録を固定し、確認後に primary report を保存する。
 
 個別 writer の確定情報を引き継ぎ、最外側で終端結果と実行記録を合わせて保存する。
 feedback report は最外側の invocation 結果を掲載し、immutable な publication と
@@ -22,13 +22,15 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .runtime_editor import select_editor
+from .runtime_errors import safe_text
+from .runtime_feedback_store import mask_feedback_text
 from .runtime_logging import SubcommandLogger, current_subcommand_logger
 from .runtime_paths import reports_dir, timestamp
 from .runtime_primary_report_render import (
     execution_notices,
     execution_record_markdown,
     feedback_statuses,
-    render_primary_report,
+    render_detail,
 )
 from .runtime_primary_report_review import (
     PrimaryReportReviewState,
@@ -46,16 +48,22 @@ from .runtime_report_markdown import (
     render_report_document,
     terminal_outcome,
 )
+from .runtime_report_summary import render_invocation_summary
 from .runtime_results import TerminalResult
 
 
 class PrimaryReportSaveError(RuntimeError):
     """primary report の保存確認に失敗した internal failure。"""
 
-    def __init__(self, target_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        target_path: Path | None = None,
+        message: str = "primary report の保存を確認できませんでした。",
+    ) -> None:
         """console へ未保存 path を漏らさず、診断用に対象だけを保持する。"""
-        super().__init__("primary report の保存を確認できませんでした。")
+        super().__init__(message)
         self.target_path = target_path
+        self.recovered: TerminalResult | None = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +89,7 @@ class PrimaryReportContext:
     completion_handler: Callable[[], None] | None = None
     finalization: ExitStack = field(default_factory=ExitStack)
     review: PrimaryReportReviewState = field(default_factory=PrimaryReportReviewState)
+    omit_editor: bool = False
 
 
 _PRIMARY_REPORT_CONTEXT: ContextVar[PrimaryReportContext | None] = ContextVar(
@@ -221,7 +230,7 @@ def recover_primary_report_save_failure() -> TerminalResult:
     )
 
 
-def save_prepared_primary_report(
+def save_prepared_detail(
     path: Path, classification: TerminalClassification, result: TerminalResult
 ) -> Path:
     """資源回収後も、保存済みの詳細と最新の終了情報を合わせて更新する。"""
@@ -244,14 +253,14 @@ def save_prepared_primary_report(
     return path
 
 
-def prepare_primary_report(
+def prepare_detail(
     path: Path,
     title: str,
     fields: dict[str, object],
     summary: ReportSummary,
     details: str,
 ) -> str:
-    """個別 report を描画し、終了時に追加される結果の反映に備える。"""
+    """state 初期化前の詳細を保存し、最外側での確定・確認に備える。"""
     # 保存が失敗しても既存 report を保ったまま、最外側で最新の確定情報を再保存できる。
     notices = execution_notices(current_subcommand_logger())
     summary = replace(
@@ -263,14 +272,97 @@ def prepare_primary_report(
     return render_report_document(title, fields, summary, details)
 
 
-def review_primary_report(
-    repository: Path, content: str, logger: SubcommandLogger
-) -> str:
-    """最外側で確定した全文に確認を加え、同じ invocation の取消を共有する。"""
-    # 中間 report はここへ渡さず、publication を兼ねる close は初回保存前に使う。
+def prepared_detail_path() -> Path | None:
+    """同じ invocation が中間保存した詳細記録だけを更新対象にする。"""
+    # 過去の実行のファイルは再利用しない。
     context = _PRIMARY_REPORT_CONTEXT.get()
-    state = context.review if context is not None else PrimaryReportReviewState()
-    return add_primary_report_review(repository, content, logger, state)
+    return context.prepared_report.path if context and context.prepared_report else None
+
+
+def should_open_primary_report() -> bool:
+    """すべての省略条件が成立した場合だけ今回の表示を省く。"""
+    # 判定できない場合も開く。
+    context = _PRIMARY_REPORT_CONTEXT.get()
+    return not (context and context.omit_editor)
+
+
+def _save_new(path: Path, content: str) -> None:
+    # 同じ実行 ID のファイルがすでにある場合は上書きしない。
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.open("x").close()
+    write_reserved_primary_report(path, content)
+
+
+def _feedback_fields(fields: dict[str, object], logger: SubcommandLogger) -> None:
+    # 以前の実行の修正を今回の成果に数えず、今回確定した修正だけをまとめる。
+    fixes = []
+    for event in logger.event_records():
+        if event.get("event") == "feedback_recovery_started":
+            fields["feedback_recovery"] = {
+                name: event.get(name)
+                for name in (
+                    "report_cut_id",
+                    "report_execution_id",
+                    "report_path",
+                    "publication_status",
+                )
+            }
+        outcome = event.get("result")
+        if (
+            event.get("event") == "feedback_issue_committed"
+            and isinstance(outcome, dict)
+            and outcome.get("changed_paths")
+        ):
+            fixes.append(
+                f"修正確定 {event['issue_id']}　{mask_feedback_text(outcome['reason'])}"
+            )
+    if fixes:
+        fields["confirmed_fixes"] = fixes
+
+
+@dataclass
+class _InvocationReports:
+    """今回の保存先、各ファイルの保存実績と、要約に使う確定情報。"""
+
+    command: str
+    context: PrimaryReportContext
+    fields: dict[str, object]
+    detail: Path
+    primary: Path
+    notices: tuple[str, ...]
+    verification: tuple[str, ...]
+    saved_detail: bool = False
+    saved_primary: bool = False
+
+    def save_summary(
+        self,
+        classification: TerminalClassification,
+        result: TerminalResult,
+        *,
+        error: str | None = None,
+    ) -> TerminalResult:
+        # 完了記録だけが失敗した場合も、同じ入力の確認結果を使い案内を更新する。
+        summary = render_invocation_summary(
+            self.command,
+            self.fields,
+            classification,
+            result,
+            self.context.review,
+            self.detail if self.saved_detail else None,
+            self.notices,
+            self.verification,
+            finalization_error=error,
+        )
+        writer = rewrite_primary_report if self.saved_primary else _save_new
+        writer(self.primary, summary.content)
+        self.saved_primary = True
+        self.context.omit_editor = summary.omit_editor
+        return replace(
+            result,
+            primary_report=self.primary,
+            primary_report_role=self.context.spec.role,
+            next_actions=summary.actions,
+        )
 
 
 def ensure_primary_report(
@@ -282,134 +374,188 @@ def ensure_primary_report(
     result: TerminalResult,
     logger: SubcommandLogger,
 ) -> TerminalResult:
-    """保存済み report を検証し、未作成の終了経路へ fallback を保存する。"""
-    context = _PRIMARY_REPORT_CONTEXT.get()
-    if (
-        result.primary_report is None
-        and context is not None
-        and context.prepared_report is not None
-    ):
-        prepared_path = context.prepared_report.path
-        if prepared_path.is_file() and prepared_path.stat().st_size:
-            result = replace(
-                result,
-                primary_report=prepared_path,
-                primary_report_role=context.spec.role,
-            )
-    if result.primary_report is not None:
-        report_path = result.primary_report
-        try:
-            _require_saved_report(report_path)
-            # feedback publication は hash 確定前に実行記録を描画する。
-            # その他の個別 report は最外側 invocation の終了時に記録を追加する。
-            if command_name == "feedback close":
-                content = report_path.read_text(encoding="utf-8")
-                if "\n## 実行記録\n" not in content:
-                    raise PrimaryReportSaveError(report_path)
-            else:
-                prepared = context.prepared_report if context is not None else None
-                if prepared is not None and prepared.path == report_path:
-                    updated = _finish_prepared_report(
-                        prepared,
-                        context.fields if context else {},
-                        classification,
-                        exit_code,
-                        result,
-                        logger,
-                    )
-                else:
-                    # 描画情報を伴わない保存済み report でも、実行情報は末尾に保つ。
-                    content = report_path.read_text(encoding="utf-8")
-                    body, separator, information = content.rpartition("\n## 実行情報\n")
-                    record = execution_record_markdown(logger)
-                    updated = (
-                        body.rstrip()
-                        + "\n\n"
-                        + record.rstrip()
-                        + "\n"
-                        + separator
-                        + information
-                        if separator
-                        else content.rstrip() + "\n\n" + record
-                    )
-                rewrite_primary_report(
-                    report_path,
-                    review_primary_report(repository, updated, logger),
-                )
-            if (
-                classification != "error"
-                and context is not None
-                and context.completion_handler is not None
-            ):
-                context.completion_handler()
-                context.completion_handler = None
-        except PrimaryReportSaveError:
-            raise
-        except BaseException as exc:
-            # 保存済み path の読み取りや execution record の追記も、完了契約を
-            # 確定するための report 保存処理に含める。
-            raise PrimaryReportSaveError(report_path) from exc
-        return result
-
-    spec = context.spec if context is not None else primary_report_spec(command_name)
+    """詳細記録の固定、確認、追記、今回の報告と完了記録の保存を順に行う。"""
+    # 個別処理が中間保存したファイルは詳細記録として使う。
+    spec = primary_report_spec(command_name)
     if spec is None:
         return result
+    context = _PRIMARY_REPORT_CONTEXT.get() or PrimaryReportContext(spec, {})
+    prepared = context.prepared_report
+    if result.primary_report is not None:
+        _require_saved_report(result.primary_report)
+        if not prepared or prepared.path != result.primary_report:
+            raise PrimaryReportSaveError(result.primary_report)
+    detail = reports_dir(repository, "detail") / f"{logger.execution_id}.md"
+    primary = reports_dir(repository, spec.directory) / detail.name
+    if prepared:
+        fields = {
+            **prepared.fields,
+            **context.fields,
+            "terminal_classification": classification,
+            "exit_code": exit_code,
+        }
+    else:
+        fields = dict(
+            _report_fields(
+                repository,
+                command_name,
+                command_argv,
+                classification,
+                exit_code,
+                result,
+                logger,
+                timestamp(),
+                spec,
+                context,
+            )
+        )
+    if result.result is not None:
+        fields["result"] = result.result
+    if command_name.startswith("feedback "):
+        _feedback_fields(fields, logger)
+    actions = result.next_actions
+    if not actions and classification != "error":
+        if prepared:
+            actions = prepared.summary.next_actions
+        elif command_name == "feedback close" and fields.get("current_cases"):
+            from .runtime_feedback_render import feedback_report_summary
 
-    target: Path | None = None
-    reserved = False
+            cases = fields["current_cases"]
+            if isinstance(cases, dict):
+                actions = feedback_report_summary(cases, "").next_actions
+    result = replace(
+        result, next_actions=actions, primary_report=None, primary_report_role=None
+    )
+    verification = prepared.summary.verification if prepared else ()
+    notices = execution_notices(logger)
+    if prepared and command_name == "decision apply" and classification != "error":
+        notices = tuple(dict.fromkeys((*prepared.summary.attention, *notices)))
+    review = context.review
+    reports = _InvocationReports(
+        command_name, context, fields, detail, primary, notices, verification
+    )
+    phase = "詳細記録の保存"
     try:
-        directory = reports_dir(repository, spec.directory)
-        directory.mkdir(parents=True, exist_ok=True)
-        generated_at = timestamp()
-        target = directory / f"{logger.execution_id}.md"
-        target.open("x").close()
-        reserved = True
-        fields = _report_fields(
-            repository,
-            command_name,
-            command_argv,
-            classification,
-            exit_code,
-            result,
-            logger,
-            generated_at,
-            spec,
-            context,
+        # 失敗時も本命処理の結果とログは保持し、確認の回答で上書きしない。
+        if prepared:
+            content = _finish_prepared_report(
+                prepared, fields, classification, exit_code, result, logger
+            )
+            if prepared.path != detail:
+                raise PrimaryReportSaveError(prepared.path)
+            _require_saved_report(detail)
+            rewrite_primary_report(detail, content)
+        else:
+            content = render_detail(
+                spec,
+                list(fields.items()),
+                classification,
+                result,
+                logger,
+                original_input=context.original_input,
+            )
+            _save_new(detail, content)
+        reports.saved_detail = True
+        logger.event(
+            "detail_saved",
+            detail_path=str(detail),
+            publication_execution_id=fields.get("publication_execution_id"),
+            publication_report=fields.get("publication_report"),
         )
-        content = render_primary_report(
-            spec,
-            fields,
-            classification,
-            result,
-            logger,
-            original_input=context.original_input if context is not None else None,
+        phase = "確認の終了処理"
+        appendix = add_primary_report_review(repository, detail, logger, review)
+        phase = "詳細記録への追記"
+        # 固定した本文は byte 単位で保ち、確認自身の記録をその後ろだけに置く。
+        if detail.read_bytes() != content.encode():
+            raise OSError("frozen detail was modified")
+        appendix = (
+            f"\n\n確認対象の終端（先頭から {len(content.encode())} bytes）" + appendix
         )
-        write_reserved_primary_report(
-            target, review_primary_report(repository, content, logger)
-        )
-        # 新規生成した report でも、保存後に join の終了記録を確定する。
-        reserved = False
-        if (
-            classification != "error"
-            and context is not None
-            and context.completion_handler is not None
-        ):
+        rewrite_primary_report(detail, content + appendix)
+        if review.stop_error:
+            phase = "確認の終了処理"
+            raise review.stop_error
+        phase = "primary report の保存"
+        result = reports.save_summary(classification, result)
+        phase = "完了記録の保存"
+        if classification != "error" and context.completion_handler:
             context.completion_handler()
             context.completion_handler = None
+        if logger.warning_messages:
+            context.omit_editor = False
+        return result
     except BaseException as exc:
-        if reserved and target is not None:
-            try:
-                target.unlink(missing_ok=True)
-            except OSError:
-                pass
-        if isinstance(exc, PrimaryReportSaveError):
-            raise
-        raise PrimaryReportSaveError(target) from exc
-    return replace(
-        result,
-        primary_report=target.resolve(),
-        primary_report_role=spec.role,
+        # 保存・必須後処理の失敗だけは本来の結果と区別して記録し、復旧方法を更新する。
+        context.omit_editor = False
+        raise _record_finalization_error(
+            reports, exc, phase, classification, result
+        ) from exc
+
+
+def _record_finalization_error(
+    reports: _InvocationReports,
+    error: BaseException,
+    phase: str,
+    classification: TerminalClassification,
+    result: TerminalResult,
+) -> PrimaryReportSaveError:
+    context = reports.context
+    # 成功を先取りした案内を残さず、保存できる側に元の結果と終了失敗を分けて示す。
+    cause = error.__cause__ or error
+    reason = type(cause).__name__
+    if isinstance(cause, OSError) and cause.strerror:
+        reason += f" {cause.strerror}"
+    message = f"{phase}に失敗しました（{reason}）。"
+    recovered = recover_primary_report_save_failure()
+    actions = recovered.next_actions or (
+        ("確認用プロセスの停止状況を確認してください。",)
+        if context.review.stop_error
+        else ("保存先の空き容量と権限、処理の状態を確認してください。",)
     )
+    recovered = replace(recovered, next_actions=actions)
+    reports.fields.update(context.fields, terminal_classification="error", exit_code=1)
+    review = context.review
+    if not reports.saved_detail:
+        review.description += " 詳細記録を固定できなかったため、全文が未確認です。"
+    elif phase == "確認の終了処理" and not review.stop_error:
+        review.description += f" {message} 確認できた範囲は不明です。"
+    original = f"本命処理の結果 {classification}。"
+    if result.result or result.completion_reason:
+        original += f" {result.result or result.completion_reason}。"
+    if dict(result.details).get("理由"):
+        original += safe_text(dict(result.details)["理由"])
+    if reports.saved_detail:
+        try:
+            with reports.detail.open("a", encoding="utf-8") as stream:
+                stream.write(
+                    "\n\n## 終了処理の判定\n\n"
+                    + fenced_text(
+                        f"{message}\n{original} 終了結果 error / 終了コード 1\n{recovered.details}\n"
+                        + "\n".join(actions)
+                    )
+                    + "\n"
+                )
+        except OSError:
+            reports.saved_detail = False
+    primary_failed = phase == "primary report の保存"
+    if not primary_failed:
+        try:
+            recovered = reports.save_summary(
+                "error", recovered, error=original + message
+            )
+        except BaseException as fallback_error:
+            message += f" primary report の保存も失敗しました（{type(fallback_error).__name__}）。"
+            if reports.saved_primary:
+                recovered = replace(
+                    recovered,
+                    primary_report=reports.primary,
+                    primary_report_role=context.spec.role,
+                )
+    failure = PrimaryReportSaveError(
+        reports.primary if primary_failed else reports.detail, message
+    )
+    failure.recovered = recovered
+    return failure
 
 
 def _finish_prepared_report(
@@ -455,7 +601,7 @@ def _finish_prepared_report(
         fields,
         summary,
         details,
-        execution_record=execution_record_markdown(logger),
+        execution_record=execution_record_markdown(logger, fields=fields),
     )
 
 
@@ -513,7 +659,7 @@ def write_reserved_primary_report(path: Path, content: str) -> None:
 
 
 def rewrite_primary_report(path: Path, content: str) -> None:
-    """既存の primary report を更新し、失敗時も保存済み内容を保持する。"""
+    """今回の報告または詳細記録を更新し、失敗時も保存済み内容を保持する。"""
     temporary_path: Path | None = None
     try:
         # close による flush 後に置換し、途中失敗では既存 report を保持する。
@@ -583,9 +729,20 @@ def _report_fields(
         known["completion_reason"] = "error"
     if command_name == "feedback report":
         known.update(feedback_statuses(logger))
+        if (
+            known.get("publication_established")
+            and known["current_pointer_update_status"] != "completed"
+        ):
+            known["current_pointer_update_status"] = "previously_completed"
+            key = (
+                "incomplete_diagnostic_status"
+                if known.get("publication_result") == "incomplete"
+                else "normal_publication_status"
+            )
+            known[key] = "previously_completed"
     if command_name == "feedback close" and result.next_actions:
         # doctor や未終了 run で開始できないときも、端末と同じ復旧手順を示す。
-        known.setdefault("next_operation", " ".join(result.next_actions))
+        known["next_operation"] = " ".join(result.next_actions)
 
     fields: list[tuple[str, object]] = [
         ("command", " ".join(command_argv)),
