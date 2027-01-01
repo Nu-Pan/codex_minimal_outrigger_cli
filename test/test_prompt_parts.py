@@ -112,6 +112,7 @@ def customized_prompt_markdown(path_context: AgentCallPathContext) -> str:
         static_sections=[SDHeader("caller static", "- static")],
         dynamic_sections=[SDHeader("caller dynamic", "- dynamic")],
         additional_placeholders={"work-root": path_context.work_root},
+        include_request_review_policy=True,
         include_cmoc_basic_instruction=True,
         include_document_reading_policy=True,
         include_reference_policy=True,
@@ -152,6 +153,7 @@ def _render_policy(
 
 
 _POLICY_FLAG_HEADINGS = (
+    ("include_request_review_policy", "# 依頼の目的と手段の確認"),
     ("include_cmoc_basic_instruction", "# cmoc basic instruction"),
     ("include_document_reading_policy", "# 文書の読み方"),
     ("include_reference_policy", "# reference policy"),
@@ -284,6 +286,7 @@ def test_complete_prompt_orders_objective_policies_and_caller_sections(
         "# feedback observation reporting",
         "# file access policy (readonly)",
         "# fundamental policy",
+        "# 依頼の目的と手段の確認",
         "# cmoc basic instruction",
         "# 文書の読み方",
         "# reference policy",

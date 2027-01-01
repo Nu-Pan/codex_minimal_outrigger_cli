@@ -12,7 +12,11 @@ from pathlib import Path
 import pytest
 import reference.other.path_model as path_model_module
 from _handoff_support import handoff_body
-from _request_builder_support import objective_sections
+from _request_builder_support import (
+    assert_assist_investigation,
+    assert_request_review_policy,
+    objective_sections,
+)
 from markdown_it import MarkdownIt
 from reference.mcp.editor_input_handoff.body import (
     EditorInputHandoffSource,
@@ -181,6 +185,7 @@ def test_handoff_guide_identifies_the_receiver_input(
     (template,) = [t for t in parser.parse(guide) if t.type == "fence"]
     assert template.info == "markdown"
     assert template.content == skeleton + "\n"
+    assert_request_review_policy(skeleton, selected=True)
     tokens = parser.parse(skeleton)
     assert all(marker not in t.content for t in tokens if t.type == "inline")
     assert [
@@ -233,7 +238,7 @@ def test_decision_assist_requires_investigation_and_evidence() -> None:
     criteria = objective["completion criteria"]
     assert '<cmoc_ref target="original_user_instruction"/>' in task
     assert "その後の対話に沿って" in task
-    assert "関連する decision・reference・spec の原文" in scope
+    assert_assist_investigation(prompt, scope)
     assert "調査結果、編集の要否、根拠にした原文" in criteria
     assert "decision の要求（明示された委任を含む）" in criteria
     assert "エージェントが spec で補った仕様、今回の要望・提案が区別" in criteria
@@ -246,7 +251,6 @@ def test_decision_assist_requires_investigation_and_evidence() -> None:
     fixed, dynamic = prompt.split('<cmoc_block id="original_user_instruction">')
     assert instruction not in fixed and instruction in dynamic
     rules = fixed.split("# 相談と編集の判断基準\n", 1)[1]
-    assert "現在の原文を調べ" in rules
     assert "人間の判断が必要な点は示し、それに依存しない作業を進める" in rules
     assert "自然言語部分は原則として日本語" in rules
     assert "# 決定の識別と検証" in rules

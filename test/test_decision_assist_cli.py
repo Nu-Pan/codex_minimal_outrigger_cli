@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import reference.other.path_model as path_model_module
 from _cli_support import runner
-from _request_builder_support import objective_sections
+from _request_builder_support import assert_assist_investigation, objective_sections
 
 import commons.runtime_cli as runtime_cli_module
 import commons.runtime_tui_input as tui_input
@@ -186,11 +186,8 @@ def test_decision_assist_has_no_session_precondition(
     assert "# file access policy (decision_assist)" in complete_prompt_skeleton
     objective = objective_sections(complete_prompt_skeleton)
     assert "編集を任された場合は、依頼された範囲で変更を反映" in objective["task"]
-    assert "decision・reference・spec の原文" in objective["scope"]
+    assert_assist_investigation(complete_prompt_skeleton, objective["scope"])
     assert "realization は調査しない" in objective["scope"]
-    rules = complete_prompt_skeleton.split("# 相談と編集の判断基準\n", 1)[1]
-    assert "関連箇所を確認して判断を見直す" in rules
-    assert "仕様から実装の現状や不具合の有無を断定しない" in rules
     assert len(calls) == 1
     parameter, kwargs = calls[0]
     assert parameter is built_parameters[1]

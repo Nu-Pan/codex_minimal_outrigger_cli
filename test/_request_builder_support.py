@@ -4,6 +4,8 @@ from pathlib import Path
 
 from _codex_support import codex_arg_value, codex_override_config
 from markdown_it import MarkdownIt
+from reference.other.struct_doc import render_sd_node_as_markdown
+from reference.prompt_builder.policy.request_review import build_request_review_policy
 from reference.request_builder.common.quota_probe import (
     PROBE_RESPONSE,
     build_quota_availability_probe_request,
@@ -43,6 +45,36 @@ def objective_sections(prompt: str) -> dict[str, str]:
         *(name for name in optional if name in sections),
     ]
     return sections
+
+
+def assert_request_review_policy(instructions: str, *, selected: bool) -> None:
+    """入力例を除いた指示で、対話用の共通規定を下位の見出しまで照合する。"""
+    # 見出しの重複と、見出しを伴わずに別の箇所へ混入した本文も検出する。
+    _, policy = build_request_review_policy()
+    heading, body = render_sd_node_as_markdown(policy).strip().split("\n\n", 1)
+    assert instructions.splitlines().count(heading) == selected
+    assert instructions.count(body) == selected
+    if not selected:
+        return
+
+    # 次の同階層の見出しまでを委任先と照合し、判断の見直しと承認の扱いを確かめる。
+    fundamental = instructions.split('<cmoc_block id="fundamental_policy">', 1)[1]
+    fundamental = fundamental.split("</cmoc_block>", 1)[0]
+    review = fundamental.split(heading + "\n", 1)[1].split("\n# ", 1)[0].strip()
+    assert review == body
+    reconsider, judgment = review.split("## 人間の判断が必要な場合\n")
+    assert "補足や指摘を受けたとき" in reconsider
+    assert "根拠に基づいて判断を見直す" in reconsider
+    assert "一律の事前承認を求めない" in judgment
+
+
+def assert_assist_investigation(prompt: str, scope: str) -> None:
+    """初回の調査範囲と、相談中に補足された場合の再確認を区別する。"""
+    # 共通規定に似た記述があっても、相談固有の指示を所定の節で確認する。
+    assert "関連する decision・reference・spec の現在の原文を判断の根拠とする" in scope
+    rules = prompt.split("# 相談と編集の判断基準\n", 1)[1].split("\n# ", 1)[0]
+    assert "補足や指摘を受けたら関連する原文を確かめ直す" in rules
+    assert "仕様から実装の現状や不具合の有無を断定しない" in rules
 
 
 def reference_schema_path(*parts: str) -> Path:

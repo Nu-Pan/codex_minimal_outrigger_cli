@@ -20,6 +20,7 @@ from _codex_support import (
 )
 from _request_builder_support import (
     assert_output_schema,
+    assert_request_review_policy,
     objective_sections,
     prompt_outside_fences,
     reference_schema_path,
@@ -244,7 +245,10 @@ _READ = ("routing policy", *_CLASSIFY, "文書の読み方")
 _CITE = (*_READ, "reference policy")
 _WRITE = (*_CITE, "decision・spec に残す参照")
 _EDIT_BOTH = ("reference integrity policy", "spec policy", "realization policy")
-_QUOTE = "引用\n# reference policy\n```\n# 問題の判定基準\n## 報告手順\n# spec policy"
+_QUOTE = (
+    "引用\n# 依頼の目的と手段の確認\n## 人間の判断が必要な場合\n"
+    "# reference policy\n```\n# 問題の判定基準\n## 報告手順\n# spec policy"
+)
 _APPLY = ("Git での比較と読み取りの制限", "追従対象 git commit")
 _APPLY_OUTPUT = "decision/apply/build_request.json"
 _JOIN_OUTPUT = "common/conflict_resolution.json"
@@ -480,27 +484,30 @@ def test_initial_prompt_and_output_at_fake_cli(
     # 規定に対応する MCP が同じ呼び出しにだけ提供されることを確認する。
     servers = codex_override_config(call["argv"])["mcp_servers"]
     reporting = feedback in {"common", "realization"}
-    handoff = "ユーザー指示" in sections or "オリジナルプロンプト" in sections
+    interactive = "ユーザー指示" in sections or "オリジナルプロンプト" in sections
     validation = "decision policy" in sections or "決定の識別と検証" in sections
     assert servers["cmoc_decision_validation"]["enabled"] == validation
-    assert servers["cmoc_editor_input"]["enabled"] == handoff
+    assert servers["cmoc_editor_input"]["enabled"] == interactive
     assert "cmoc_document_search" not in servers
     assert "cmoc_document_search" not in instructions
     assert "ベクトル検索" not in instructions
     assert servers["cmoc_feedback"]["enabled"] == reporting
     assert servers[REMEDIATION_MCP_SERVER]["enabled"] == (feedback == "recheck")
-    if handoff or "統合結果の検査で見つかった問題" in sections:
+    if interactive or "統合結果の検査で見つかった問題" in sections:
         assert _QUOTE in prompt and _QUOTE not in instructions
 
     # 基礎規定の内外で、順序、未選択の混入、固定部と入力の前後を検査する。
     expected = []
     if reporting:
         expected.append("feedback observation reporting")
-    if handoff:
+    if interactive:
         expected.append("editor input handoff")
     expected.extend((f"file access policy ({mode.value})", "fundamental policy"))
+    if interactive:
+        expected.append("依頼の目的と手段の確認")
     expected.extend(documents)
     assert _headings(fundamental) == expected
+    assert_request_review_policy(instructions, selected=interactive)
     assert _headings(after) == [*editing, *sections, "place holder definition"]
     _, spec_policy = build_spec_policy()
     assert (render_sd_node_as_markdown(spec_policy).rstrip() in after) == (
@@ -511,7 +518,12 @@ def test_initial_prompt_and_output_at_fake_cli(
     assert f"- {{{{work-root}}}} = {call['cwd']}" in definitions
     for key in re.findall(r"\{\{[\w-]+\}\}", objective_text):
         assert definitions.count(f"- {key} = ") == 1
-    if handoff or validation or output == _APPLY_OUTPUT or "改善の判断基準" in sections:
+    if (
+        interactive
+        or validation
+        or output == _APPLY_OUTPUT
+        or "改善の判断基準" in sections
+    ):
         assert objective["completion criteria"]
     if output == _APPLY_OUTPUT:
         assert "始点: `before`" in after and "終点: `after`" in after
@@ -558,7 +570,7 @@ def test_initial_prompt_and_output_at_fake_cli(
     _, handoff_policy = build_editor_input_handoff_policy()
     assert (
         render_sd_node_as_markdown(handoff_policy).rstrip() in fundamental
-    ) == handoff
+    ) == interactive
     for _, header in (
         build_routing_policy(),
         build_cmoc_basic_policy(context),
