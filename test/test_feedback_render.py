@@ -234,6 +234,39 @@ def test_invocation_only_combines_checks_quoted_in_full(tmp_path):
     assert "検証範囲（20行）" in report_section(content, "成果と残る課題")
 
 
+def test_invocation_combines_checks_quoted_from_first_to_last_result(tmp_path):
+    # 詳細記録の最初の検査本文から最後の検査本文までを続けて引用する。
+    first = "取り込みの事前条件: 完了"
+    middle = "取り込み対象の差分検査: 完了"
+    last = "取り込み先と準備済みの成果の一致を確認しました。"
+    location = "検証範囲・23～25行"
+    quote = f"{first}`\n- `{middle}`\n- `{last}"
+    summary = "取り込みの事前条件と差分を検査し、成果の一致を確認しました。"
+    content = _invocation(
+        tmp_path,
+        {
+            "run_start_preconditions": "completed",
+            "join_preconditions": "completed",
+            "join_diff_validation": "completed",
+            "merge_status": "completed",
+        },
+        verification=[
+            {
+                "summary": summary,
+                "evidence": [{"location": location, "quote": quote}],
+            }
+        ],
+    )
+    # 引用した全結果は要約の根拠として一度ずつ、引用していない検査は別項目に残す。
+    checks = report_text(report_section(content, "検証範囲"))
+    for value in (first, middle, last):
+        assert checks.count(value) == 1
+    explanation, other = checks.splitlines()
+    for value in (summary, location, first, middle, last):
+        assert value in explanation
+    assert "編集 run の開始条件: 完了" in other
+
+
 def test_publication_notice_preserves_log_path_symbols():
     path = "/repo/<target>&value/log`name.jsonl"
     rendered = publication_notice(path)

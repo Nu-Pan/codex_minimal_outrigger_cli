@@ -357,6 +357,17 @@ def _unchanged(command: str, fields: dict[str, object]) -> bool:
     return False
 
 
+def _check_excerpts(checks: list[str]) -> dict[str, str]:
+    # 詳細記録の箇条書きから、結果の本文だけ、または装飾ごと引用できる。
+    # 本文から本文までの複数行引用では、両端の行に片方の区切りだけが残る。
+    excerpts = {}
+    for check in checks:
+        code = inline_code(check)
+        for text in (check, code, code.removeprefix("`"), code.removesuffix("`")):
+            excerpts[text] = check
+    return excerpts
+
+
 def render_invocation_summary(
     command: str,
     fields: dict[str, object],
@@ -438,6 +449,14 @@ def render_invocation_summary(
     groups: dict[str, list[str]] = {}
     sources: dict[str, list[str]] = {}
     case_notes: dict[str, dict[str, list[str]]] = {}
+    _, checks = apply_progress(fields.get("apply_stages"))
+    recorded = [
+        " ".join(safe_text(check).split())
+        for check in (*verification, *checks, *recorded_checks(fields))
+    ]
+    check_excerpts = (
+        _check_excerpts(recorded) if command == "feedback report" and detail else {}
+    )
     quoted_checks: set[str] = set()
 
     def add(group: str, summary: str, source: str) -> None:
@@ -471,16 +490,22 @@ def render_invocation_summary(
                     refs.append(source)
             return
 
-        # 成果の根拠に検証結果を引用する場合もある。詳細記録の箇条書き
-        # から複数行を引用した場合は、検査ごとの行に分けて照合する。
+        # 成果の根拠に検証結果を引用する場合もある。
         for e in item["evidence"]:
-            source = f"{e['location']}「{e['quote']}」"
-            add(group, item["summary"], source)
-            if command == "feedback report" and detail and "検証範囲" in e["location"]:
-                quoted_checks.update(
-                    " ".join(line.split()).removeprefix("- ")
-                    for line in e["quote"].splitlines()
-                )
+            location, quote = e["location"], e["quote"]
+            if check_excerpts and "検証範囲" in location:
+                # 結果まで一致した行だけ装飾を外し、同じ根拠位置にまとめる。
+                excerpts = []
+                for line in quote.splitlines():
+                    text = " ".join(line.split()).removeprefix("- ")
+                    if text in check_excerpts:
+                        check = check_excerpts[text]
+                        quoted_checks.add(check)
+                        excerpts.append(check)
+                    else:
+                        excerpts.append(line)
+                quote = "」「".join(excerpts)
+            add(group, item["summary"], f"{location}「{quote}」")
 
     findings = accepted.get("findings", [])
     for kind, group in (
@@ -504,12 +529,9 @@ def render_invocation_summary(
     for field, label in (("outcomes", "成果と残る課題"), ("verification", "検証範囲")):
         for item in accepted.get(field, []):
             add_review(label, item)
-    _, checks = apply_progress(fields.get("apply_stages"))
-    recorded = (*verification, *checks, *recorded_checks(fields))
     for check in recorded:
         # 結果まで含む一行が既に根拠として読めるときだけ、個別の再掲を省く。
-        key = " ".join(safe_text(check).split())
-        if key in quoted_checks or inline_code(key) in quoted_checks:
+        if check in quoted_checks:
             continue
         add("検証範囲", check, "検証範囲")
     if not recorded and not groups.get("検証範囲"):
