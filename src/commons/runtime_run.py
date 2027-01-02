@@ -144,8 +144,8 @@ _LIFECYCLE_LOCKS = threading.local()
 
 
 @contextmanager
-def run_lifecycle_lock(root: Path, session_id: str) -> Iterator[None]:
-    """session と run の lifecycle 操作を repository 内で直列化する。"""
+def run_lifecycle_lock(root: Path, session_id: str | None = None) -> Iterator[None]:
+    """session 特定前から取得でき、同じ thread の復旧処理が再入できる排他。"""
     # {{work-root}}/spec/app_spec/sub_command/editing_run.md
     # session fork/join/abandon も同じ state・branch・worktree を操作するため、
     # session_fork_lock と異なる per-run lock を使うと stale な ready state の

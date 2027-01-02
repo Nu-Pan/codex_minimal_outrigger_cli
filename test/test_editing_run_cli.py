@@ -99,6 +99,7 @@ from commons.runtime_run_lifecycle import (
     start_editing_run,
     worktree_change_paths,
 )
+from commons.runtime_session_join import SessionJoinRecord, pending_session_join
 from commons.runtime_state import (
     RunPart,
     SessionPart,
@@ -2304,6 +2305,100 @@ def test_start_run_rechecks_session_branch_under_lock(
 
     assert state_path.read_bytes() == state_before
     assert current_branch(root) == changed_branch
+    assert not list((root / ".cmoc" / "gu" / "worktree").glob("*/*"))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["decision", "apply"], ["session", "join"], ["session", "abandon"]],
+    ids=["start", "join", "abandon"],
+)
+def test_session_operations_recheck_run_cleanup_under_lock(
+    ready_join_session, monkeypatch, command
+):
+    """待機中に別 run が ready 初期化直後に停止したら、後処理を優先する。"""
+    root, branch, path = ready_join_session
+    lock = git_module.git_common_dir(root) / "cmoc-session-fork.lock"
+    flock = fcntl.flock
+    record = None
+
+    def stop_before_lock(fd, operation):
+        # 事前検査の後、実際の排他取得の直前に no-op join の未完了記録を残す。
+        nonlocal record
+        if operation == fcntl.LOCK_EX and lock.exists() and os.path.samefile(fd, lock):
+            assert record is None
+            context = _prepare_run(ready_join_session, kind="realization_refactor")
+            head = context.run_fork_commit
+            record = join_state_module.JoinRecord(
+                context,
+                original_source_head=head,
+                target_head=head,
+                prepared_head=head,
+                target_commit=head,
+                target_tree=merge_module.tree_id(root, head),
+                preparation_started=True,
+                import_started=True,
+                imported=True,
+                hook="none",
+                workload_post_join=True,
+            )
+            record.save()
+            state = SessionState.from_dict(_state(path))
+            state.run = RunPart()
+            write_state(path, state)
+        return flock(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", stop_before_lock)
+    monkeypatch.setattr(runtime_cli, "run_doctor_preprocess", Mock())
+    new_run_target = Mock(side_effect=AssertionError("new run started"))
+    monkeypatch.setattr(lifecycle_module, "new_run_target", new_run_target)
+    result = runner.invoke(app, command, catch_exceptions=False)
+
+    assert result.exit_code == 1, result.output
+    assert record is not None
+    new_run_target.assert_not_called()
+    assert current_branch(root) == branch
+    state = SessionState.from_dict(_state(path))
+    assert state.session.state == "active"
+    assert state.run == RunPart(
+        "error", "realization_refactor", RUN_BRANCH, record.context.run_fork_commit
+    )
+    assert record.context.run_worktree.is_dir()
+    assert join_state_module.load_join_record(root, SESSION_ID) == record
+    report = detail_path(terminal_primary_report(result)).read_text()
+    for text in (result.output, report_section(report, "次の操作")):
+        assert "cmoc run join" in text and "cmoc run abandon" not in text
+
+
+def test_start_run_rechecks_pending_session_join_under_lock(
+    ready_run_session, monkeypatch
+):
+    """session join が準備を記録して停止したら active・ready でも開始しない。"""
+    root, branch, path = ready_run_session
+    original_ready = lifecycle_module.require_ready_session
+    before = path.read_bytes()
+
+    def stop_after_ready_check():
+        ready = original_ready()
+        home = ready[4].session.session_home_branch
+        record = SessionJoinRecord(
+            merge_module.MergeContext(root, SESSION_ID, branch, root, home, root),
+            original_source_head=git_module.head_commit(root),
+            preparation_started=True,
+            pending_action="doctor",
+        )
+        record.save()
+        return ready
+
+    monkeypatch.setattr(
+        lifecycle_module, "require_ready_session", stop_after_ready_check
+    )
+    with pytest.raises(CmocError, match="session join の復旧") as error:
+        start_editing_run("decision_apply")
+
+    assert "cmoc session join" in " ".join(error.value.next_actions)
+    assert pending_session_join(root, root) is not None
+    assert path.read_bytes() == before
     assert not list((root / ".cmoc" / "gu" / "worktree").glob("*/*"))
 
 
