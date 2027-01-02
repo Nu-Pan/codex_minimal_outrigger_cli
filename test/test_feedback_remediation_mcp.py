@@ -138,11 +138,83 @@ def _checked(invoke, value):
     return {"validation_id": checked["validation_id"]}
 
 
-def _rejected(result):
+def _rejected(result, path=None):
     # 再検査に必要な箇所と理由を確認する。
     assert result["status"] == "rejected" and result["reason"] and result["path"], (
         result
     )
+    if path is not None:
+        assert result["path"] == path, result
+    return result["reason"]
+
+
+def _check_proposal_errors(invoke, candidate, identity):
+    # 判定と作業失敗のどちらでも、別の形式の必須項目を要求しない。
+    for proposal in (candidate, _failure(identity)):
+        for changes, path in (
+            ({"issue_id": "fbi_" + "z" * 26}, "$.result.issue_id"),
+            ({"verification": []}, "$.result.verification"),
+            ({"extra": 1}, "$.result"),
+        ):
+            reason = _rejected(
+                invoke(Tool.VALIDATE_RESULT, {"result": proposal["result"] | changes}),
+                path,
+            )
+            assert "required property" not in reason and "$.result.status" not in reason
+
+    # 形式を判別できない入力では、判定や作業失敗の一方を決めつけない。
+    for fields in ({}, {"status": "fixed", "error": "中断"}):
+        reason = _rejected(invoke(Tool.VALIDATE_RESULT, {"result": fields}), "$.result")
+        assert "status" in reason and "error" in reason
+    unknown = candidate["result"] | {"status": "unknown"}
+    _rejected(invoke(Tool.VALIDATE_RESULT, {"result": unknown}), "$.result.status")
+
+    # 部分修正でも、失敗した検証を示し、正しい変更パスや人間への依頼を否定しない。
+    for status in ("fixed", "human_required"):
+        value = _remediation_output(identity, status)
+        value["result"]["changed_paths"] = candidate["result"]["changed_paths"]
+        value["result"]["verification"][0]["status"] = "failed"
+        reason = _rejected(
+            invoke(Tool.VALIDATE_RESULT, value), "$.result.verification[0].status"
+        )
+        assert "passed" in reason
+        assert "changed_paths" not in reason and "human_action" not in reason
+
+    # 分類が一意なら、変更パスと検証記録の誤りをともに示す。
+    fixed = _remediation_output(identity, "fixed")
+    fixed["result"]["verification"][0]["status"] = "failed"
+    reason = _rejected(invoke(Tool.VALIDATE_RESULT, fixed), "$.result")
+    assert "$.result.changed_paths" in reason
+    assert "$.result.verification[0].status" in reason
+
+    # 人間対応で差分なしの場合は不合格の検証も許される。
+    unchanged = _remediation_output(identity, "human_required")
+    unchanged["result"]["verification"][0].update(status="failed", method="")
+    unchanged["result"]["human_action"] = None
+    reason = _rejected(invoke(Tool.VALIDATE_RESULT, unchanged), "$.result")
+    assert "$.result.verification[0].method" in reason
+    assert "$.result.human_action" in reason
+    assert "changed_paths" not in reason and "passed" not in reason
+    del unchanged["result"]["changed_paths"]
+    reason = _rejected(invoke(Tool.VALIDATE_RESULT, unchanged), "$.result")
+    assert "changed_paths" in reason and "passed" not in reason
+
+    # 変更パスの過不足と重複は申告欄に対応付ける。
+    paths = candidate["result"]["changed_paths"]
+    for incorrect, problem in (
+        ([paths[1]], paths[0]),
+        (paths + ["other"], "other"),
+        (paths + paths, "重複"),
+    ):
+        reason = _rejected(
+            invoke(
+                Tool.VALIDATE_RESULT,
+                {"result": candidate["result"] | {"changed_paths": incorrect}},
+            ),
+            "$.result.changed_paths",
+        )
+        assert problem in reason
+    assert invoke(Tool.GET_ISSUE)["submission"] is None
 
 
 def test_retry_resume_proposal_and_receipt(issue_run, monkeypatch):
@@ -225,35 +297,25 @@ def test_retry_resume_proposal_and_receipt(issue_run, monkeypatch):
                     "changed_paths": paths,
                     "unexpected_paths": ["reference/spec.md"],
                 }
-                _rejected(invoke(Tool.VALIDATE_RESULT, candidate))
+                reason = _rejected(invoke(Tool.VALIDATE_RESULT, candidate), "worktree")
+                assert "reference/spec.md" in reason
                 (worktree / "reference/spec.md").write_bytes(
                     (root / "reference/spec.md").read_bytes()
                 )
-                for proposal in (candidate, _failure(identity)):
-                    for changes in (
-                        {"issue_id": "fbi_" + "z" * 26},
-                        {"verification": []},
-                        {"extra": 1},
-                    ):
-                        _rejected(
-                            invoke(
-                                Tool.VALIDATE_RESULT,
-                                {"result": proposal["result"] | changes},
-                            )
-                        )
-                for incorrect in ([paths[1]], paths + ["other"], paths + paths):
-                    _rejected(
-                        invoke(
-                            Tool.VALIDATE_RESULT,
-                            {
-                                "result": candidate["result"]
-                                | {"changed_paths": incorrect}
-                            },
-                        )
-                    )
+                _check_proposal_errors(invoke, candidate, identity)
                 failure = _checked(invoke, _failure(identity))
                 _rejected(invoke(Tool.SUBMIT_RESULT, failure))
                 _rejected(invoke(Tool.SUBMIT_RESULT, {"validation_id": "unknown"}))
+                # 検査後にパスが増えた場合も、再検査を求めて元の ID を失効させる。
+                before_add = _checked(invoke, candidate)
+                extra = worktree / "extra.md"
+                extra.write_text("extra")
+                reason = _rejected(
+                    invoke(Tool.SUBMIT_RESULT, before_add), "$.result.changed_paths"
+                )
+                assert "extra.md" in reason and "再検査" in reason
+                extra.unlink()
+                _rejected(invoke(Tool.SUBMIT_RESULT, before_add), "validation_id")
                 # パスが同じでも mode と内容の変化はそれぞれ再検査を必要とする。
                 moved = worktree / "moved.md"
                 mode = moved.stat().st_mode

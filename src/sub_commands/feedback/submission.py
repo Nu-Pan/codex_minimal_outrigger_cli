@@ -1,6 +1,7 @@
 """一件の feedback 修正で固定した資料、検査済みの案と単一の受付を管理する。"""
 
 import secrets
+from collections import Counter
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -45,12 +46,65 @@ def _reject(path: str, reason: str) -> dict[str, str]:
     return {"status": "rejected", "path": path, "reason": reason}
 
 
+def _proposal_errors(
+    errors: list[ValidationError], result: dict[str, object]
+) -> list[ValidationError]:
+    # anyOf の枝番号で、もう一方の報告形式を要求する枝を除く。
+    missing = "status" if "error" in result else "error"
+    required = [e for e in errors if not e.relative_path and e.validator == "required"]
+    other_kind = {
+        e.relative_schema_path[0]
+        for e in required
+        if isinstance(e.validator_value, list) and missing in e.validator_value
+    }
+    errors = [e for e in errors if e.relative_schema_path[0] not in other_kind]
+
+    # 判定の分類、同じ分類なら部分修正の有無に合う枝を優先する。
+    # 一つに絞れたらその枝の全違反を、絞れなければ判別に必要な欄の違反を返す。
+    for field in ("status", "changed_paths"):
+        if len({e.relative_schema_path[0] for e in errors}) == 1:
+            return errors
+        if field not in result:
+            return [e for e in errors if e in required]
+        violations = [e for e in errors if tuple(e.relative_path) == (field,)]
+        if not violations:
+            continue
+        excluded = {e.relative_schema_path[0] for e in violations}
+        errors = [e for e in errors if e.relative_schema_path[0] not in excluded]
+        if not errors:
+            return violations
+    return errors
+
+
 def _schema_error(error: ValidationError) -> dict[str, str]:
-    # anyOf の全体エラーだけでは修正箇所が不明なため、枝の具体的な理由も返す。
-    details = dict.fromkeys(
-        f"{child.json_path} {child.message}" for child in error.context
-    )
+    # 合否は公開 schema 全体で検査済み。result の anyOf だけ該当する診断を選ぶ。
+    if error.validator != "anyOf" or error.json_path != "$.result":
+        return _reject(error.json_path, error.message)
+    errors = error.context
+    result = error.instance
+    if isinstance(result, dict):
+        if ("status" in result) == ("error" in result):
+            return _reject(
+                error.json_path,
+                "判定案の status と作業失敗の error はどちらか一方を指定してください。",
+            )
+        errors = _proposal_errors(errors, result)
+
+    # 一箇所ならその欄を直接指し、複数箇所なら各理由にパスを添える。
+    if len({e.json_path for e in errors}) == 1:
+        return _reject(
+            errors[0].json_path, "\n".join(dict.fromkeys(e.message for e in errors))
+        )
+    details = dict.fromkeys(f"{e.json_path} {e.message}" for e in errors)
     return _reject(error.json_path, "\n".join(details) or error.message)
+
+
+class _ProposalMismatch(ValueError):
+    def __init__(self, path: str, reason: str) -> None:
+        # 確定時の診断にも、MCP 応答と同じ申告箇所を残す。
+        super().__init__(f"{path} {reason}")
+        self.path = path
+        self.reason = reason
 
 
 class RemediationCall:
@@ -94,6 +148,8 @@ class RemediationCall:
         assert isinstance(arguments, dict)
         try:
             return deepcopy(self._dispatch(RemediationTool(name), arguments))
+        except _ProposalMismatch as exc:
+            return _reject(exc.path, f"{exc.reason} 再検査してください。")
         except (CmocError, OSError, ValueError) as exc:
             # 差分が取得できなければ、検査済み・受付済みとして扱わない。
             return _reject("worktree", f"照合できません。再検査してください。{exc}")
@@ -199,8 +255,17 @@ class RemediationCall:
             raise ValueError(f"想定外差分があります。{inspection.unexpected_paths}")
         paths = result["changed_paths"]
         if sorted(paths) != inspection.changed_paths:
-            raise ValueError(
-                f"$.result.changed_paths の重複または過不足があります。実差分は {inspection.changed_paths} です。"
+            # 正しい申告まで列挙せず、照会時点の実差分との違いを示す。
+            counts = Counter(paths)
+            actual = set(inspection.changed_paths)
+            problems = {
+                "重複": [p for p, count in counts.items() if count > 1],
+                "不足": sorted(actual - counts.keys()),
+                "過剰": sorted(counts.keys() - actual),
+            }
+            raise _ProposalMismatch(
+                "$.result.changed_paths",
+                " ".join(f"{key} {items}" for key, items in problems.items() if items),
             )
         recheck = self._issue.get("reconfirmation")
         if (
@@ -208,7 +273,9 @@ class RemediationCall:
             and recheck
             and decision.state_hash(inspection.state) in recheck["cycle_states"]
         ):
-            raise ValueError("$.result.status の修正が過去の循環状態に戻っています。")
+            raise _ProposalMismatch(
+                "$.result.status", "修正が過去の循環状態に戻っています。"
+            )
 
         # 開始時のファイルと現在の内容・種別・mode、差分外の依存条件と案を固定する。
         basis = decision.decision_basis(inspection.state, result, recheck)
