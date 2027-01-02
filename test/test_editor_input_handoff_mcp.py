@@ -17,7 +17,11 @@ from unittest.mock import Mock
 import pytest
 from _handoff_support import handoff_body, handoff_input
 from jsonschema.validators import Draft202012Validator
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
+from reference.mcp.editor_input_handoff.body import build_editor_input_handoff_body
 from reference.mcp.editor_input_handoff.guide import build_editor_input_handoff_guide
+from reference.other.doc_ref_model import DocRef
 
 import commons.runtime_editor_input_handoff_mcp as handoff_mcp
 from commons.runtime_editor_input_handoff import start_editor_input_handoff
@@ -574,6 +578,17 @@ def test_handoff_mcp_strips_unexpected_target_result_fields(
         {"open_questions": "\t"},
         {"references": None},
         {"references": [{"file_path": "/document.md"}]},
+        # schema を満たしても、後続の ID が DocRef の検査に通らなければ全体を拒否する。
+        {
+            "references": [
+                {"description": "first", "file_path": "/document.md", "id": None},
+                {
+                    "description": "private input",
+                    "file_path": None,
+                    "id": "DEC-00000１",
+                },
+            ]
+        },
         {
             "references": [
                 {"description": "first", "file_path": None, "id": "DEC-000001"},
@@ -591,7 +606,7 @@ def test_handoff_mcp_strips_unexpected_target_result_fields(
 )
 def test_invalid_handoff_fields_leave_target_untouched(handoff_transport, change):
     """不正入力は拒否され、受信側へ上書き要求が届かない。"""
-    # 参照の後続要素も含め、正本 schema で許可されない項目を見逃さない。
+    # 参照の後続要素も含め、不正な項目が一つでもあれば接続前に拒否する。
     target_id, connection = handoff_transport
     result = handoff_mcp._submit(
         {**handoff_input(target_id, "private input"), **change}
@@ -720,13 +735,18 @@ def test_handoff_uses_canonical_body_and_typed_references(
     tmp_path, handoff_transport, handoff_source
 ):
     """ファイル参照と ID 参照を型付きの値へ変換し、正本 builder で本文へ組み込む。"""
-    from reference.mcp.editor_input_handoff.body import build_editor_input_handoff_body
-    from reference.other.doc_ref_model import DocRef
-
-    target_id, connection = handoff_transport
     # 同じファイルへの複数の説明、repository 外の資料、両区分の ID を引き渡す。
+    target_id, connection = handoff_transport
     reference_path = tmp_path / "src/worker.py"
-    external_path = tmp_path.parent / "related-notes.md"
+    external_path = tmp_path.parent / '関連`"資料"\n- [DEC-000001].md'
+    external_description = "  背景資料の `{{work-root}}`  "
+    references = [
+        DocRef("処理本体", reference_path, None),
+        DocRef("Worker.run", reference_path, None),
+        DocRef(external_description, external_path, None),
+        DocRef("ログの決定事項", None, "DEC-000001"),
+        DocRef("ログの仕様", None, "SPC-000002"),
+    ]
     fields = handoff_input(target_id, "本文を保持する <!-- コメント -->\n続き")
     # 推測・提案やエージェントが補った仕様を、人間の決定と分けて渡す。
     fields["background"] = (
@@ -739,36 +759,20 @@ def test_handoff_uses_canonical_body_and_typed_references(
     )
     fields["references"] = [
         {
-            "description": "処理本体",
-            "file_path": str(reference_path),
-            "id": None,
-        },
-        {
-            "description": "Worker.run",
-            "file_path": str(reference_path),
-            "id": None,
-        },
-        {
-            "description": "背景資料",
-            "file_path": str(external_path),
-            "id": None,
-        },
-        {"description": "ログの決定事項", "file_path": None, "id": "DEC-000001"},
-        {"description": "ログの仕様", "file_path": None, "id": "SPC-000002"},
+            "description": ref.description,
+            "file_path": str(ref.file_path) if ref.file_path is not None else None,
+            "id": ref.id,
+        }
+        for ref in references
     ]
+    # 同じ入力を二度送り、いずれも正本 builder による全文と一致することを確かめる。
     expected = build_editor_input_handoff_body(
         **{
             key: value
             for key, value in fields.items()
             if key not in {"target_id", "references"}
         },
-        references=[
-            DocRef("処理本体", reference_path, None),
-            DocRef("Worker.run", reference_path, None),
-            DocRef("背景資料", external_path, None),
-            DocRef("ログの決定事項", None, "DEC-000001"),
-            DocRef("ログの仕様", None, "SPC-000002"),
-        ],
+        references=references,
         source=handoff_source,
     )
     for _ in range(2):
@@ -777,19 +781,38 @@ def test_handoff_uses_canonical_body_and_typed_references(
         sent = b"".join(call.args[0] for call in connection.sendall.call_args_list)
         request = json.loads(sent)
         assert request["payload"] == {"target_id": target_id, "content": expected}
-    background, rest = expected.split("# 決定事項と理由\n")
-    decisions, questions = rest.split("# 未確定事項\n")
+
+    # 送信された本文の自由記述と送信元情報を、それぞれ対応する項目で確認する。
+    body = request["payload"]["content"]
+    background, rest = body.split("# 決定事項と理由\n")
+    decisions, rest = rest.split("# 未確定事項\n")
+    questions, rest = rest.split("# 参照情報\n")
+    reference_list, source = rest.split("# 送信元情報\n")
     assert fields["background"] in background
     assert decisions.strip() == f"```markdown\n{fields['decisions']}\n```"
     assert fields["open_questions"] in questions
-    assert "<!-- コメント -->" in expected
-    assert str(reference_path) in expected
-    assert "Worker.run" in expected
-    assert str(external_path) in expected
-    assert "DEC-000001" in expected
-    assert "SPC-000002" in expected
-    assert handoff_source.codex_call_id in expected
-    assert target_id not in expected
+    assert "<!-- コメント -->" in background
+    assert handoff_source.codex_call_id in source
+    assert target_id not in body
+
+    # 参照先ごとにインラインコードを JSON として復元し、ID とパスの中の文字列を区別する。
+    [listing] = SyntaxTreeNode(MarkdownIt().parse(reference_list)).children
+    assert listing.type == "bullet_list"
+    groups = {}
+    for item in listing.children:
+        location, *descriptions = (
+            json.loads(node.content) if node.type == "code_inline" else node.content
+            for node in item.walk()
+            if node.type in {"code_inline", "text"}
+        )
+        assert location not in groups
+        groups[location] = descriptions
+    assert groups == {
+        str(reference_path): ["Worker.run", "処理本体"],
+        str(external_path): [external_description],
+        "[DEC-000001]": ["ログの決定事項"],
+        "[SPC-000002]": ["ログの仕様"],
+    }
 
 
 @pytest.mark.usefixtures("handoff_source")
