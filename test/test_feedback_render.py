@@ -188,6 +188,52 @@ def test_invocation_combines_verdict_and_review_evidence(tmp_path, excerpt):
         assert value in section
 
 
+def test_invocation_matches_questions_to_quoted_case_lines_without_ids(tmp_path):
+    # 詳細記録の行を Markdown ごと引用する。共有のファイル名だけでは案件を決めない。
+    first, second = (_case(n, "inconclusive") for n in (1, 2))
+    cases = {case["issue_id"]: case for case in (first, second)}
+    for case, value in zip((first, second), ("10 秒", "30 秒"), strict=True):
+        case["verification"]["reason"] = f"期限を {value} にするかは不明。"
+        case["verification"]["decision_basis"]["current_evidence"] = [
+            {"path": "設定例.md", "location": "期限", "finding": f"既定値は {value}"}
+        ]
+    detail = render_current_cases(cases)
+
+    def citation(text):
+        # 案件 ID は行番号にも引用にも含めない。
+        line, quote = next(
+            (i, s) for i, s in enumerate(detail.splitlines(), 1) if text in s
+        )
+        return {"location": f"現在の案件一覧の {line} 行目", "quote": quote}
+
+    def question(summary, *sources):
+        # 同じ質問に付いた根拠を一緒に渡す。
+        return {"kind": "decision", "summary": summary, "evidence": list(sources)}
+
+    reason = citation("期限を 10 秒")
+    evidence = citation("既定値は 30 秒")
+    shared = {"location": "現在の案件一覧", "quote": "設定例.md"}
+    first_question = question("この期限を採用しますか？", reason)
+    second_question = question("この既定値を使いますか？", shared, evidence)
+    ambiguous = question("例は必要ですか？", shared)
+    content = _invocation(
+        tmp_path,
+        {
+            "publication_established": True,
+            "publication_report": tmp_path / "published.md",
+            "current_cases": cases,
+        },
+        findings=[first_question, second_question, ambiguous],
+    )
+    for case, finding in ((first, first_question), (second, second_question)):
+        section = report_section(content, case["case_id"])
+        assert content.count(finding["summary"]) == 1 and finding["summary"] in section
+        for source in finding["evidence"]:
+            assert source["location"] in section and source["quote"] in section
+    assert content.count(ambiguous["summary"]) == 1
+    assert ambiguous["summary"] in report_section(content, "人間の判断")
+
+
 def test_invocation_only_combines_checks_quoted_in_full(tmp_path):
     # 成果と検証にまたがる根拠、複数行の引用、一部だけ引用された検査を照合する。
     count = "feedback の案件判定の確定記録: 7 件"
