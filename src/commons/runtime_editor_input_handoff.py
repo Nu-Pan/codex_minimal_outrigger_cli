@@ -84,18 +84,13 @@ def _rejected(code: str, message: str, retryable: bool) -> dict[str, object]:
 class EditorInputHandoffTarget:
     """登録中はガイドを公開し、editor 待機中だけ本文の上書きを受け付ける。"""
 
-    def __init__(
-        self,
-        repository: Path,
-        input_path: Path,
-        complete_prompt_skeleton: str,
-    ) -> None:
+    def __init__(self, repository: Path, input_path: Path) -> None:
         """target identity と一時 transport state を初期化する。"""
+        # ガイドの作成に成功するまでは、同名の既存ファイルを削除対象にしない。
         self.repository = repository.resolve()
         self.input_path = input_path
         self.handoff_guide_path = input_path.with_suffix(".guide.md")
-        self._complete_prompt_skeleton = complete_prompt_skeleton
-        self._guide_created = False
+        self._guide_bytes: bytes | None = None
         self._token = secrets.token_bytes(EDITOR_INPUT_HANDOFF_TOKEN_BYTES)
         self._target_id: str | None = None
         self.execution_id: str | None = None
@@ -115,14 +110,17 @@ class EditorInputHandoffTarget:
             raise RuntimeError("editor input handoff target is not active")
         return self._target_id
 
-    def start(self) -> None:
+    def start(self, complete_prompt_skeleton: str) -> None:
         """editor の起動前に target を登録し、ガイドを取得可能にする。"""
         # 本文を検証し、ガイドの作成を済ませてから target ID を発行する。
         validate_editor_input_file(self.repository, self.input_path)
-        guide_text = build_editor_input_handoff_guide(self._complete_prompt_skeleton)
-        with self.handoff_guide_path.open("x", encoding="utf-8", newline="") as guide:
-            self._guide_created = True
-            guide.write(guide_text)
+        guide_bytes = build_editor_input_handoff_guide(complete_prompt_skeleton).encode(
+            "utf-8"
+        )
+        with self.handoff_guide_path.open("xb") as guide:
+            # 書き込み途中の失敗でも、今回作成したファイルを close で回収する。
+            self._guide_bytes = guide_bytes
+            guide.write(guide_bytes)
         self._handoff_guide_directory_fd = _open_directory_for_unlink(
             self.handoff_guide_path.parent
         )
@@ -213,7 +211,7 @@ class EditorInputHandoffTarget:
                     self.repository, self._target_id
                 )
         finally:
-            if self._guide_created:
+            if self._guide_bytes is not None:
                 self._remove_handoff_guide()
 
     def _serve(self) -> None:
@@ -305,13 +303,7 @@ class EditorInputHandoffTarget:
                 return _rejected("target_unavailable", "editor is not waiting", False)
             self._current_submission_accepted = True
         if "content" not in payload:
-            # 編集中の本文を代用せず、保持済みガイドの文面をそのまま返す。
-            try:
-                validate_editor_input_file(self.repository, self.handoff_guide_path)
-                guide_text = self.handoff_guide_path.read_bytes().decode("utf-8")
-            except CmocError, OSError, UnicodeError:
-                return {"status": "error", "message": "handoff guide is unavailable"}
-            return {"status": "ok", "guide_text": guide_text}
+            return self._guide_result()
         content = payload["content"]
         assert isinstance(content, str)
         try:
@@ -319,6 +311,21 @@ class EditorInputHandoffTarget:
         except CmocError, OSError, UnicodeError:
             return _rejected("write_failed", "editor input overwrite failed", False)
         return _accepted()
+
+    def _guide_result(self) -> dict[str, object]:
+        """登録時のガイドと一致する文面だけを返し、差し替えられた本文を公開しない。"""
+        # 末尾の追記も検出しつつ、差し替え後のファイルを無制限に読み込まない。
+        expected = self._guide_bytes
+        assert expected is not None
+        try:
+            validate_editor_input_file(self.repository, self.handoff_guide_path)
+            with self.handoff_guide_path.open("rb") as guide:
+                data = guide.read(len(expected) + 1)
+        except CmocError, OSError:
+            data = None
+        if data != expected:
+            return {"status": "error", "message": "handoff guide is unavailable"}
+        return {"status": "ok", "guide_text": expected.decode("utf-8")}
 
     def _overwrite(self, content: str) -> None:
         """target を再検証し、同じ regular file 全体を UTF-8 content で置換する。"""
@@ -366,9 +373,9 @@ def start_editor_input_handoff(
 ) -> EditorInputHandoffTarget:
     """一時 target を登録する。上書きの受付は begin_editor_wait で開始する。"""
     # 登録が途中で失敗しても作成済みのガイドと route を回収する。
-    target = EditorInputHandoffTarget(repository, input_path, complete_prompt_skeleton)
+    target = EditorInputHandoffTarget(repository, input_path)
     try:
-        target.start()
+        target.start(complete_prompt_skeleton)
     except BaseException as exc:
         target.close()
         # 割り込みを通常の起動エラーに変換しない。

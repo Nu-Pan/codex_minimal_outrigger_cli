@@ -117,34 +117,68 @@ def test_handoff_guide_returns_complete_large_receiver_template(
 
 @pytest.mark.usefixtures("nonpersistent_handoff_ids")
 def test_unavailable_guide_never_returns_editor_content(
-    tmp_path, monkeypatch, get_guide_result
+    tmp_path, input_path, monkeypatch, get_guide_result
 ):
     """同じ active target で各取得失敗と復帰を検証し、登録・受信 thread を共用する。"""
+    # 差し替え先と元のガイドを区別できる本文を用意する。
     monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
-    work = tmp_path / ".cmoc/gu/log/editor_input/input.md"
-    work.parent.mkdir(parents=True)
-    work.write_text("private editor content")
-    target = start_editor_input_handoff(tmp_path, work, "{{original-prompt-here}}")
+    body = b"private editor content"
+    input_path.write_bytes(body)
+    target = start_editor_input_handoff(
+        tmp_path, input_path, "{{original-prompt-here}}"
+    )
     try:
-        guide_bytes = target.handoff_guide_path.read_bytes()
-        for damage in ("missing", "invalid_utf8", "symlink"):
-            target.handoff_guide_path.unlink()
-            if damage == "invalid_utf8":
-                target.handoff_guide_path.write_bytes(b"\xff")
-            elif damage == "symlink":
-                target.handoff_guide_path.symlink_to(work)
+        guide_path = target.handoff_guide_path
+        guide_bytes = guide_path.read_bytes()
+        replacements = {
+            "invalid_utf8": b"\xff",
+            "same_size": body.ljust(len(guide_bytes)),
+            "appended": guide_bytes + body,
+            "line_endings": guide_bytes.replace(b"\n", b"\r\n"),
+        }
+        for damage in ("missing", "symlink", "hardlink", *replacements):
+            guide_path.unlink()
+            if damage == "symlink":
+                guide_path.symlink_to(input_path)
+            elif damage == "hardlink":
+                guide_path.hardlink_to(input_path)
+            elif damage in replacements:
+                guide_path.write_bytes(replacements[damage])
             result = get_guide_result({"target_id": target.target_id})
+            assert body.decode() not in json.dumps(result), damage
             assert result["status"] == "error", damage
-            assert "private editor content" not in json.dumps(result), damage
-            assert work.read_text() == "private editor content", damage
+            assert input_path.read_bytes() == body, damage
 
             # 正常取得へ戻し、前の失敗結果の使い回しが次の故障を隠さないようにする。
-            target.handoff_guide_path.unlink(missing_ok=True)
-            target.handoff_guide_path.write_bytes(guide_bytes)
+            guide_path.unlink(missing_ok=True)
+            guide_path.write_bytes(guide_bytes)
             assert get_guide_result({"target_id": target.target_id}) == {
                 "status": "ok",
                 "guide_text": guide_bytes.decode("utf-8"),
             }, damage
+    finally:
+        target.close()
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+def test_handoff_guide_rejects_extra_fields_for_active_target(
+    tmp_path, input_path, monkeypatch, get_guide_result
+):
+    """宛先が有効でも、本文やパスを含む取得要求は受け付けない。"""
+    # 上書きも受け付ける状態で、余分な入力だけを変えて結果を比べる。
+    monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
+    target = start_editor_input_handoff(
+        tmp_path, input_path, "{{original-prompt-here}}"
+    )
+    try:
+        target.begin_editor_wait()
+        arguments = {"target_id": target.target_id}
+        for field in ("content", "file_path"):
+            result = get_guide_result({**arguments, field: "private input"})
+            assert result["status"] == "error", field
+            assert "private input" not in json.dumps(result), field
+            assert input_path.read_bytes() == b"", field
+        assert get_guide_result(arguments)["status"] == "ok"
     finally:
         target.close()
 
