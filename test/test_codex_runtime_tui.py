@@ -1203,6 +1203,7 @@ def test_concurrent_initial_handoffs_keep_process_sources(directory, monkeypatch
         work.write_text("initial")
         target = start_editor_input_handoff(directory, work, "{{original-prompt-here}}")
         try:
+            target.begin_editor_wait()
             barrier.wait(timeout=5)
             server = codex_override_config(call["argv"])["mcp_servers"][
                 "cmoc_editor_input"
@@ -1671,6 +1672,7 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
         # 実際のガイドを読み、直接入力と同じ確定手順を通す。
         monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(repository))
         with closing(start_editor_input_handoff(repository, path, skeleton)) as target:
+            target.begin_editor_wait()
             guide = handoff_mcp._get_handoff_guide({"target_id": target.target_id})
             assert guide["status"] == "ok"
             assert guide["guide_text"] == build_editor_input_handoff_guide(skeleton)

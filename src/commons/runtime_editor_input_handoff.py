@@ -82,7 +82,7 @@ def _rejected(code: str, message: str, retryable: bool) -> dict[str, object]:
 
 
 class EditorInputHandoffTarget:
-    """一つの editor input file だけを editor 待機中に公開する target。"""
+    """登録中はガイドを公開し、editor 待機中だけ本文の上書きを受け付ける。"""
 
     def __init__(
         self,
@@ -104,7 +104,7 @@ class EditorInputHandoffTarget:
         self._server_thread: threading.Thread | None = None
         self._current_connection: socket.socket | None = None
         self._current_submission_accepted = False
-        self._accepting = False
+        self._waiting_for_editor = False
         self._closed = False
         self._handoff_guide_directory_fd: int | None = None
 
@@ -116,9 +116,9 @@ class EditorInputHandoffTarget:
         return self._target_id
 
     def start(self) -> None:
-        """認証付き loopback TCP で active target を開始する。"""
+        """editor の起動前に target を登録し、ガイドを取得可能にする。"""
+        # 本文を検証し、ガイドの作成を済ませてから target ID を発行する。
         validate_editor_input_file(self.repository, self.input_path)
-        # 登録前に受信先の雛形を独立した file へ保存し、既存 file は上書きしない。
         guide_text = build_editor_input_handoff_guide(self._complete_prompt_skeleton)
         with self.handoff_guide_path.open("x", encoding="utf-8", newline="") as guide:
             self._guide_created = True
@@ -152,7 +152,6 @@ class EditorInputHandoffTarget:
             self._listener = listener
             self._target_id = target_id
             self.execution_id = execution_id
-            self._accepting = True
         logger = current_subcommand_logger()
         if logger is not None:
             logger.event(
@@ -167,23 +166,24 @@ class EditorInputHandoffTarget:
             name=f"cmoc-editor-input-loopback-{port}",
             daemon=True,
         )
-        try:
-            self._server_thread.start()
-        except BaseException:
-            with self._state_lock:
-                self._accepting = False
-                self._listener = None
-                self._server_thread = None
-            listener.close()
-            raise
+        self._server_thread.start()
+
+    def begin_editor_wait(self) -> None:
+        """editor の起動成功後、待機終了時の close まで本文の上書きを許可する。"""
+        # 受付の判断と停止を同じ lock で直列化する。
+        with self._state_lock:
+            if self._closed or self._target_id is None:
+                raise RuntimeError("editor input handoff target is not active")
+            self._waiting_for_editor = True
 
     def close(self) -> None:
         """新規受付を止め、受付済み submission 完了後に target を無効化する。"""
+        # 受付済みの取得・上書きだけを最後まで処理する。
         with self._state_lock:
             if self._closed:
                 return
             self._closed = True
-            self._accepting = False
+            self._waiting_for_editor = False
             listener = self._listener
             pending_connection = (
                 self._current_connection
@@ -203,22 +203,25 @@ class EditorInputHandoffTarget:
                 pending_connection.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-        if self._server_thread is not None:
+        # 登録中に中断された場合は未起動の thread を join しない。
+        if self._server_thread is not None and self._server_thread.ident is not None:
             self._server_thread.join()
-        if self._target_id is not None:
-            remove_editor_input_handoff_target_route(self.repository, self._target_id)
-        # 受付済み取得・上書きを完了してから、target 固有のガイドを破棄する。
-        if self._guide_created:
-            self._remove_handoff_guide()
-        else:
-            _close_directory_fd(self._take_handoff_guide_directory_fd())
+        # route の削除に失敗しても、独立したガイドとその directory fd は回収する。
+        try:
+            if self._target_id is not None:
+                remove_editor_input_handoff_target_route(
+                    self.repository, self._target_id
+                )
+        finally:
+            if self._guide_created:
+                self._remove_handoff_guide()
 
     def _serve(self) -> None:
         """submission を一接続ずつ処理して同一 target の上書きを直列化する。"""
         assert self._listener is not None
         while True:
             with self._state_lock:
-                if not self._accepting:
+                if self._closed:
                     return
             try:
                 connection, _ = self._listener.accept()
@@ -227,7 +230,7 @@ class EditorInputHandoffTarget:
             except OSError:
                 return
             with self._state_lock:
-                if not self._accepting:
+                if self._closed:
                     connection.close()
                     return
                 self._current_connection = connection
@@ -294,9 +297,12 @@ class EditorInputHandoffTarget:
             return _rejected("invalid_input", "invalid handoff body request", False)
         if payload["target_id"] != self.target_id:
             return _rejected("target_unavailable", "target is not active", False)
+        # 登録だけで利用できるのはガイド取得に限る。起動前の上書きは保留しない。
         with self._state_lock:
-            if not self._accepting:
+            if self._closed:
                 return _rejected("target_unavailable", "target is not active", False)
+            if "content" in payload and not self._waiting_for_editor:
+                return _rejected("target_unavailable", "editor is not waiting", False)
             self._current_submission_accepted = True
         if "content" not in payload:
             # 編集中の本文を代用せず、保持済みガイドの文面をそのまま返す。
@@ -335,27 +341,22 @@ class EditorInputHandoffTarget:
         finally:
             os.close(descriptor)
 
-    def _take_handoff_guide_directory_fd(self) -> int | None:
-        """handoff guide の cleanup 用 directory descriptor を一度だけ取り出す。"""
-        directory_fd = self._handoff_guide_directory_fd
-        self._handoff_guide_directory_fd = None
-        return directory_fd
-
     def _remove_handoff_guide(self) -> None:
         """保持した directory から guide を削除し、親 path の差し替えを追従しない。"""
-        directory_fd = self._take_handoff_guide_directory_fd()
+        # ガイドを作成した directory の fd がない場合だけ親を再検査する。
+        directory_fd = self._handoff_guide_directory_fd
+        self._handoff_guide_directory_fd = None
         if directory_fd is None:
             _unlink_handoff_guide_if_parent_is_safe(
                 self.repository, self.handoff_guide_path
             )
             return
         try:
-            try:
-                os.unlink(self.handoff_guide_path.name, dir_fd=directory_fd)
-            except FileNotFoundError:
-                pass
+            os.unlink(self.handoff_guide_path.name, dir_fd=directory_fd)
+        except FileNotFoundError:
+            pass
         finally:
-            _close_directory_fd(directory_fd)
+            os.close(directory_fd)
 
 
 def start_editor_input_handoff(
@@ -363,12 +364,16 @@ def start_editor_input_handoff(
     input_path: Path,
     complete_prompt_skeleton: str,
 ) -> EditorInputHandoffTarget:
-    """editor 待機期間に使う一時 handoff target を開始する。"""
+    """一時 target を登録する。上書きの受付は begin_editor_wait で開始する。"""
+    # 登録が途中で失敗しても作成済みのガイドと route を回収する。
     target = EditorInputHandoffTarget(repository, input_path, complete_prompt_skeleton)
     try:
         target.start()
-    except Exception as exc:
+    except BaseException as exc:
         target.close()
+        # 割り込みを通常の起動エラーに変換しない。
+        if not isinstance(exc, Exception):
+            raise
         raise CmocError(
             "editor input handoff target を開始できませんでした。",
             [
@@ -388,12 +393,6 @@ def _open_directory_for_unlink(path: Path) -> int | None:
         return os.open(path, flags)
     except OSError:
         return None
-
-
-def _close_directory_fd(directory_fd: int | None) -> None:
-    """保持した cleanup 用 directory fd を閉じる。"""
-    if directory_fd is not None:
-        os.close(directory_fd)
 
 
 def _unlink_handoff_guide_if_parent_is_safe(root: Path, path: Path) -> None:

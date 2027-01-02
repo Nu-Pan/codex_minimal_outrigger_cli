@@ -7,7 +7,6 @@
 
 import os
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -28,6 +27,7 @@ def test_editor_input_reuses_saved_path_and_preserves_existing_data(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     handoff_start: Mock,
+    editor_popen: Mock,
 ) -> None:
     """同じ本文 path を保存まで使い、別実行と旧データの変更を避ける。"""
     # 採番の順序・永続化は test_runtime_ids.py、logger の ID 引き継ぎは
@@ -55,18 +55,20 @@ def test_editor_input_reuses_saved_path_and_preserves_existing_data(
         lambda command: "/fake/code" if command == "code" else None,
     )
 
-    def fake_run(argv: list[str]) -> SimpleNamespace:
+    def edit() -> int:
+        (argv,) = editor_popen.call_args.args
         path = Path(argv[-1])
         assert argv == ["/fake/code", "--wait", str(path)]
         assert handoff_start.return_value.close.call_count == len(opened)
         opened.append(path)
+        assert handoff_start.return_value.begin_editor_wait.call_count == len(opened)
         assert path.read_bytes() == b""
         path.write_text(
             f"<!-- editor note -->\ninput-{len(opened)}\n", encoding="utf-8"
         )
-        return SimpleNamespace(returncode=0)
+        return 0
 
-    monkeypatch.setattr(prompt_editor_input_module.subprocess, "run", fake_run)
+    editor_popen.return_value.wait.side_effect = edit
     paths = []
     for number in (1, 2):
         input_path = prompt_editor_input_module.reserve_prompt_editor_input(tmp_path)
@@ -210,7 +212,7 @@ def test_editor_input_rejects_invalid_final_file_without_reading(
 @pytest.mark.parametrize("operation", ["edit", "collect"])
 def test_editor_input_rejects_path_outside_input_directory(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    editor_popen: Mock,
     input_path: Path,
     relative_path: str,
     operation: str,
@@ -220,10 +222,6 @@ def test_editor_input_rejects_path_outside_input_directory(
     outside.parent.mkdir(parents=True, exist_ok=True)
     outside.write_text("do not overwrite\n", encoding="utf-8")
 
-    def unexpected_run(_argv: list[str]) -> SimpleNamespace:
-        pytest.fail("invalid input must not reach the editor")
-
-    monkeypatch.setattr(prompt_editor_input_module.subprocess, "run", unexpected_run)
     with pytest.raises(CmocError, match="editor input file"):
         if operation == "edit":
             prompt_editor_input_module.edit_prompt_editor_input(
@@ -231,6 +229,7 @@ def test_editor_input_rejects_path_outside_input_directory(
             )
         else:
             prompt_editor_input_module.collect_prompt_editor_input(tmp_path, outside)
+    editor_popen.assert_not_called()
     assert outside.read_text(encoding="utf-8") == "do not overwrite\n"
     assert input_path.read_bytes() == b""
 
@@ -301,18 +300,20 @@ def test_editor_input_keeps_input_when_editor_fails(
     monkeypatch: pytest.MonkeyPatch,
     input_path: Path,
     handoff_start: Mock,
+    editor_popen: Mock,
 ) -> None:
     """異常終了でも入力は復旧用に残し、handoff の終了処理を呼ぶ。"""
     monkeypatch.setattr(
         prompt_editor_input_module, "_select_editor", lambda: ["fake-editor"]
     )
 
-    def failed_editor(argv: list[str]) -> SimpleNamespace:
+    def failed_editor() -> int:
+        (argv,) = editor_popen.call_args.args
         handoff_start.return_value.close.assert_not_called()
         Path(argv[-1]).write_text("recoverable input\n", encoding="utf-8")
-        return SimpleNamespace(returncode=7)
+        return 7
 
-    monkeypatch.setattr(prompt_editor_input_module.subprocess, "run", failed_editor)
+    editor_popen.return_value.wait.side_effect = failed_editor
     with pytest.raises(CmocError, match="正常終了"):
         prompt_editor_input_module.edit_prompt_editor_input(
             tmp_path, input_path, _SKELETON

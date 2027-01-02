@@ -5,6 +5,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from reference.prompt_builder.editor_input import (
@@ -81,15 +82,27 @@ def edit_prompt_editor_input(
             file=sys.stderr,
             flush=True,
         )
-        # エディタが戻った後は target を drain・無効化してから処理を進める。
-        result = subprocess.run(argv)
-    finally:
+        # 起動の成否が判明するまで、表示済みの宛先にも上書きを許可しない。
+        editor_process = subprocess.Popen(argv)
+    except BaseException:
         target.close()
-    if result.returncode != 0:
+        raise
+
+    # 待機終了・取消の直後に受付を止め、受付済みの上書きを完了させる。
+    with editor_process as editor:
+        try:
+            with closing(target):
+                target.begin_editor_wait()
+                returncode = editor.wait()
+        except BaseException:
+            # 待機が中断された場合も、子 process を残さない。
+            editor.kill()
+            raise
+    if returncode != 0:
         raise CmocError(
             "エディタが正常終了しませんでした。",
             ["エディタの状態を確認してから cmoc コマンドを再実行してください。"],
-            f"command: {' '.join(argv)}\nreturncode: {result.returncode}",
+            f"command: {' '.join(argv)}\nreturncode: {returncode}",
         )
 
 

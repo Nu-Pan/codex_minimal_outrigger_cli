@@ -6,6 +6,7 @@
 """
 
 import json
+import os
 import socket
 import threading
 from dataclasses import replace
@@ -129,6 +130,7 @@ def test_editor_wait_accepts_only_active_repository_target_and_last_content(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     handoff_source,
+    editor_popen: Mock,
 ) -> None:
     """表示 target だけを待機中に受理し、最後の全面上書きを確定入力にする。"""
     input_path = prompt_editor_input_module.reserve_prompt_editor_input(tmp_path)
@@ -147,14 +149,29 @@ def test_editor_wait_accepts_only_active_repository_target_and_last_content(
         raising=False,
     )
 
-    def fake_run(_argv: list[str]) -> SimpleNamespace:
-        """editor 待機中に別 process 相当の MCP submission を送る。"""
+    expected_guide = build_editor_input_handoff_guide(_SKELETON)
+    expected_result = {"status": "ok", "guide_text": expected_guide}
+
+    def spawn(_argv: list[str]) -> Mock:
+        """登録済みでも起動完了まではガイドだけを取得できる。"""
         target_id = displayed[0].removeprefix("editor input handoff target ID: ")
         assert input_path.read_bytes() == b""
         guide_paths = list(input_path.parent.glob("*.guide.md"))
         assert len(guide_paths) == 1
-        expected_guide = build_editor_input_handoff_guide(_SKELETON)
         assert guide_paths[0].read_text() == expected_guide
+        monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
+        assert (
+            handoff_mcp._get_handoff_guide({"target_id": target_id}) == expected_result
+        )
+        early = handoff_mcp._submit(handoff_input(target_id, "before editor wait"))
+        assert early["status"] == "rejected"
+        assert early["code"] == "target_unavailable"
+        assert input_path.read_bytes() == b""
+        return editor_popen.return_value
+
+    def wait() -> int:
+        """editor 待機中に別 process 相当の MCP submission を送る。"""
+        target_id = displayed[0].removeprefix("editor input handoff target ID: ")
         monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path / "other"))
         assert (
             handoff_mcp._get_handoff_guide({"target_id": target_id})["status"]
@@ -164,7 +181,6 @@ def test_editor_wait_accepts_only_active_repository_target_and_last_content(
             handoff_mcp._submit(handoff_input(target_id, "wrong repository"))
         )
         monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
-        expected_result = {"status": "ok", "guide_text": expected_guide}
         assert (
             handoff_mcp._get_handoff_guide({"target_id": target_id}) == expected_result
         )
@@ -177,9 +193,10 @@ def test_editor_wait_accepts_only_active_repository_target_and_last_content(
             handoff_mcp._get_handoff_guide({"target_id": target_id}) == expected_result
         )
         results.append(handoff_mcp._submit(handoff_input(target_id, "final input\n")))
-        return SimpleNamespace(returncode=0)
+        return 0
 
-    monkeypatch.setattr(prompt_editor_input_module.subprocess, "run", fake_run)
+    editor_popen.side_effect = spawn
+    editor_popen.return_value.wait.side_effect = wait
     prompt_editor_input_module.edit_prompt_editor_input(
         tmp_path,
         input_path,
@@ -228,6 +245,7 @@ def test_handoff_revalidates_file_and_repository_on_each_overwrite(
         tmp_path, input_path, "{{original-prompt-here}}"
     )
     try:
+        target.begin_editor_wait()
         request = {
             "protocol": EDITOR_INPUT_HANDOFF_PROTOCOL_VERSION,
             "repository": str((tmp_path / "other").resolve()),
@@ -283,6 +301,51 @@ def test_handoff_rejects_symlinked_input_directory(
 
 
 @pytest.mark.usefixtures("nonpersistent_handoff_ids")
+@pytest.mark.parametrize("stage", ["registration_log", "thread_start"])
+def test_interrupted_registration_removes_route_and_guide(
+    tmp_path, input_path, monkeypatch, stage
+):
+    """target ID の登録直後に中断されても、入力だけを残して割り込みを伝える。"""
+    logger = Mock()
+    monkeypatch.setattr(handoff_module, "current_subcommand_logger", lambda: logger)
+    if stage == "registration_log":
+        logger.event.side_effect = KeyboardInterrupt
+    else:
+        monkeypatch.setattr(
+            threading.Thread, "start", Mock(side_effect=KeyboardInterrupt)
+        )
+
+    with pytest.raises(KeyboardInterrupt):
+        start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+
+    target_id = logger.event.call_args.kwargs["target_id"]
+    assert parse_editor_input_handoff_target_id(tmp_path, target_id) is None
+    assert not input_path.with_suffix(".guide.md").exists()
+    assert input_path.read_bytes() == b""
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+def test_route_cleanup_failure_still_removes_guide(tmp_path, input_path, monkeypatch):
+    """route の削除失敗を伝えつつ、ガイドの削除と directory fd の解放を行う。"""
+    target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+    directory_fd = target._handoff_guide_directory_fd
+    monkeypatch.setattr(
+        handoff_module,
+        "remove_editor_input_handoff_target_route",
+        Mock(side_effect=PermissionError("cannot remove route")),
+    )
+
+    with pytest.raises(PermissionError, match="cannot remove route"):
+        target.close()
+
+    assert not target.handoff_guide_path.exists()
+    if directory_fd is not None:
+        with pytest.raises(OSError):
+            os.fstat(directory_fd)
+    assert input_path.read_bytes() == b""
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
 def test_target_close_does_not_follow_replaced_guide_parent(
     tmp_path: Path,
 ) -> None:
@@ -334,6 +397,7 @@ def test_target_close_drains_an_accepted_submission(
     target = start_editor_input_handoff(
         tmp_path, input_path, "{{original-prompt-here}}"
     )
+    target.begin_editor_wait()
     assert target._server_thread is not None
     join_server = target._server_thread.join
 
@@ -485,6 +549,7 @@ def test_target_deadline_releases_connection_and_accepts_next_submission(
     address, token = route
     monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
     try:
+        target.begin_editor_wait()
         # 期限の維持は reader test に委ね、ここでは実接続の終了と復帰を確かめる。
         # 各段階の復帰を確認してから、同じ active target で次の期限切れを起こす。
         for phase in ("authentication", "request"):

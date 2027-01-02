@@ -390,6 +390,7 @@ def test_handoff_response_loss_reports_unknown_while_write_completes(
     monkeypatch.setattr(handoff_mcp, "read_handoff_message", lose_response)
     monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
     try:
+        target.begin_editor_wait()
         response = handoff_mcp._response(
             {
                 "jsonrpc": "2.0",

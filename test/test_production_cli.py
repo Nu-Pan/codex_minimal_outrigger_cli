@@ -1152,6 +1152,7 @@ def test_tui_leaf_commands_and_resume_use_real_codex_response_over_production_pt
         ],
     )
     try:
+        target.begin_editor_wait()
         response, transcript = _run_cmoc_tui(
             cmoc,
             root,
