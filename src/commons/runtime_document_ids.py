@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from markdown_it import MarkdownIt
+from markdown_it.parser_block import RuleFuncBlockType
+from markdown_it.rules_block import StateBlock, lheading, paragraph
 from markdown_it.rules_inline.backticks import backtick
 from markdown_it.rules_inline.image import image
 from markdown_it.rules_inline.state_inline import StateInline
@@ -17,6 +19,27 @@ type Problem = dict[str, str | int]
 
 _ID = re.compile(r"\[(DEC|SPC)-[0-9]{6}\]")
 _REFERENCE = re.compile(r"\[(?:DEC|SPC)-[^\[\]\r\n]*\]")
+
+
+def _with_content_line(rule: RuleFuncBlockType) -> RuleFuncBlockType:
+    # 段落と下線付き見出しは、全角空白だけの行なども strip して inline を作る。
+    def parse(state: StateBlock, start: int, end: int, silent: bool) -> bool:
+        # 引用符やリスト記号を除いた行を取得できるのは、親ブロックの解析中だけ。
+        matched = rule(state, start, end, silent)
+        if not matched or silent:
+            return matched
+
+        # 開始・inline・終了のうち、本文の開始行だけを原文の位置に合わせる。
+        inline = state.tokens[-2]
+        if inline.map and inline.content:
+            while start + 1 < inline.map[1]:
+                if state.getLines(start, start + 1, state.blkIndent, False).strip():
+                    break
+                start += 1
+            inline.map[0] = start
+        return True
+
+    return parse
 
 
 def _mark_code(state: StateInline, silent: bool) -> bool:
@@ -68,6 +91,8 @@ class DocumentIds:
         """GFM の見出しと本文を読み、コード中の ID と表題中の参照を区別する。"""
         # table・取り消し線も対象にし、リンク化など表示用の変換は行わない。
         parser = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+        parser.block.ruler.at("paragraph", _with_content_line(paragraph))
+        parser.block.ruler.at("lheading", _with_content_line(lheading))
         parser.inline.ruler.at("backticks", _mark_code)
         parser.inline.ruler.at("image", _mark_image)
         tokens = parser.parse(text)
@@ -108,9 +133,10 @@ class DocumentIds:
                     in_code[ref.start()] or in_code[ref.end() - 1]
                 ):
                     continue
-                self.references[source, ref[0]].append(
-                    (path, line + body.count("\n", 0, ref.start()))
-                )
+                # 直前の参照からの改行だけを数え、コード内の改行も含める。
+                line += body.count("\n", offset, ref.start())
+                offset = ref.end()
+                self.references[source, ref[0]].append((path, line))
         if text.strip() and not heading:
             self.problems.append(
                 _problem((path, 1), "Nonblank document has no heading.")

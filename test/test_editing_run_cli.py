@@ -6098,7 +6098,10 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
         (root / "spec/right.md").write_text("# [SPC-000002] Right\n")
         expected = "duplicate [SPC-000002]"
     elif case == "dangling":
-        (worktree / "spec/new.md").write_text("# [SPC-000003] refers [DEC-000001]\n")
+        # 同じ決定への表題と引用中の参照を、それぞれ原文の行で案内する。
+        (worktree / "spec/new.md").write_text(
+            "# [SPC-000003] refers [DEC-000001]\n> \u3000\n> 参照 [DEC-000001]\n"
+        )
         (root / "decision/a.md").unlink()
         expected = "[SPC-000003] -> missing [DEC-000001]"
     elif case == "existing":
@@ -6160,6 +6163,9 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
     )
     result = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert len(calls) == bool(expected), result.output
+    if case == "dangling":
+        for line in (1, 3):
+            assert f"spec/new.md:{line}: {expected}" in calls[0]["prompt"]
     report = detail_path(terminal_primary_report(result)).read_text()
     if expected:
         assert expected in report and response["report"] in report

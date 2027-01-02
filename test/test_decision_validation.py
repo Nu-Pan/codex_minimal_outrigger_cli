@@ -110,6 +110,40 @@ def test_validation_excludes_code_in_image_descriptions(cli_repository):
         assert expected[problem["line"]] in problem["message"]
 
 
+def test_validation_locates_ids_after_whitespace_only_lines(cli_repository):
+    """見出しや引用内のリストでも、空白だけの行を含む原文の位置を報告する。"""
+    # 下線付き見出しと段落の先頭に空白行を置き、末尾の空白行とも区別する。
+    doc = cli_repository / "decision/lines.md"
+    doc.parent.mkdir()
+    doc.write_text(
+        "# [DEC-000001] 先頭\n\n"
+        "\u3000\n"
+        "[DEC-000001] 重複と参照 [DEC-000002]\n"
+        "---\n\n"
+        "> - \u3000\n"
+        ">   \u00a0\n"
+        ">   本文 [DEC-000003] と例 `[DEC-000004]\n"
+        ">   続き` と参照 [DEC-000005]\n"
+        ">   \u3000\n",
+        newline="\r\n",
+    )
+
+    # 同じ行の重複と参照切れを両方報告し、複数行のコード例は除く。
+    result = validate_decisions(cli_repository)["result"]
+    assert result["status"] == "ok"
+    problems = result["problems"]
+    expected = [
+        (1, "[DEC-000001]"),
+        (4, "[DEC-000001]"),
+        (4, "[DEC-000002]"),
+        (9, "[DEC-000003]"),
+        (10, "[DEC-000005]"),
+    ]
+    assert len(problems) == len(expected)
+    for line, item in expected:
+        assert any(p["line"] == line and item in p["message"] for p in problems)
+
+
 def test_validation_only_accepts_the_last_success_for_exact_saved_tree(
     cli_repository, tmp_path
 ):
