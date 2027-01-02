@@ -6,7 +6,7 @@
     "last_investigated_at": "2026-10-19_09-47-37_027"
   },
   ".vscode/settings.json": {
-    "last_investigated_at": null
+    "last_investigated_at": "2027-01-02_18-07-20_662"
   },
   "LICENSE": {
     "last_investigated_at": "2026-10-19_09-53-38_843"
@@ -784,6 +784,9 @@
   },
   "test/test_prompt_parts.py": {
     "last_investigated_at": "2026-10-19_08-31-18_768"
+  },
+  "test/test_pytest_environment.py": {
+    "last_investigated_at": null
   },
   "test/test_reference_policy.py": {
     "last_investigated_at": null
