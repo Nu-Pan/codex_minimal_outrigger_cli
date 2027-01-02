@@ -2,8 +2,9 @@
 
 import json
 import math
+import re
 from collections.abc import Container
-from dataclasses import asdict, dataclass, fields
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -35,9 +36,16 @@ _CONFIG_RECORD_FIELDS = {
 _AGENT_CALL_KINDS = frozenset(CmocConfigCodex().agent_calls)
 
 
-def _reject_non_json_constant(value: str) -> NoReturn:
-    """JSON 仕様外の非有限数リテラルを設定 JSON から拒否する。"""
-    raise ValueError(f"non-standard JSON constant: {value}")
+class _OversizedInteger:
+    """JSON 整数のうち Python の十進変換上限を超えたものを区別する。"""
+
+
+def _parse_integer(literal: str) -> int | _OversizedInteger:
+    # JSON としては正しい。旧キーの値を無視できるよう、拒否は項目の検証時に行う。
+    try:
+        return int(literal)
+    except ValueError:
+        return _OversizedInteger()
 
 
 def _member_suffix(key: str | int) -> str:
@@ -113,7 +121,9 @@ def _config_object(
 
 
 def _num_parallel(value: object) -> int:
-    # bool は整数として扱わない。
+    # 桁数超過は型違いと区別し、bool は整数として扱わない。
+    if isinstance(value, _OversizedInteger):
+        raise TypeError("config.num_parallel: Python の十進変換上限内の整数が必要です")
     if type(value) is not int:
         raise TypeError("config.num_parallel: 整数が必要です")
     return value
@@ -127,33 +137,43 @@ class ConfigSyncResult:
     generated: bool
 
 
+def _record_to_dict(
+    record: CmocConfig | CmocConfigCodex | CodexModelProviderConfig | CodexCallConfig,
+) -> dict[str, Any]:
+    # 検証で復元する provider 設定を再帰的に複製せず、正本の一階層だけを変換する。
+    return {field.name: getattr(record, field.name) for field in fields(record)}
+
+
 def config_to_dict(config: CmocConfig) -> dict[str, Any]:
     """正本 config 型を、永続化 JSON の object 境界へ変換する。"""
-    # 設定キーを正本から取得し、共有対象の個別上書きも通常の構造検証で拒否する。
+    # 各階層のキーとメンバー順を正本から取得し、入れ子は検証済みの辞書に置き換える。
+    _num_parallel(config.num_parallel)
     _config_object(config.codex.agent_calls, "codex.agent_calls", _AGENT_CALL_KINDS)
-    model_providers: dict[str, dict[str, dict[str, JsonTomlValue]]] = {}
+    _config_object(config.codex.model_providers, "codex.model_providers")
+    providers = {}
     for provider_id, provider_config in config.codex.model_providers.items():
         field = _provider_path(provider_id)
         if not isinstance(provider_config, CodexModelProviderConfig):
             raise TypeError(f"{field}: CodexModelProviderConfig が必要です")
-        model_providers[provider_id] = {
-            "settings": _provider_settings(provider_config.settings, field)
-        }
-    # 検証済みの直接設定は正本のフィールド順で出力する。
-    agent_calls: dict[str, dict[str, str]] = {}
+        provider = _record_to_dict(provider_config)
+        provider["settings"] = _provider_settings(provider_config.settings, field)
+        providers[provider_id] = provider
+
+    # 出力する provider と各 call の参照整合性を確認する。
+    calls = {}
     for kind, call in config.codex.agent_calls.items():
         if not isinstance(call, CodexCallConfig):
             raise TypeError(f"codex.agent_calls.{kind}: CodexCallConfig が必要です")
-        _check_call(kind, call, model_providers)
-        agent_calls[kind] = asdict(call)
+        _check_call(kind, call, providers)
+        calls[kind] = _record_to_dict(call)
 
-    return {
-        "num_parallel": _num_parallel(config.num_parallel),
-        "codex": {
-            "model_providers": model_providers,
-            "agent_calls": agent_calls,
-        },
-    }
+    # メンバーの位置を変えずに、各階層の変換結果を組み込む。
+    codex = _record_to_dict(config.codex)
+    codex["model_providers"] = providers
+    codex["agent_calls"] = calls
+    data = _record_to_dict(config)
+    data["codex"] = codex
+    return data
 
 
 def _validate_json_toml_value(
@@ -166,11 +186,11 @@ def _validate_json_toml_value(
         return item
     if isinstance(item, bool):
         return item
-    if type(item) is int:
-        # TOML 1.0 の integer は signed 64 bit に限定される。
-        if not -(2**63) <= item < 2**63:
-            raise TypeError("符号付き 64 bit の範囲内の整数が必要です")
+    # 十進変換上限を超えた整数も TOML の範囲外として診断する。
+    if type(item) is int and -(2**63) <= item < 2**63:
         return item
+    if type(item) is int or isinstance(item, _OversizedInteger):
+        raise TypeError("符号付き 64 bit の範囲内の整数が必要です")
     if isinstance(item, float):
         # NaN と infinity は JSON value ではない。
         if not math.isfinite(item):
@@ -343,29 +363,51 @@ _CREDENTIAL_FIELDS = frozenset(
 )
 
 
-def _secret_field(data: dict[str, Any]) -> str | None:
+class _TrackedObject(dict[str, Any]):
+    """追跡前の検査が済むまで、後の同名キーで隠れた値も親の下に保つ。"""
+
+    def __init__(self, pairs: list[tuple[str, Any]]) -> None:
+        # 設定としては最後の値を使い、Git へ渡す原文の検査には全項目を使う。
+        super().__init__(pairs)
+        self.pairs = pairs
+
+
+type _FieldPath = tuple[str | int, ...]
+
+
+def _is_env_http_headers(path: _FieldPath) -> bool:
+    # provider 設定直下の一つのキーだけが、ヘッダー値を環境変数名で指定する。
+    match path:
+        case ("codex", "model_providers", str(), "settings", "env_http_headers"):
+            return True
+        case _:
+            return False
+
+
+def _secret_field(data: dict[str, Any]) -> _FieldPath | None:
     """秘密情報が疑われる項目の位置を返す。"""
-    # 検証エラーの詳細に値が入る前に、任意の入れ子も調べる。
-    pending: list[tuple[str, object]] = [("config", data)]
+    # 表示用に連結すると、ドットを含むキーと入れ子の区別がつかなくなる。
+    pending: list[tuple[_FieldPath, object]] = [((), data)]
     while pending:
         field, value = pending.pop()
         if isinstance(value, dict):
-            for key, child in value.items():
+            items = value.pairs if isinstance(value, _TrackedObject) else value.items()
+            for key, child in items:
                 # キー自体が秘密情報ならその親までに表示を限定する。
                 if contains_secret(key):
                     return field
-                child_field = f"{field}.{key}"
+                child_field = (*field, key)
                 # 環境変数で渡すヘッダーの値は変数名。実際の値には展開しない。
                 if (
                     isinstance(child, str)
                     and child.strip()
-                    and not field.endswith(".env_http_headers")
                     and key.lower().replace("-", "_") in _CREDENTIAL_FIELDS
+                    and not _is_env_http_headers(field)
                 ):
                     return child_field
                 pending.append((child_field, child))
         elif isinstance(value, list):
-            pending.extend((f"{field}[{i}]", item) for i, item in enumerate(value))
+            pending.extend(((*field, i), item) for i, item in enumerate(value))
         elif isinstance(value, str) and contains_secret(value):
             return field
     return None
@@ -374,8 +416,9 @@ def _secret_field(data: dict[str, Any]) -> str | None:
 def _check_shared_config(path: Path, data: dict[str, Any]) -> None:
     """保存や追跡の前に設定全体を調べ、秘密情報の位置だけを伝える。"""
     # 修正箇所を示し、設定の値や元の JSON は診断に含めない。
-    field = _secret_field(data)
-    if field is not None:
+    location = _secret_field(data)
+    if location is not None:
+        field = "config" + "".join(map(_member_suffix, location))
         raise CmocError(
             "Git で共有する設定に秘密情報を検出しました。",
             [f"{path} の {field} から秘密情報を取り除き、手動で修正してください。"],
@@ -449,20 +492,23 @@ def parse_config_json(
 ) -> dict[str, Any]:
     """利用時は現行設定、Git への追加時は原文全体の秘密情報を検査する。"""
 
-    def checked_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        # 重複キーで隠れた値も、原文のまま Git に追加され得る。
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                _check_shared_config(path, {key: result[key]})
-            result[key] = value
-        return result
+    def reject_non_json_constant(value: str) -> NoReturn:
+        # parse_constant には位置が渡らない。違反時だけ引用文字列を飛ばして位置を補う。
+        tokens = re.finditer(r'"(?:[^"\\]++|\\.)*+"|NaN|-?Infinity', content)
+        position = next(token.start() for token in tokens if token[0] == value)
+        raise json.JSONDecodeError(
+            f"{value} は JSON の数値ではありません。数値は有限の値で指定してください",
+            content,
+            position,
+        )
 
+    # 追跡前には、重複キーも含めて設定全体での位置が確定してから検査する。
     try:
         data = json.loads(
             content,
-            parse_constant=_reject_non_json_constant,
-            object_pairs_hook=checked_object if for_tracking else None,
+            parse_constant=reject_non_json_constant,
+            parse_int=_parse_integer,
+            object_pairs_hook=_TrackedObject if for_tracking else None,
         )
     except (ValueError, RecursionError) as exc:
         raise CmocError(

@@ -36,13 +36,14 @@ from cmoc_runtime import (
     sync_config,
     write_config,
 )
+from commons.runtime_config import parse_config_json
 from config.cmoc_config import CmocConfig
 
 
 @pytest.fixture
 def config_data():
     """検証対象の項目以外は正本の既定状態で満たす。"""
-    return config_to_dict(CmocConfig())
+    return asdict(CmocConfig())
 
 
 def test_config_defaults_define_direct_settings_for_every_agent_call() -> None:
@@ -274,6 +275,125 @@ def test_new_config_rejects_nested_secret_before_creation(tmp_path):
     assert not path.exists()
     assert "settings.custom[0]" in error.value.detail
     assert secret not in render_error(error.value)
+
+
+@pytest.mark.parametrize(
+    ("key", "suffix"),
+    [
+        ("extra.env_http_headers", '["extra.env_http_headers"]'),
+        ("extra\nkey", '["extra\\nkey"]'),
+        ("nested", ".nested[0].env_http_headers"),
+    ],
+)
+def test_config_checks_credentials_by_actual_provider_path(tmp_path, key, suffix):
+    """環境変数名の例外を、同じ末尾の別の項目へ広げない。"""
+    # provider ID と設定名がそれぞれ一つのキーだと分かる位置を案内する。
+    secret = "dummy-unprefixed-credential"
+    headers = {"Authorization": secret}
+    config = CmocConfig()
+    config.codex.model_providers["local.dev"] = CodexModelProviderConfig(
+        {key: [{"env_http_headers": headers}] if key == "nested" else headers}
+    )
+    path = tmp_path / ".cmoc/gt/config.json"
+    with pytest.raises(CmocError, match="秘密情報") as error:
+        write_config(path, config)
+
+    field = f'config.codex.model_providers["local.dev"].settings{suffix}.Authorization'
+    assert field in error.value.detail
+    assert field in error.value.next_actions[0]
+    assert secret not in render_error(error.value)
+    assert not path.exists()
+
+
+def test_config_tracking_checks_overwritten_headers_in_context(tmp_path, config_data):
+    """重複キーで隠れた値も、元のヘッダー設定に応じて検査する。"""
+    # 環境変数名は受理し、固定ヘッダーの認証情報には完全な修正箇所を示す。
+    path = tmp_path / ".cmoc/gt/config.json"
+    provider = config_data["codex"]["model_providers"]["openai"]
+
+    def with_duplicate_header(key, first, last):
+        # 通常の dict では表現できない重複だけを JSON の原文に追加する。
+        provider["settings"] = {key: {"Authorization": last}}
+        return json.dumps(config_data).replace(
+            '"Authorization":', f'"Authorization": "{first}", "Authorization":'
+        )
+
+    content = with_duplicate_header("env_http_headers", "OLD_NAME", "NEW_NAME")
+    assert parse_config_json(path, content, for_tracking=True) == config_data
+
+    # 変数名を指定する項目でも、認証情報の書式に一致する値は保存しない。
+    for key, secret in (
+        ("http_headers", "dummy-unprefixed-credential"),
+        ("env_http_headers", "sk-dummy-credential-123456789"),
+    ):
+        content = with_duplicate_header(key, secret, "")
+        with pytest.raises(CmocError, match="秘密情報") as error:
+            parse_config_json(path, content, for_tracking=True)
+        assert f"settings.{key}.Authorization" in error.value.detail
+        assert secret not in render_error(error.value)
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity"])
+def test_config_reports_non_json_numbers_outside_strings(tmp_path, number):
+    """旧キー内でも JSON 構文違反は拒否し、同名の文字列とは位置を区別する。"""
+    # 引用符のエスケープと CRLF を含む原文の行・列を確かめる。
+    path = tmp_path / ".cmoc/gt/config.json"
+    path.parent.mkdir(parents=True)
+    original = (
+        '{"document_search": [\r\n'
+        + json.dumps(f'unrelated "{number}"')
+        + f",\r\n  {number}]}}"
+    ).encode()
+    path.write_bytes(original)
+    for repair in (False, True):
+        with pytest.raises(CmocError, match="JSON") as error:
+            sync_config(tmp_path, repair_missing=repair)
+        assert str(path) in error.value.detail
+        assert "line 3 column 3" in error.value.detail
+        assert number in error.value.detail
+        assert "手動" in error.value.next_actions[0]
+        assert "unrelated" not in render_error(error.value)
+        assert path.read_bytes() == original
+
+
+def test_config_ignores_oversized_integer_only_in_legacy_setting(tmp_path, config_data):
+    """変換上限を超える JSON 整数でも、旧キーの内容を起動条件にしない。"""
+    # 実行環境の整数変換上限は変更せず、設定ファイルの原文も保つ。
+    path = tmp_path / ".cmoc/gt/config.json"
+    path.parent.mkdir(parents=True)
+    limit = sys.get_int_max_str_digits()
+    digits = "9" * (limit + 100)
+    config_data["document_search"] = [{"unused": "oversized"}]
+    original = json.dumps(config_data).replace('"oversized"', digits)
+    path.write_text(original)
+    for repair in (False, True):
+        result = sync_config(tmp_path, repair_missing=repair)
+        assert result.config == CmocConfig()
+        assert not result.generated
+        assert path.read_text() == original
+    parse_config_json(path, original, for_tracking=True)
+
+    # 現行の provider では、通常の 64 bit 制約を該当箇所とともに示す。
+    config_data["codex"]["model_providers"]["openai"]["settings"] = {
+        "retry": "oversized"
+    }
+    path.write_text(json.dumps(config_data).replace('"oversized"', digits))
+    with pytest.raises(CmocError) as error:
+        load_config(tmp_path)
+    assert "settings.retry" in error.value.detail
+    assert "64 bit" in error.value.detail
+    assert digits not in render_error(error.value)
+
+    # 実行環境に変換上限があれば、通常の整数項目でも桁数の問題と分かる。
+    if limit:
+        data = asdict(CmocConfig())
+        data["num_parallel"] = "oversized"
+        path.write_text(json.dumps(data).replace('"oversized"', digits))
+        with pytest.raises(CmocError) as error:
+            load_config(tmp_path)
+        assert "num_parallel" in error.value.detail
+        assert "上限" in error.value.detail
+        assert digits not in render_error(error.value)
 
 
 @pytest.mark.parametrize(
