@@ -158,6 +158,7 @@ def test_editor_wait_accepts_only_active_repository_target_and_last_content(
         assert input_path.read_bytes() == b""
         guide_paths = list(input_path.parent.glob("*.guide.md"))
         assert len(guide_paths) == 1
+        assert guide_paths[0].stat().st_mode & 0o111 == 0
         assert guide_paths[0].read_text() == expected_guide
         monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
         assert (
@@ -329,6 +330,7 @@ def test_route_cleanup_failure_still_removes_guide(tmp_path, input_path, monkeyp
     """route の削除失敗を伝えつつ、ガイドの削除と directory fd の解放を行う。"""
     target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
     directory_fd = target._handoff_guide_directory_fd
+    guide = target._guide_file
     monkeypatch.setattr(
         handoff_module,
         "remove_editor_input_handoff_target_route",
@@ -339,10 +341,111 @@ def test_route_cleanup_failure_still_removes_guide(tmp_path, input_path, monkeyp
         target.close()
 
     assert not target.handoff_guide_path.exists()
-    if directory_fd is not None:
-        with pytest.raises(OSError):
-            os.fstat(directory_fd)
+    assert guide is not None and guide.closed
+    assert directory_fd is not None
+    with pytest.raises(OSError):
+        os.fstat(directory_fd)
     assert input_path.read_bytes() == b""
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+def test_overwrite_cannot_truncate_the_guide_via_editor_input(
+    tmp_path, input_path, monkeypatch, handoff_source
+):
+    """本文がガイドの別名になったら書き込まず、独立した本文に戻せば受理する。"""
+    # 維持すべきガイドは取得のたびにファイルから検査される。
+    monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
+    target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+    try:
+        target.begin_editor_wait()
+        payload = handoff_input(target.target_id, "private input")
+        input_path.unlink()
+        input_path.hardlink_to(target.handoff_guide_path)
+        rejected = handoff_mcp._submit(payload)
+        assert rejected["status"] == "rejected"
+        assert rejected["code"] == "write_failed"
+        assert handoff_mcp._get_handoff_guide({"target_id": target.target_id}) == {
+            "status": "ok",
+            "guide_text": build_editor_input_handoff_guide(_SKELETON),
+        }
+
+        # target 自体は有効なまま、次の上書きで再検査する。
+        input_path.unlink()
+        input_path.touch()
+        assert handoff_mcp._submit(payload) == {"status": "accepted"}
+        assert input_path.read_text() == handoff_body("private input", handoff_source)
+    finally:
+        target.close()
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+def test_guide_unlink_failure_invalidates_target_and_reports_error(
+    tmp_path, input_path, monkeypatch
+):
+    """削除失敗を正常終了とせず、宛先は無効にして入力を残す。"""
+    # 実ファイルの削除だけを失敗させ、route の削除は通常どおり行う。
+    guide = input_path.with_suffix(".guide.md")
+    unlink = os.unlink
+
+    def fail_guide_unlink(path, **kwargs):
+        if Path(path).name == guide.name:
+            raise PermissionError("cannot remove guide")
+        unlink(path, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", fail_guide_unlink)
+    target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+    input_path.write_bytes(b"saved")
+    with pytest.raises(CmocError, match="ガイド") as error:
+        target.close()
+
+    assert "cannot remove guide" in error.value.detail
+    assert guide.exists()
+    assert input_path.read_bytes() == b"saved"
+    assert parse_editor_input_handoff_target_id(tmp_path, target.target_id) is None
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+@pytest.mark.parametrize("link", ["hardlink", "symlink"])
+def test_guide_cleanup_reports_remaining_alias(tmp_path, input_path, link):
+    """別名で残るガイドや、移動先を指す同名の symlink を消さず失敗する。"""
+    # ガイドへの別名を残し、元の名前だけが削除対象であることを確認する。
+    target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+    guide = target.handoff_guide_path
+    alias = tmp_path / "alias.md"
+    try:
+        original = guide.read_bytes()
+        if link == "hardlink":
+            alias.hardlink_to(guide)
+        else:
+            guide.rename(alias)
+            guide.symlink_to(alias)
+        with pytest.raises(CmocError, match="ガイド"):
+            target.close()
+    finally:
+        target.close()
+
+    assert alias.read_bytes() == original
+    if link == "hardlink":
+        assert not guide.exists()
+    else:
+        assert guide.is_symlink()
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+def test_guide_cleanup_preserves_identical_replacement(tmp_path, input_path):
+    """元のガイドが削除済みなら、同名・同内容の別ファイルも削除しない。"""
+    # 取得時の文面照合と、削除対象の識別を区別する。
+    target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+    guide = target.handoff_guide_path
+    try:
+        replacement = guide.read_bytes()
+        guide.unlink()
+        guide.write_bytes(replacement)
+    finally:
+        target.close()
+
+    assert guide.read_bytes() == replacement
+    assert parse_editor_input_handoff_target_id(tmp_path, target.target_id) is None
 
 
 @pytest.mark.usefixtures("nonpersistent_handoff_ids")

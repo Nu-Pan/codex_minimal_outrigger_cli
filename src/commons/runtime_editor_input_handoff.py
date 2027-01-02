@@ -7,6 +7,7 @@ import socket
 import stat
 import threading
 from pathlib import Path
+from typing import BinaryIO
 
 from reference.mcp.editor_input_handoff.guide import build_editor_input_handoff_guide
 
@@ -91,6 +92,8 @@ class EditorInputHandoffTarget:
         self.input_path = input_path
         self.handoff_guide_path = input_path.with_suffix(".guide.md")
         self._guide_bytes: bytes | None = None
+        self._guide_file: BinaryIO | None = None
+        self._handoff_guide_directory_fd: int | None = None
         self._token = secrets.token_bytes(EDITOR_INPUT_HANDOFF_TOKEN_BYTES)
         self._target_id: str | None = None
         self.execution_id: str | None = None
@@ -101,7 +104,6 @@ class EditorInputHandoffTarget:
         self._current_submission_accepted = False
         self._waiting_for_editor = False
         self._closed = False
-        self._handoff_guide_directory_fd: int | None = None
 
     @property
     def target_id(self) -> str:
@@ -114,16 +116,8 @@ class EditorInputHandoffTarget:
         """editor の起動前に target を登録し、ガイドを取得可能にする。"""
         # 本文を検証し、ガイドの作成を済ませてから target ID を発行する。
         validate_editor_input_file(self.repository, self.input_path)
-        guide_bytes = build_editor_input_handoff_guide(complete_prompt_skeleton).encode(
-            "utf-8"
-        )
-        with self.handoff_guide_path.open("xb") as guide:
-            # 書き込み途中の失敗でも、今回作成したファイルを close で回収する。
-            self._guide_bytes = guide_bytes
-            guide.write(guide_bytes)
-        self._handoff_guide_directory_fd = _open_directory_for_unlink(
-            self.handoff_guide_path.parent
-        )
+        self._create_handoff_guide(complete_prompt_skeleton)
+
         # Codex CLI 0.151.0 の ProxyRouted sandbox は AF_INET を許可し、
         # AF_UNIX socket の生成を拒否する。
         # https://github.com/openai/codex/blob/78c290807ce710180111df227df3b7a4fe845452/codex-rs/linux-sandbox/src/landlock.rs#L170-L248
@@ -211,8 +205,7 @@ class EditorInputHandoffTarget:
                     self.repository, self._target_id
                 )
         finally:
-            if self._guide_bytes is not None:
-                self._remove_handoff_guide()
+            self._remove_handoff_guide()
 
     def _serve(self) -> None:
         """submission を一接続ずつ処理して同一 target の上書きを直列化する。"""
@@ -312,6 +305,37 @@ class EditorInputHandoffTarget:
             return _rejected("write_failed", "editor input overwrite failed", False)
         return _accepted()
 
+    def _create_handoff_guide(self, complete_prompt_skeleton: str) -> None:
+        """作成したガイドと親ディレクトリを、登録失敗時も回収できるよう保持する。"""
+        # 文面は受信先の雛形だけから生成し、そのまま取得時の照合にも使う。
+        guide_bytes = build_editor_input_handoff_guide(complete_prompt_skeleton).encode(
+            "utf-8"
+        )
+        try:
+            # 作成と削除に同じ親を使い、ガイドも開いたままにして inode の再利用を防ぐ。
+            directory_fd = os.open(
+                self.handoff_guide_path.parent,
+                getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW,
+            )
+            self._handoff_guide_directory_fd = directory_fd
+            # 通常の open("xb") と同じ作成モードに umask を適用する。
+            self._guide_file = open(
+                self.handoff_guide_path.name,
+                "xb",
+                opener=lambda name, flags: os.open(
+                    name, flags, 0o666, dir_fd=directory_fd
+                ),
+            )
+            self._guide_file.write(guide_bytes)
+            self._guide_file.flush()
+            self._guide_bytes = guide_bytes
+        except OSError as exc:
+            raise CmocError(
+                "handoff ガイドを作成できませんでした。",
+                ["保存先の権限と同名ファイルの有無を確認して再実行してください。"],
+                f"path: {self.handoff_guide_path}\nreason: {exc}",
+            ) from exc
+
     def _guide_result(self) -> dict[str, object]:
         """登録時のガイドと一致する文面だけを返し、差し替えられた本文を公開しない。"""
         # 末尾の追記も検出しつつ、差し替え後のファイルを無制限に読み込まない。
@@ -336,8 +360,13 @@ class EditorInputHandoffTarget:
         )
         descriptor = os.open(self.input_path, flags)
         try:
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            # 切り詰める前に、開いた本文自体がガイドの別名でないことを確認する。
+            opened = os.fstat(descriptor)
+            if not stat.S_ISREG(opened.st_mode):
                 raise OSError("editor input target is not a regular file")
+            assert self._guide_file is not None
+            if os.path.samestat(opened, os.fstat(self._guide_file.fileno())):
+                raise OSError("editor input target is the handoff guide")
             os.ftruncate(descriptor, 0)
             remaining = memoryview(content_bytes)
             while remaining:
@@ -349,19 +378,33 @@ class EditorInputHandoffTarget:
             os.close(descriptor)
 
     def _remove_handoff_guide(self) -> None:
-        """保持した directory から guide を削除し、親 path の差し替えを追従しない。"""
-        # ガイドを作成した directory の fd がない場合だけ親を再検査する。
+        """作成したガイドだけを削除し、後始末を確認できなければ入力確定を止める。"""
+        # 作成前の失敗や同名衝突では、取得済みの資源だけを解放する。
         directory_fd = self._handoff_guide_directory_fd
         self._handoff_guide_directory_fd = None
         if directory_fd is None:
-            _unlink_handoff_guide_if_parent_is_safe(
-                self.repository, self.handoff_guide_path
-            )
             return
         try:
-            os.unlink(self.handoff_guide_path.name, dir_fd=directory_fd)
-        except FileNotFoundError:
-            pass
+            if self._guide_file is None:
+                return
+            with self._guide_file as guide:
+                # 文面が同じでも、差し替えられた別ファイルには触れない。
+                created = os.fstat(guide.fileno())
+                if created.st_nlink == 0:
+                    return
+                name = self.handoff_guide_path.name
+                current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                if not os.path.samestat(created, current):
+                    raise OSError("handoff guide was replaced")
+                os.unlink(name, dir_fd=directory_fd)
+                if os.fstat(guide.fileno()).st_nlink:
+                    raise OSError("handoff guide still has another link")
+        except OSError as exc:
+            raise CmocError(
+                "handoff ガイドの削除を確認できませんでした。",
+                ["ガイドの保存先と復旧用の入力を確認して再実行してください。"],
+                f"path: {self.handoff_guide_path}\nreason: {exc}",
+            ) from exc
         finally:
             os.close(directory_fd)
 
@@ -378,8 +421,8 @@ def start_editor_input_handoff(
         target.start(complete_prompt_skeleton)
     except BaseException as exc:
         target.close()
-        # 割り込みを通常の起動エラーに変換しない。
-        if not isinstance(exc, Exception):
+        # 割り込みや保存先の診断を通信エラーに変換しない。
+        if not isinstance(exc, Exception) or isinstance(exc, CmocError):
             raise
         raise CmocError(
             "editor input handoff target を開始できませんでした。",
@@ -389,32 +432,3 @@ def start_editor_input_handoff(
             f"transport: {EDITOR_INPUT_HANDOFF_HOST} の一時 port",
         ) from exc
     return target
-
-
-def _open_directory_for_unlink(path: Path) -> int | None:
-    """directory fd が使える環境で、cleanup 対象の親 directory を保持する。"""
-    if os.unlink not in os.supports_dir_fd:
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    try:
-        return os.open(path, flags)
-    except OSError:
-        return None
-
-
-def _unlink_handoff_guide_if_parent_is_safe(root: Path, path: Path) -> None:
-    """directory fd 非対応環境でも symlink 親を追従せず guide を削除する。"""
-    expected_dir = editor_input_log_dir(root)
-    try:
-        resolved_dir = expected_dir.resolve(strict=True)
-        current = path.parent.absolute()
-        while True:
-            if stat.S_ISLNK(current.lstat().st_mode):
-                return
-            if current == current.parent:
-                break
-            current = current.parent
-        path.parent.resolve(strict=True).relative_to(resolved_dir)
-        path.unlink(missing_ok=True)
-    except OSError, RuntimeError, ValueError:
-        return
