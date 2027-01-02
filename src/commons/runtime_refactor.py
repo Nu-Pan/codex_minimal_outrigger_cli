@@ -3,6 +3,7 @@
 import json
 import re
 import stat
+from datetime import date
 from pathlib import Path
 from typing import TypedDict
 
@@ -126,10 +127,22 @@ def _synchronized_entries(root: Path, state: RefactorState) -> RefactorState:
 
 
 def _parse_state(path: Path, content: str) -> RefactorState:
+    # 通常の dict 変換で後の値が先の調査日時を上書きする前に重複を検出する。
+    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        # path と entry 内の field は、それぞれの object 内で一意とする。
+        result: dict[str, object] = {}
+        for key, value in pairs:
+            if key in result:
+                raise _invalid_refactor_state(
+                    path, f"JSON のキー {key!r} が重複しています。"
+                )
+            result[key] = value
+        return result
+
     # worktree と確定済み branch に同じ schema 検証を適用する。
     try:
-        data = json.loads(content)
-    except json.JSONDecodeError as exc:
+        data = json.loads(content, object_pairs_hook=unique_object)
+    except (ValueError, RecursionError) as exc:
         raise _invalid_refactor_state(path, "JSON を読み込めません。") from exc
     return _validated_state(path, data)
 
@@ -223,11 +236,28 @@ def is_normalized_relative_path(value: str) -> bool:
     )
 
 
+def _is_valid_timestamp(value: str) -> bool:
+    # 辞書順で比較できる固定幅と時分秒の範囲を検査し、閏年を含む暦日は date に委ねる。
+    match = re.fullmatch(
+        r"(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})_"
+        r"(?:[01][0-9]|2[0-3])-[0-5][0-9]-[0-5][0-9]_[0-9]{3}",
+        value,
+    )
+    if match is None:
+        return False
+    try:
+        date.fromisoformat(match["date"])
+    except ValueError:
+        return False
+    return True
+
+
 def _validated_entry(path: Path, key: str, value: object) -> RefactorEntry:
     """JSON の entry を検証し、型付けされた refactor entry として返す。
 
     根拠: {{work-root}}/spec/app_spec/sub_command/realization_refactor.md
     """
+    # 最終調査日時以外の情報を巡回記録に残さない。
     if not isinstance(value, dict):
         raise _invalid_refactor_state(path, f"entry は object ではありません: {key}")
     if set(value) != {"last_investigated_at"}:
@@ -236,12 +266,7 @@ def _validated_entry(path: Path, key: str, value: object) -> RefactorEntry:
     # {{work-root}}/spec/app_spec/timestamp.md
     # state の履歴時刻はミリ秒精度の {{time-stamp}} として保存する。
     if investigated_at is not None and (
-        not isinstance(investigated_at, str)
-        or re.fullmatch(
-            r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_[0-9]{3}",
-            investigated_at,
-        )
-        is None
+        not isinstance(investigated_at, str) or not _is_valid_timestamp(investigated_at)
     ):
         raise _invalid_refactor_state(path, f"調査日時が不正です: {key}")
     return {

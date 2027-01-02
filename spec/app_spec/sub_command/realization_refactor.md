@@ -39,10 +39,10 @@ JSON のトップレベルは、正規化済みの `{{work-root}}` 相対 path �
 |---|---|
 | `last_investigated_at` | その path を起点とする調査を最後に確定した日時を表す `{{time-stamp}}`。未調査なら `null`。 |
 
-`last_investigated_at` は、単独のタイムスタンプの書式 [SPC-000511] に従って保存する。ID は使用しない。
+`last_investigated_at` は、単独のタイムスタンプの書式 [SPC-000511] に従って保存する。ID は使用しない。日時は年 0001〜9999 の暦上存在する日付と、時 00〜23、分・秒 00〜59 の範囲に限る。
 
 - absolute path と `..` による `{{work-root}}` 外参照を禁止する。
-- JSON object の記載順に意味を持たせない。
+- JSON object の記載順に意味を持たせない。トップレベルでの同じ path の重複と、一つの entry 内での同じ field の重複は、いずれも schema 違反とする。
 - state file は agent ではなく cmoc が更新する。
 
 ### [SPC-000432] entry 集合の同期
