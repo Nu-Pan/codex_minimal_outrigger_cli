@@ -528,6 +528,16 @@ def render_invocation_summary(
     for field, label in (("outcomes", "成果と残る課題"), ("verification", "検証範囲")):
         for item in accepted.get(field, []):
             add_review(label, item)
+    # 実行環境の制限で確認用 call も失敗し得る。受理済みの未完了報告が
+    # 要約や引用にない場合は、理由を推測せず原文を短く示す。
+    incomplete = " ".join(safe_text(fields.get("incomplete_work", "")).split())
+    if incomplete and not any(
+        incomplete in text
+        for summary, refs in sources.items()
+        for text in (summary, *refs)
+    ):
+        excerpt = incomplete[:240] + ("…" if len(incomplete) > 240 else "")
+        add("成果と残る課題", f"未完了の申告　{excerpt}", "実行情報 incomplete_work")
     for check in recorded:
         # 結果まで含む一行が既に根拠として読めるときだけ、個別の再掲を省く。
         if check in quoted_checks:

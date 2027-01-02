@@ -1,4 +1,4 @@
-"""Codex exec の cwd、schema 保存先、sandbox argv を検証する。
+"""Codex exec の cwd、schema 保存先、起動引数を検証する。
 
 根拠:
 - {{work-root}}/spec/app_spec/codex_common_rule.md
@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 import reference.other.path_model as path_model_module
 from _codex_support import (
+    assert_no_permission_overrides,
     codex_override_config,
     codex_parameter,
     script_codex_calls,
@@ -188,7 +189,7 @@ def test_run_codex_exec_uses_agent_call_cwd_and_relative_home(
     monkeypatch: pytest.MonkeyPatch,
     nonpersistent_codex_ids: None,
 ) -> None:
-    """パラメータの cwd と sandbox の指定を検証する。
+    """指定 cwd で相対 HOME を保ち、権限設定を上書きしないことを検証する。
 
     正本仕様:
         {{work-root}}/spec/app_spec/codex_common_rule.md
@@ -251,11 +252,8 @@ def test_run_codex_exec_uses_agent_call_cwd_and_relative_home(
     call_log = json.loads(result.call_log_path.read_text())
     assert call_log["codex_home"] == str(codex_home)
     override_config = codex_override_config(record["args"])
-    assert record["args"][record["args"].index("--sandbox") + 1] == "workspace-write"
-    assert override_config["sandbox_workspace_write"] == {"exclude_slash_tmp": False}
+    assert_no_permission_overrides(record["args"])
     assert "features" not in override_config
-    assert "default_permissions" not in override_config
-    assert "permissions" not in override_config
 
 
 def test_run_codex_exec_uses_linked_worktree_context(
@@ -264,13 +262,13 @@ def test_run_codex_exec_uses_linked_worktree_context(
     monkeypatch: pytest.MonkeyPatch,
     nonpersistent_codex_ids: None,
 ) -> None:
-    """linked worktree の cwd・sandbox と main repository の schema 保存先を検証する。
+    """linked worktree の cwd・起動設定と main repository の schema 保存先を検証する。
 
     正本仕様:
         {{work-root}}/spec/app_spec/codex_common_rule.md
         {{work-root}}/spec/app_spec/codex_exec_rule.md
     """
-    # cwd・sandbox・schema の境界には実 linked metadata と HEAD だけを用意する。
+    # cwd・schema の境界には実 linked metadata と HEAD だけを用意する。
     root = committed_repository
     linked = root / ".cmoc" / "gu" / "worktree" / "linked"
     linked.parent.mkdir(parents=True)
@@ -309,10 +307,7 @@ def test_run_codex_exec_uses_linked_worktree_context(
     schema_arg = Path(argv[argv.index("--output-schema") + 1])
     assert call["cwd"] == linked.resolve()
     assert argv[argv.index("--cd") + 1] == str(linked.resolve())
-    assert argv[argv.index("--sandbox") + 1] == "workspace-write"
-    override_config = codex_override_config(argv)
-    assert "permissions" not in override_config
-    assert "default_permissions" not in override_config
+    assert_no_permission_overrides(argv, call["env"])
     assert result.schema_path == schema_arg
     assert schema_arg.parent == root / ".cmoc" / "gu" / "schema"
     assert schema_arg.read_bytes() == schema_source.read_bytes()

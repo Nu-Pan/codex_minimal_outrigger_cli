@@ -1,4 +1,4 @@
-"""Codex sandbox argv が permission profile に依存しないことを検証する。
+"""パス別の読み書きの制限を Codex の起動引数に変換しないことを検証する。
 
 根拠:
 - {{work-root}}/spec/app_spec/codex_common_rule.md

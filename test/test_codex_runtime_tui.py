@@ -17,7 +17,7 @@ import reference.other.path_model as path_model_module
 import typer
 from _cli_support import runner
 from _codex_support import (
-    assert_agent_sandbox,
+    assert_no_permission_overrides,
     call_decision_validation,
     codex_arg_value,
     codex_override_config,
@@ -261,8 +261,8 @@ def test_complete_prompt_and_initial_handoff_use_saved_stdin_and_actual_call(
         )
         assert result.returncode == 0
         [dialog] = dialogs
-        assert_agent_sandbox(calls[0]["argv"])
-        assert_agent_sandbox(dialog["argv"])
+        assert_no_permission_overrides(calls[0]["argv"], calls[0]["env"])
+        assert_no_permission_overrides(dialog["argv"], dialog["env"])
         initial = [row for row in events(logger) if row["event"] == "tui_initial_exec"]
         assert [row["process_state"] for row in initial] == [
             "prepared",
@@ -484,6 +484,76 @@ def test_initial_and_transition_share_start_time_settings(
     transition.assert_called_once()
 
 
+def test_resume_keeps_workload_when_codex_permissions_change(
+    directory, tmp_path, monkeypatch, initial_request
+):
+    """初回、対話への移行、公開 resume で異なる設定を CLI に委ねる。"""
+    # 両方の対話で、元の作業のアクセスモードと MCP を照合する。
+    user = tmp_path / "codex_home/config.toml"
+    project = directory / ".codex/config.toml"
+    project.parent.mkdir()
+    config = CmocConfig()
+    write_config(directory / ".cmoc/gt/config.json", config)
+    user.write_text('approval_policy = "on-request"\napprovals_reviewer = "user"\n')
+    project.write_text('sandbox_mode = "read-only"\n')
+    original = user.read_bytes(), project.read_bytes()
+
+    def change_before_transition(call):
+        # 初回 exec の終了直前にユーザーが変更した場合を模擬する。
+        assert (user.read_bytes(), project.read_bytes()) == original
+        user.write_text('approval_policy = "never"\n')
+        project.write_text('sandbox_mode = "workspace-write"\n')
+
+    calls = fake_initial(monkeypatch, on_call=change_before_transition)
+    dialogs = fake_tui(monkeypatch)
+    command = initial_command(initial_request)
+    runtime_cli.run_cli_subcommand(
+        lambda: (
+            tui_module.run_codex_tui(
+                initial_request, root=directory, config=config
+            ).returncode
+        ),
+        command_name=command,
+        command_argv=["cmoc", *command.split()],
+        doctor_preprocess=False,
+        tui_process=True,
+    )
+    [source] = logs_dir(directory).glob("*.jsonl")
+    assert user.read_bytes() == b'approval_policy = "never"\n'
+    assert project.read_bytes() == b'sandbox_mode = "workspace-write"\n'
+
+    # 公開 resume の時点でも保存や復元はせず、指定した会話だけを開く。
+    user.write_text('approvals_reviewer = "auto_review"\n')
+    project.write_text('sandbox_mode = "danger-full-access"\n')
+    runtime_cli.run_cli_subcommand(
+        lambda: tui_module.resume_codex_tui(source.stem, directory).returncode,
+        command_name="resume",
+        command_argv=["cmoc", "resume", source.stem],
+        doctor_preprocess=False,
+        tui_process=True,
+    )
+    [resumed] = set(logs_dir(directory).glob("*.jsonl")) - {source}
+    assert user.read_bytes() == b'approvals_reviewer = "auto_review"\n'
+    assert project.read_bytes() == b'sandbox_mode = "danger-full-access"\n'
+    assert len(calls) == 1 and len(dialogs) == 2
+    for call in calls + dialogs:
+        assert_no_permission_overrides(call["argv"], call["env"])
+        servers = codex_override_config(call["argv"])["mcp_servers"]
+        assert servers["cmoc_feedback"]["enabled"]
+        assert servers["cmoc_editor_input"]["enabled"]
+        assert (
+            servers["cmoc_decision_validation"]["enabled"]
+            == initial_request.enable_decision_validation_mcp
+        )
+    for log, dialog in zip((source, resumed), dialogs, strict=True):
+        assert dialog["argv"][-2:] == ["resume", SESSION_ID]
+        assert dialog["cwd"] == initial_request.agent_call_cwd
+        rows = map(json.loads, log.read_text().splitlines())
+        [prepared] = [row for row in rows if row["event"] == "tui_process_prepared"]
+        assert prepared["file_access_mode"] == initial_request.file_access_mode.value
+        assert prepared["agent_call_kind"] == initial_request.agent_call_kind
+
+
 def test_transition_rejects_different_initial_permissions(
     directory, monkeypatch, initial_request
 ):
@@ -697,7 +767,7 @@ def test_public_resume_uses_current_settings_and_self_contained_logs(
         )
         # 適格性の検査・今回の準備・対話 process の導出を保ち、ログ用には増やさない。
         assert path_contexts.call_count == 3
-        assert_agent_sandbox(dialogs[-1]["argv"])
+        assert_no_permission_overrides(dialogs[-1]["argv"], dialogs[-1]["env"])
         [current] = set(logs_dir(directory).glob("*.jsonl")) - existing
         rows = [json.loads(line) for line in current.read_text().splitlines()]
         prepared = next(row for row in rows if row["event"] == "tui_process_prepared")

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from _codex_support import (
-    codex_arg_value,
+    assert_no_permission_overrides,
     codex_override_config,
     codex_parameter,
     setup_codex_home,
@@ -95,16 +95,9 @@ def _assert_codex_exec_contract(args: list[str], prompt: str) -> None:
     assert "--output-last-message" in args
     assert args[-1] == "-"
     assert prompt not in args
-    assert "--profile" not in args
-    assert "-p" not in args
     assert args.count("--no-daemon") == 1
-    assert codex_arg_value(args, "--sandbox") == "workspace-write"
-    assert codex_arg_value(args, "--ask-for-approval") == "on-request"
-    assert "--approve-for-me" not in args
+    assert_no_permission_overrides(args)
     override = codex_override_config(args)
-    assert "approval_policy" not in override
-    assert override["approvals_reviewer"] == "auto_review"
-    assert override["sandbox_workspace_write"] == {"exclude_slash_tmp": False}
     assert "features" not in override
 
 
@@ -170,7 +163,7 @@ def test_run_codex_exec_injects_provider_overrides_and_keeps_invalid_utf8_output
     monkeypatch.setenv("PATH", f"{bin_dir}:{Path('/usr/bin')}")
     config = CmocConfig()
     # provider 設定の受け渡しも同じ起動で検査し、CLI の準備を重複させない。
-    # 既定 provider と mode ごとの変換は test_runtime_codex_profile.py で検証する。
+    # 既定 provider と全 mode の起動引数は test_runtime_codex_profile.py で検証する。
     config.codex.model_providers["local.provider"] = CodexModelProviderConfig(
         {
             "name": "local provider",
@@ -207,12 +200,7 @@ def test_run_codex_exec_injects_provider_overrides_and_keeps_invalid_utf8_output
 
     record = json.loads(recorder.read_text())
     _assert_codex_exec_contract(record["args"], "prompt")
-    assert record["args"][:4] == [
-        "--ask-for-approval",
-        "on-request",
-        "--model",
-        call_config.model,
-    ]
+    assert record["args"][:2] == ["--model", call_config.model]
     assert record["args"][record["args"].index("exec") + 1] == "--skip-git-repo-check"
     assert record["args"][record["args"].index("--cd") + 1] == str(root.resolve())
     assert record["cwd"] == str(root.resolve())
@@ -221,7 +209,6 @@ def test_run_codex_exec_injects_provider_overrides_and_keeps_invalid_utf8_output
     assert record["stdin"] == "prompt"
     assert Path(record["stdin_fd"]).resolve() == result.prompt_log_path.resolve()
     assert result.prompt_log_path.name.endswith("_prompt.md")
-    assert codex_arg_value(record["args"], "--sandbox") == "workspace-write"
     override_config = codex_override_config(record["args"])
     feedback_server = override_config["mcp_servers"]["cmoc_feedback"]
     assert feedback_server["enabled"] is False
@@ -240,8 +227,6 @@ def test_run_codex_exec_injects_provider_overrides_and_keeps_invalid_utf8_output
         "base_url": "http://127.0.0.1:43123/v1",
         "wire_api": "responses",
     }
-    assert "default_permissions" not in override_config
-    assert "permissions" not in override_config
     assert all(str(agents_file.resolve()) not in arg for arg in record["args"])
     assert (root / "reference" / "created.md").read_text() == "created\n"
     assert (root / "src" / "created.py").read_text() == "created\n"

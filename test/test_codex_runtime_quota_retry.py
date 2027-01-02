@@ -11,6 +11,7 @@ from unittest.mock import Mock
 import pytest
 import reference.other.path_model as path_model_module
 from _codex_support import (
+    assert_no_permission_overrides,
     codex_arg_value,
     codex_override_config,
     script_codex_calls,
@@ -168,6 +169,7 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
 
     assert len(call_records) == 3
     for call in call_records:
+        assert_no_permission_overrides(call["argv"], call["env"])
         servers = codex_override_config(call["argv"])["mcp_servers"]
         assert "cmoc_document_search" not in servers
         assert servers["cmoc_feedback"]["enabled"]
@@ -182,20 +184,11 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
             Path(record["cwd"]) / record["env"]["CODEX_HOME"]
         ).resolve() == codex_home
     assert call_records[1]["prompt"] == probe_prompt
-    assert argv_calls[1][:3] == [
-        "--ask-for-approval",
-        "on-request",
-        "--model",
-    ]
+    assert argv_calls[1][0] == "--model"
     assert argv_calls[1][argv_calls[1].index("exec") + 1] == "--skip-git-repo-check"
     assert codex_arg_value(argv_calls[1], "--model") == probe_call_config.model
-    assert codex_arg_value(argv_calls[1], "--sandbox") == "workspace-write"
-    assert "--approve-for-me" not in argv_calls[1]
     probe_config = codex_override_config(argv_calls[1])
-    assert "approval_policy" not in probe_config
-    assert probe_config["approvals_reviewer"] == "auto_review"
     assert probe_config["model_reasoning_effort"] == probe_call_config.reasoning_effort
-    assert "--profile" not in argv_calls[1]
     assert "--json" in argv_calls[1]
     assert "--output-last-message" in argv_calls[1]
     assert argv_calls[1][-1] == "-"
@@ -262,9 +255,6 @@ def test_run_codex_exec_polls_and_resumes_after_quota(
     assert resume_log["argv"][1:] == argv_calls[2]
     assert codex_arg_value(probe_logs[0]["argv"], "--model") == probe_call_config.model
     assert codex_arg_value(initial_log["argv"], "--model") == base_call_config.model
-    assert codex_arg_value(initial_log["argv"], "--sandbox") == "workspace-write"
-    assert codex_arg_value(resume_log["argv"], "--sandbox") == "workspace-write"
-    assert "--profile" not in initial_log["argv"]
     assert "profile_name" not in initial_log
     assert "profile_path" not in initial_log
     assert len({log["stdout_log_path"] for log in main_logs}) == 2

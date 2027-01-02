@@ -88,33 +88,43 @@ def _codex_overrides(argv: list[str]) -> Iterator[tuple[str, str]]:
             yield arg, arg[2:].removeprefix("=")
 
 
-def assert_agent_sandbox(argv: list[str]) -> None:
-    """Fake が受け取った argv の sandbox 設定が全作業で共通か確かめる。"""
-    # 専用引数の重複や、別の引数による権限の切り替えも検出する。
-    options = [arg.partition("=")[0] for arg in argv]
-    assert options.count("--sandbox") == 1
-    assert codex_arg_value(argv, "--sandbox") == "workspace-write"
-    assert not any(arg.startswith(("-s", "-p")) for arg in argv)
-    assert not set(options) & {
+def assert_no_permission_overrides(
+    argv: list[str], env: dict[str, str] | None = None
+) -> None:
+    """sandbox・承認設定を起動引数や環境変数で上書きしていないことを確かめる。"""
+    # 専用引数、短縮形と値を連結した指定も検出する。
+    assert not any(arg.startswith(("-s", "-p", "-a")) for arg in argv)
+    assert not {arg.partition("=")[0] for arg in argv} & {
+        "--sandbox",
+        "--ask-for-approval",
+        "--approvals-reviewer",
+        "--permissions",
+        "--permission-profile",
         "--add-dir",
         "--profile",
+        "--full-auto",
         "--approve-for-me",
         "--not-so-yolo",
         "--dangerously-bypass-approvals-and-sandbox",
         "--yolo",
     }
 
-    # 同じ設定の再指定も検出できるよう、TOML を統合する前に照合する。
-    overrides = []
-    for arg, value in _codex_overrides(argv):
-        if any(
-            key.startswith(("sandbox", "permission", "default_permissions"))
-            for key in tomllib.loads(value)
-        ):
-            overrides.append((arg, value))
-    assert overrides == [
-        ("--config", "sandbox_workspace_write.exclude_slash_tmp=false")
-    ]
+    # MCP tool 個別の承認設定と区別するため、各 TOML のトップレベルを調べる。
+    for _, value in _codex_overrides(argv):
+        for key in tomllib.loads(value):
+            assert not key.startswith(
+                ("sandbox", "permission", "default_permissions", "approval", "network")
+            )
+            assert key != "profile"
+
+    # 親から引き継いだ値の削除や別の設定先への誘導も、値自体を表示せず検出する。
+    if env is not None:
+        changed = {
+            name
+            for name in env.keys() | os.environ.keys()
+            if not name.startswith("CMOC_") and env.get(name) != os.environ.get(name)
+        }
+        assert not changed
 
 
 def codex_override_config(args: list[str]) -> dict[str, object]:
@@ -141,19 +151,11 @@ def stub_codex_overrides(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     import commons.runtime_codex_tui as tui_module
 
     override_args = [
-        "--ask-for-approval",
-        "on-request",
         "--model",
         "fake",
         "--config",
-        'approvals_reviewer="auto_review"',
-        "--config",
         'model_reasoning_effort="low"',
-        "--sandbox",
-        "workspace-write",
         "--no-daemon",
-        "--config",
-        "sandbox_workspace_write.exclude_slash_tmp=false",
     ]
 
     def fake_prepare(*_args: object, **_kwargs: object) -> list[str]:

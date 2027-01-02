@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from _codex_support import assert_no_permission_overrides, setup_codex_home
 from _command_support import write_python_executable
 from _git_support import SESSION_BRANCH, SESSION_ID, current_branch, init_repo, run_git
 from reference.mcp.editor_input_handoff.body import EditorInputHandoffSource
@@ -395,6 +396,7 @@ def fake_codex_update(monkeypatch, isolated_codex_update):
     def read(_, argv, root, env, deadline):
         fake.calls.append(argv)
         if argv[0] == "codex":
+            assert_no_permission_overrides(argv, env)
             return f"codex-cli {fake.current}\n".encode()
         if isinstance(fake.latest, Exception):
             raise fake.latest
@@ -493,8 +495,9 @@ def _isolate_doctor_environment(
 def without_search_runtime(tmp_path, monkeypatch):
     """検索依存のない共通環境を検査し、取得や推論の試行も検出する。"""
     # 共通検査を有効に戻し、Codex CLI は --version 専用の fake に限定する。
+    home = setup_codex_home(tmp_path, monkeypatch)
     write_python_executable(
-        tmp_path / "codex", ["import sys", "assert sys.argv[1:] == ['--version']"]
+        tmp_path / "codex", ["import sys", "assert sys.argv[-1] == '--version'"]
     )
     monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
     monkeypatch.setattr(
@@ -506,6 +509,9 @@ def without_search_runtime(tmp_path, monkeypatch):
     def launch(args, *rest, **options):
         if isinstance(args, (tuple, list)):
             executable = Path(args[0]).name
+            if executable == "codex":
+                assert args.count("--no-daemon") == 1
+                assert_no_permission_overrides(args, options["env"])
             if executable in {"node", "npm", "curl", "wget"}:
                 pytest.fail(f"unexpected command: {executable}")
         return original(args, *rest, **options)
@@ -515,6 +521,53 @@ def without_search_runtime(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "Popen", launch)
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", reject_download)
+    return home
+
+
+@pytest.fixture(
+    params=[
+        pytest.param((None, None), id="unset"),
+        pytest.param(
+            ('approval_policy = "never"\n', 'sandbox_mode = "danger-full-access"\n'),
+            id="disabled",
+        ),
+        pytest.param(
+            (
+                'sandbox_mode = "workspace-write"\napprovals_reviewer = "user"\n'
+                "[sandbox_workspace_write]\nexclude_slash_tmp = true\n"
+                "exclude_tmpdir_env_var = true\nnetwork_access = false\n",
+                'approval_policy = "untrusted"\nsandbox_mode = "read-only"\n',
+            ),
+            id="restricted",
+        ),
+    ]
+)
+def codex_permissions(request):
+    """ユーザー・リポジトリの設定を用意し、両方の有無と内容を照合する。"""
+
+    # 同名の外部 MCP など、各テストが先に用意した設定は残す。
+    def prepare(home, root):
+        paths = (home / "config.toml", root / ".codex/config.toml")
+
+        def snapshot():
+            # 改行や空ファイルの生成も区別する。
+            return [path.read_bytes() if path.exists() else None for path in paths]
+
+        # 権限だけを変えて、各起動経路を同じ条件で比較する。
+        for path, content in zip(paths, request.param, strict=True):
+            if content is not None:
+                path.parent.mkdir(exist_ok=True)
+                previous = path.read_bytes() if path.exists() else b""
+                path.write_bytes(content.encode() + previous)
+        before = snapshot()
+
+        def assert_unchanged():
+            # コマンド間でファイルが書き換えられていないかも確認する。
+            assert snapshot() == before
+
+        return assert_unchanged
+
+    return prepare
 
 
 @pytest.fixture

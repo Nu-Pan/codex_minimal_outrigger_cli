@@ -33,7 +33,11 @@ from _cli_support import (
     seed_config,
     terminal_primary_report,
 )
-from _codex_support import script_codex_calls, setup_codex_home
+from _codex_support import (
+    assert_no_permission_overrides,
+    script_codex_calls,
+    setup_codex_home,
+)
 from _git_support import (
     RUN_ID,
     SESSION_BRANCH,
@@ -1158,7 +1162,7 @@ def test_session_join_merges_conflict_and_incidental_changes(
     session_preprocess: list[Path],
 ) -> None:
     """linked worktree の起動 context・統合内容・付随編集・report を検証する。"""
-    # 一つの linked 成功経路で cwd・sandbox・report と各編集・NUL framing を検証する。
+    # 一つの linked 成功経路で cwd・起動設定・report と各編集・NUL framing を検証する。
     # 同じ内容解消のための repository・branch・競合履歴を別途準備しない。
     # marker が残る失敗時の準備取消は専用ケースで検査する。
     # {{work-root}}/spec/app_spec/merge_conflict_resolution.md
@@ -1224,10 +1228,7 @@ def test_session_join_merges_conflict_and_incidental_changes(
         assert str(context_target) not in parameter.prompt
         assert str(newline_target) not in parameter.prompt
         override_args = build_codex_override_args(parameter, CmocConfig())
-        assert override_args[override_args.index("--sandbox") + 1] == (
-            "workspace-write"
-        )
-        assert all("permissions" not in arg for arg in override_args)
+        assert_no_permission_overrides(override_args)
         assert all(str(context_target) not in arg for arg in override_args)
         initial_conflicts = {
             "README.md",

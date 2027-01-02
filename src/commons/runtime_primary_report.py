@@ -306,6 +306,15 @@ def _feedback_fields(fields: dict[str, object], logger: SubcommandLogger) -> Non
                 "report_path": fields.get("publication_report"),
             }
         outcome = event.get("result")
+        if event.get("event") == "feedback_issue_failed" and isinstance(outcome, dict):
+            # 最終回答ではなく修正用 MCP が受理した失敗と検証の申告を使う。
+            checks = "、".join(
+                f"{check['method']}（{check['status']}）{check['summary']}"
+                for check in outcome["verification"]
+            )
+            fields["incomplete_work"] = mask_feedback_text(
+                f"{outcome['issue_id']}　{outcome['error']}　{checks}"
+            )
         if (
             event.get("event") == "feedback_issue_committed"
             and isinstance(outcome, dict)

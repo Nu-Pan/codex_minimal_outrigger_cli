@@ -433,6 +433,8 @@ def test_unconfirmed_submission_rolls_back(issue_run, monkeypatch, fault):
         assert ("検査のみ" if fault == "validation" else "未提出") in text
     if reported:
         assert "検証を続行できない" in text and "環境がありません" in text
+        primary = terminal_primary_report(result.output).read_text()
+        assert "検証を続行できない" in primary and "環境がありません" in primary
     if fault != "interrupt":
         assert json.dumps(output) in text
 

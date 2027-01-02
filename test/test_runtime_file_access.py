@@ -3,7 +3,7 @@
 根拠:
 - {{work-root}}/reference/src/reference/request_builder/basic.py
 
-sandbox の全 mode 変換と未知 mode の拒否は test_runtime_codex_profile.py で検証する。
+全 mode での起動引数の共通性と未知 mode の拒否は test_runtime_codex_profile.py で検証する。
 """
 
 from basic.acp import FileAccessMode
