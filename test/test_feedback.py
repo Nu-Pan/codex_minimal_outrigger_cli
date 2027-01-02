@@ -4529,7 +4529,8 @@ def test_inconclusive_cases_link_to_original_verdicts(
         {"method": "受付照会", "status": "not_run", "summary": "接続先なし"}
     ]
     _install_codex_outputs(monkeypatch, *(outputs[key] for key in sorted(outputs)))
-    question = "どの設定値を使いますか？"
+    # 複数行の質問でも、質問と原文へのリンクが同じ案件の見出し内に残ること。
+    question = "どの設定値を使いますか？\n設定例の値は 1 秒から 8 秒までです。"
 
     def review(*_args, **_kwargs):
         # 質問を返すのは一件だけ。復旧では確認できた案件がなくても一覧を保つ。

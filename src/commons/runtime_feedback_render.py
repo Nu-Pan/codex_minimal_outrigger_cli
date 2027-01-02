@@ -66,10 +66,13 @@ def feedback_report_summary(
     )
 
 
-def _original(value: str, prefix: str = "") -> str:
+def _original(value: str, prefix: str) -> str:
     # 改行や Markdown の記号を含む判定も原文のまま区切る。
     text = mask_feedback_text(value)
     if "\n" in text or "\r" in text:
+        # 「-」だけの行は直前のラベルを Markdown の見出しに変えてしまう。
+        if prefix == "- ":
+            return fenced_text(text)
         return prefix.rstrip() + "\n\n" + fenced_text(text)
     return prefix + inline_code(text)
 
@@ -92,9 +95,29 @@ def _summary_and_impact(issue: dict[str, Any]) -> tuple[str, str]:
     )
 
 
-def _reason_line(verification: dict[str, Any]) -> str:
-    # 判定理由は改行も含めて掲載する。
-    return _original(verification["reason"], "- Reason: ")
+def _verdict_lines(verification: dict[str, Any]) -> list[str]:
+    # 理由から根拠、対応までを一覧と同じ並びで引用と照合できるようにする。
+    lines = [_original(verification["reason"], "- Reason: "), "- Current evidence:"]
+    if verification["status"] == "inconclusive":
+        # 一覧用に件数を絞った参照とは別に、採用した判定根拠に全件が残る。
+        evidence = verification["decision_basis"]["current_evidence"]
+        lines.extend(_evidence_line(item) for item in evidence)
+        if not evidence:
+            lines.append(
+                "  - 確認できた current evidence はありません。判定不能の理由は Reason に記載しています。"
+            )
+    else:
+        for item in verification["current_evidence"]:
+            subject = (
+                item.get("path")
+                or item.get("probe_id")
+                or item.get("observation_id", "unknown")
+            )
+            lines.append(
+                f"  - {_text(subject)} / {_text(item.get('location', ''))}: {_text(item.get('finding', ''))}"
+            )
+        lines.append(f"- Human action: {_text(verification['human_action'])}")
+    return lines
 
 
 def case_review_sources(issue: dict[str, Any]) -> tuple[str, ...]:
@@ -102,12 +125,16 @@ def case_review_sources(issue: dict[str, Any]) -> tuple[str, ...]:
     # 確認用の回答では、値だけでなく Markdown の行全体が引用されることもある。
     verification = issue["verification"]
     basis = verification["decision_basis"]
+    # 対応待ちの一覧で省略された根拠も、判定記録から引用される可能性がある。
+    human_evidence = (
+        basis["current_evidence"] if verification["status"] == "human_required" else ()
+    )
     return (
         issue["summary"],
         issue["impact"],
         "\n".join(_summary_and_impact(issue)),
-        _reason_line(verification),
-        *(_evidence_line(entry) for entry in basis["current_evidence"]),
+        "\n".join(_verdict_lines(verification)),
+        *(_evidence_line(entry) for entry in human_evidence),
         *(
             check[key]
             for check in basis["verification"]
@@ -159,31 +186,12 @@ def render_current_cases(
                 f"- Last observed: {issue['last_observed_at']}",
             ]
         )
-        lines.append(_reason_line(verification))
-        lines.append("- Current evidence:")
+        lines.extend(_verdict_lines(verification))
         if status == "inconclusive":
-            # 一覧用に件数を絞った参照とは別に、採用した判定根拠に全件が残る。
-            evidence = verification["decision_basis"]["current_evidence"]
-            lines.extend(_evidence_line(item) for item in evidence)
-            if not evidence:
-                lines.append(
-                    "  - 確認できた current evidence はありません。判定不能の理由は Reason に記載しています。"
-                )
             lines.append(
                 "- 外部解決を人間が確認した場合: "
                 + f'`cmoc feedback close {issue["case_id"]} --reason "外部で修正し、人間が解決を確認した"`'
             )
-        else:
-            for item in verification["current_evidence"]:
-                subject = (
-                    item.get("path")
-                    or item.get("probe_id")
-                    or item.get("observation_id", "unknown")
-                )
-                lines.append(
-                    f"  - {_text(subject)} / {_text(item.get('location', ''))}: {_text(item.get('finding', ''))}"
-                )
-            lines.append(f"- Human action: {_text(verification['human_action'])}")
         lines.append("- Representative evidence:")
         lines.extend(
             f"  - {_text(json.dumps(evidence, ensure_ascii=False, sort_keys=True))}"
