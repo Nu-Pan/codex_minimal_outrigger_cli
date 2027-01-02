@@ -26,6 +26,7 @@ from .runtime_git import (
     create_run_worktree,
     current_branch,
     delete_branch,
+    has_run_registration,
     head_commit,
     remove_worktree,
     require_clean_worktree,
@@ -220,19 +221,17 @@ def start_editing_run(kind: str) -> EditingRunContext:
                     state.run.state = "error"
                     write_state(path, state)
             else:
-                # {{work-root}}/spec/app_spec/subcommand_interruption.md
-                # create_run_worktree または state 公開の途中で中断しても、未公開の
-                # branch/worktree と running state を残さない。run target は lock 下で
-                # 新規確保済みなので、ここで扱う state/resource はこの invocation の
-                # 部分作成物である。
+                # 作成や照合に失敗したとき、同名の既存資源を今回の作成物とみなさない。
+                # 作成直後の中断では、登録済みの対象だけを削除直前に再検査する。
+                if not created and not (
+                    isinstance(exc, KeyboardInterrupt)
+                    and has_run_registration(repository, run_worktree, run_branch)
+                ):
+                    raise
                 if state.run.state == "running" and state.run.branch == run_branch:
                     state.run = RunPart()
                     write_state(path, state)
-                worktree_created = (
-                    created or run_worktree.exists() or run_worktree.is_symlink()
-                )
-                if worktree_created:
-                    remove_worktree(repository, run_worktree)
+                remove_worktree(repository, run_worktree)
                 if branch_exists(repository, run_branch):
                     delete_branch(repository, run_branch, force=True)
             raise
@@ -315,12 +314,17 @@ def active_run_for_branch(
         )
     expected = expected_run_worktree(repository, run_branch)
     run_worktree = worktrees.get(run_branch)
-    if (
-        run_worktree is None
-        and allow_missing_run_worktree
-        and not (expected.exists() or expected.is_symlink())
-    ):
-        run_worktree = expected
+    if run_worktree is None and allow_missing_run_worktree:
+        # 実体の欠落と、別の場所に登録された run を区別する。
+        try:
+            expected.lstat()
+        except FileNotFoundError:
+            if expected.resolve() == expected:
+                has_run_registration(repository, expected, run_branch)
+                run_worktree = expected
+        except OSError:
+            # 存在を確認できなければ、下の不一致として停止する。
+            pass
     if run_worktree is None or run_worktree.resolve() != expected.resolve():
         raise CmocError(
             "active run worktree が管理 path と一致しません。",

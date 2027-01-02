@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .runtime_document_ids import DocumentIds
 from .runtime_errors import CmocError
-from .runtime_git import file_role, run_git
+from .runtime_git import file_role, git_worktree_environment, run_git
 from .runtime_run_lifecycle import tree_changes
 
 type Entry = tuple[str, str]
@@ -112,6 +112,7 @@ def _read_blobs(root: Path, objects: set[str]) -> Iterator[tuple[str, bytes]]:
     result = subprocess.run(
         ["git", "cat-file", "--batch"],
         cwd=root,
+        env=git_worktree_environment(),
         input="".join(oid + "\n" for oid in ids).encode(),
         capture_output=True,
         check=True,

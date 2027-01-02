@@ -185,16 +185,51 @@ def test_agent_call_path_context_resolves_separate_git_directory(
     )
 
 
+def test_run_lookup_uses_the_verified_main_with_separate_metadata(
+    committed_repository: Path, tmp_path: Path
+) -> None:
+    """管理先を分離した main と相対参照の linked を、両方の起点から照合する。"""
+    # main の一覧表示には作業先ではなく管理先の path が現れる。
+    main = committed_repository.rename(tmp_path / "main\nworktree ")
+    metadata = tmp_path / "meta"
+    run_git(main, "init", "--template=/dev/null", f"--separate-git-dir={metadata}")
+    run_git(main, "switch", "-c", SESSION_BRANCH)
+    target = expected_run_worktree(main, RUN_BRANCH)
+    run_git(
+        main,
+        "worktree",
+        "add",
+        "--relative-paths",
+        "-b",
+        RUN_BRANCH,
+        str(target),
+        "HEAD",
+    )
+
+    for anchor in (main, target):
+        assert worktrees_for_branches(anchor, (SESSION_BRANCH, RUN_BRANCH)) == {
+            SESSION_BRANCH: main,
+            RUN_BRANCH: target,
+        }
+    assert remove_worktree(main, target).returncode == 0
+    assert not target.exists()
+
+
 def test_agent_call_path_context_ignores_repository_selection_environment(
     cli_repository: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Git の repository 選択環境変数で agent call の cwd 起点を上書きしない。"""
-    # 両方を実 repository にする。環境変数による誤選択の検出に履歴は不要。
+    # branch と ignore 規則の異なる二つの repository を用意する。履歴は不要。
     target = cli_repository
     # 空の main repository は metadata ごと独立コピーし、追加の init を省く。
     override = shutil.copytree(target, tmp_path / "override")
+    run_git(override, "symbolic-ref", "HEAD", f"refs/heads/{SESSION_BRANCH}")
+    local_branch = run_git(target, "branch", "--show-current").stdout.strip()
+    (target / ".gitignore").write_text("ignored.txt\n")
+    ignored = target / "ignored.txt"
+    ignored.touch()
     monkeypatch.setenv("GIT_DIR", str(override / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(override))
     monkeypatch.setenv("GIT_COMMON_DIR", str(override / ".git"))
@@ -203,6 +238,13 @@ def test_agent_call_path_context_ignores_repository_selection_environment(
 
     assert context.work_root == target.resolve()
     assert context.repo_root == target.resolve()
+    # 一覧の branch やファイルの分類にも、同じ作業先の Git を使う。
+    assert worktrees_for_branches(target, (local_branch, SESSION_BRANCH)) == {
+        local_branch: target
+    }
+    assert not runtime_git.classified_file_paths(target, [ignored], {"realization"})
+    # 親プロセスの環境は残り、通常の Git は依然として override を参照する。
+    assert run_git(target, "branch", "--show-current").stdout.strip() == SESSION_BRANCH
 
 
 def test_agent_call_path_contexts_are_parallel_and_call_scoped(
@@ -244,28 +286,25 @@ def test_agent_call_path_contexts_are_parallel_and_call_scoped(
     assert resolve_real_path(RootPathPlaceHolder.RUN) == linked.resolve()
     assert work_root(linked) == linked.resolve()
 
-    # 同じ root の再探索を防ぎ、suffix の正規化も検査済みの root から行う。
-    run_root_scans = 0
-    original_resolve_run_root = reference_path_model.resolve_run_root
-
-    def record_run_root_scan(*args, **kwargs):
-        nonlocal run_root_scans
-        run_root_scans += 1
-        return original_resolve_run_root(*args, **kwargs)
-
-    monkeypatch.setattr(reference_path_model, "resolve_run_root", record_run_root_scan)
+    # context があればどの root も再探索せず、suffix も同じ作業先から解決する。
     monkeypatch.chdir(root)
     (linked / "alias").symlink_to(root, target_is_directory=True)
-    for source, expected in (
-        (RootPathPlaceHolder.RUN, linked),
-        ("{{run-root}}", linked),
-        (Path("{{run-root}}"), linked),
-        (Path("{{run-root}}/missing/../result.py"), linked / "result.py"),
-        ("{{run-root}}/alias/result.py", root / "result.py"),
-    ):
-        run_root_scans = 0
-        assert resolve_real_path(source, contexts[0]) == expected.resolve()
-        assert run_root_scans <= 1
+    with monkeypatch.context() as probe:
+        probe.setattr(
+            reference_path_model,
+            "_resolve_git_worktree_roots",
+            lambda *_args, **_kwargs: pytest.fail("確定済みの root を再探索した"),
+        )
+        for source, expected in (
+            (RootPathPlaceHolder.RUN, linked),
+            ("{{run-root}}", linked),
+            (Path("{{run-root}}"), linked),
+            (Path("{{run-root}}/missing/../result.py"), linked / "result.py"),
+            ("{{run-root}}/alias/result.py", root / "result.py"),
+            ("{{work-root}}/file", linked / "file"),
+            ("{{repo-root}}/file", root / "file"),
+        ):
+            assert resolve_real_path(source, contexts[0]) == expected.resolve()
 
     # 内側の main repository に履歴は不要。外側の linked root を誤採用しない。
     nested_main = linked / "repo"
@@ -461,6 +500,69 @@ def test_run_worktree_lookup_and_removal_reject_symlink_components(
         moved.rename(symlink_path)
 
 
+@pytest.mark.parametrize(
+    "damage", ["duplicate", "same-branch", "unregistered", "foreign"]
+)
+def test_run_worktree_identity_is_required_for_lookup_and_removal(
+    committed_repository: Path, tmp_path: Path, damage: str
+) -> None:
+    """登録と実体が一致しない run を利用・削除せず、置換先の内容を保つ。"""
+    # 正しい run branch の登録は残し、実パスの重複や管理先の差し替えを作る。
+    root = committed_repository
+    target = expected_run_worktree(root, RUN_BRANCH)
+    run_git(root, "worktree", "add", "-b", RUN_BRANCH, str(target), "HEAD")
+    if damage == "duplicate":
+        sibling = tmp_path / "other"
+        run_git(root, "worktree", "add", "--detach", str(sibling), "HEAD")
+        sibling.rename(tmp_path / "moved")
+        sibling.symlink_to(target, target_is_directory=True)
+    elif damage == "same-branch":
+        run_git(root, "worktree", "add", "--force", str(tmp_path / "other"), RUN_BRANCH)
+    elif damage == "unregistered":
+        # 登録先の下にあるだけのディレクトリにも、同じ戻り先を書ける。
+        copy = root / ".git/worktrees" / RUN_ID / "copy"
+        copy.mkdir()
+        (copy / "gitdir").write_text(f"{target / '.git'}\n")
+        (target / ".git").write_text(f"gitdir: {copy}\n")
+    else:
+        # 同じ branch 名でも、別 repository の有効な linked worktree は使えない。
+        target.rename(tmp_path / "moved")
+        other = shutil.copytree(
+            root,
+            tmp_path / "foreign",
+            ignore=shutil.ignore_patterns(".cmoc", "worktrees"),
+        )
+        run_git(other, "worktree", "add", str(target), RUN_BRANCH)
+
+    # allow_missing は実在する作業先の照合を緩めない。
+    (target / "keep.txt").write_text("keep\n")
+    for allow_missing in (False, True):
+        assert (
+            worktree_for_branch_optional(root, RUN_BRANCH, allow_missing=allow_missing)
+            is None
+        )
+    with pytest.raises(CmocError, match="cmoc 管理外の worktree"):
+        remove_worktree(root, target)
+    assert (target / "keep.txt").read_text() == "keep\n"
+
+
+def test_run_creation_rejects_a_missing_but_registered_target(
+    committed_repository: Path, tmp_path: Path
+) -> None:
+    """ディレクトリだけを移した登録先に新しい branch を作らない。"""
+    # branch 名も実体も未使用で、登録先の実パスだけが衝突する。
+    root = committed_repository
+    target = expected_run_worktree(root, RUN_BRANCH)
+    run_git(root, "worktree", "add", "--detach", str(target), "HEAD")
+    target.rename(tmp_path / "moved")
+    before = runtime_git.registered_worktrees(root)
+    with pytest.raises(CmocError, match="cmoc 管理外の worktree"):
+        create_run_worktree(root, RUN_BRANCH, target)
+    assert not target.exists()
+    assert not runtime_git.branch_exists(root, RUN_BRANCH)
+    assert runtime_git.registered_worktrees(root) == before
+
+
 def test_worktree_lookup_rejects_invalid_registered_paths(
     committed_repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -477,33 +579,40 @@ def test_worktree_lookup_rejects_invalid_registered_paths(
         str(target),
         "HEAD",
     )
-    session_worktree = tmp_path / "session-worktree"
+    # CR や末尾空白を含む実パスも、登録単位で取得できることを確認する。
+    session_worktree = tmp_path / "session\rworktree "
     run_git(
         root, "worktree", "add", "-b", SESSION_BRANCH, str(session_worktree), "HEAD"
     )
 
     queries: list[tuple[str, ...]] = []
+    root_queries: list[Path] = []
     original_run = runtime_git.subprocess.run
 
     def record_query(argv, *args, **kwargs):
         if argv[0] == "git":
             queries.append(tuple(argv[1:]))
+            if "--show-toplevel" in argv:
+                root_queries.append(kwargs["cwd"])
         return original_run(argv, *args, **kwargs)
 
     monkeypatch.setattr(runtime_git.subprocess, "run", record_query)
     # main/linked の両起点で、同じ root・common dir を branch ごとに取り直さない。
     for anchor in (root, session_worktree):
         queries.clear()
+        root_queries.clear()
         assert worktrees_for_branches(anchor, (RUN_BRANCH, SESSION_BRANCH)) == {
             RUN_BRANCH: target,
             SESSION_BRANCH: session_worktree,
         }
-        assert sum("--show-toplevel" in args for args in queries) <= 1, queries
+        # 起点に加え、異なる作業先だけを各 1 回検証する。
+        assert set(root_queries) == {anchor, target, session_worktree}
+        assert len(root_queries) == len(set(root_queries))
         assert (
             queries.count(("rev-parse", "--path-format=absolute", "--git-common-dir"))
             <= 1
         ), queries
-        assert queries.count(("worktree", "list", "--porcelain")) == 1, queries
+        assert queries.count(("worktree", "list", "--porcelain", "-z")) == 1, queries
 
     target.rename(tmp_path / "moved-worktree")
     assert worktree_for_branch_optional(root, RUN_BRANCH) is None

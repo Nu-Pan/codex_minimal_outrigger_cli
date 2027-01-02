@@ -1151,6 +1151,22 @@ def test_run_abandon_prunes_missing_registered_run_worktree(
     assert run_git(root, "branch", "--list", context.run_branch).stdout == ""
 
 
+def test_moved_run_registration_is_not_an_absent_worktree(
+    ready_abandon_run: EditingRunContext, tmp_path: Path
+) -> None:
+    """Git に登録された移動先があるときは、旧配置の欠落を回収済みと扱わない。"""
+    # ディレクトリだけが消えた場合とは異なり、Git の登録も移動する。
+    context = ready_abandon_run
+    moved = tmp_path / "moved"
+    run_git(context.repo, "worktree", "move", str(context.run_worktree), str(moved))
+
+    result = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
+    assert result.exit_code == 1, result.output
+    assert "cmoc 管理外の worktree" in result.output
+    assert current_branch(moved) == context.run_branch
+    assert _state(context.state_path)["run"]["branch"] == context.run_branch
+
+
 @pytest.mark.parametrize("ready_abandon_run", ["running"], indirect=True)
 def test_run_abandon_requires_process_stop_confirmation(
     ready_abandon_run: EditingRunContext,
@@ -2730,7 +2746,7 @@ def test_resolve_active_run_reuses_placement_queries_but_refreshes_state_and_wor
         assert active.state_before == state.run.state == expected_state
         # 時間閾値を使わず、同じ配置照会の process 起動と呼び出し間の持ち越しを検出する。
         assert queries and max(queries.values()) == 1
-        assert queries[(root, ("worktree", "list", "--porcelain"))] == 1
+        assert queries[(root, ("worktree", "list", "--porcelain", "-z"))] == 1
 
     for anchor in (root, context.run_worktree):
         inspect(anchor, "joinable")
@@ -3843,10 +3859,12 @@ def test_start_run_prepares_work_directories_before_publishing_state(
     assert stored_run["kind"] == kind
     # 事前検査と lock 内で branch は再検査し、同じ配置の探索を重ねない。
     assert queries[(root, ("branch", "--show-current"))] == 2
-    root_queries = sum(
-        count for (_cwd, argv), count in queries.items() if "--show-toplevel" in argv
-    )
-    assert root_queries <= 2
+    # 新しい run 自身からの照合は、作成後に初めて可能になる。
+    root_queries = Counter()
+    for (git_cwd, argv), count in queries.items():
+        if "--show-toplevel" in argv:
+            root_queries[git_cwd] += count
+    assert root_queries == {root: 2, context.run_worktree: 1}
 
 
 @pytest.mark.usefixtures("nonpersistent_run_ids")
@@ -3888,6 +3906,43 @@ def test_start_run_directory_conflict_cleans_unpublished_resources(
         assert not run_process_id_path(
             root, session_branch.removeprefix("cmoc/session/")
         ).exists(), kind
+
+
+@pytest.mark.usefixtures("nonpersistent_run_ids")
+@pytest.mark.parametrize("conflict", ["occupied", "detached"])
+def test_start_run_preserves_unverified_target(
+    ready_run_session, monkeypatch, conflict
+):
+    """作成時に帰属を確認できない作業先には書き込まず、初期化や削除も行わない。"""
+    # ID 発行後に同じ配置を先に使われた場合と、作成直後の branch 変更を再現する。
+    root, _, state_path = ready_run_session
+    target = git_module.expected_run_worktree(root, RUN_BRANCH)
+    monkeypatch.setattr(lifecycle_module, "new_id", lambda *_: RUN_ID)
+    original_create = lifecycle_module.create_run_worktree
+    original_git = git_module.run_git
+
+    def occupy_then_create(*args, **kwargs):
+        run_git(root, "worktree", "add", "-b", RUN_BRANCH, str(target), "HEAD")
+        return original_create(*args, **kwargs)
+
+    def detach_after_add(args, *other, **kwargs):
+        result = original_git(args, *other, **kwargs)
+        if args[:2] == ["worktree", "add"]:
+            run_git(target, "switch", "--detach")
+        return result
+
+    if conflict == "occupied":
+        monkeypatch.setattr(lifecycle_module, "create_run_worktree", occupy_then_create)
+    else:
+        monkeypatch.setattr(git_module, "run_git", detach_after_add)
+
+    with pytest.raises(CmocError, match="worktree") as error:
+        start_editing_run("realization_refactor")
+    assert str(target) in error.value.detail
+    assert not (target / "decision").exists()
+    assert (target / ".git").is_file()
+    assert git_module.branch_exists(root, RUN_BRANCH)
+    assert _state(state_path)["run"]["state"] == "ready"
 
 
 @pytest.mark.usefixtures("nonpersistent_run_ids")

@@ -22,7 +22,7 @@ from typing import Callable, Literal, NamedTuple
 
 from .runtime_errors import CmocError
 from .runtime_ids import is_common_id
-from .runtime_paths import repo_root, reuse_root_queries, worktrees_dir
+from .runtime_paths import repo_root, reuse_root_queries, work_root, worktrees_dir
 from .runtime_results import CommandResult
 
 MANAGED_BRANCH_PREFIXES = ("cmoc/session/", "cmoc/run/")
@@ -314,6 +314,15 @@ def literal_pathspec(path: str) -> str:
     return f":(literal){path}"
 
 
+def git_worktree_environment() -> dict[str, str]:
+    """Git が指定した cwd から作業先を選ぶための子プロセス環境を返す。"""
+    # AgentCallPathContext と同じ作業先を使い、親の環境や一時 index の指定は変えない。
+    env = os.environ.copy()
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"):
+        env.pop(name, None)
+    return env
+
+
 def run_git(
     args: list[str], git_cwd: Path, check: bool = True, *, path_output: bool = False
 ) -> CommandResult:
@@ -333,6 +342,7 @@ def run_git(
     result = subprocess.run(
         ["git", *args],
         cwd=git_cwd,
+        env=git_worktree_environment(),
         text=not path_output,
         capture_output=True,
     )
@@ -441,11 +451,14 @@ def branch_exists(root: Path, branch: str) -> bool:
     )
 
 
+@reuse_root_queries()
 def create_run_worktree(
     root: Path, branch: str, worktree: Path, start_point: str = "HEAD"
 ) -> Path:
     """未使用 path に run 用 linked worktree を作る。"""
+    # 管理パスを決めた repository と、新しい作業先から得た main を照合する。
     expected_worktree = expected_run_worktree(root, branch)
+    main = repo_root(root)
     candidate = _absolute_path(worktree)
     # expected path の祖先には managed base も含まれるため、root を再探索しない。
     # 同じ lexical path は検査・正規化を共有し、異なる path は両方を検査する。
@@ -466,16 +479,19 @@ def create_run_worktree(
             ["branch 名と worktree path の対応を確認してください。"],
             f"branch: {branch}\nworktree: {worktree}\nexpected: {expected_worktree}",
         )
-    candidate.parent.mkdir(parents=True, exist_ok=True)
-    if candidate.exists():
+    if candidate.exists() or has_run_registration(root, candidate, branch):
         # {{work-root}}/spec/branch_model.md
         # path が一致しても cmoc 作成の linked worktree とは限らないため、暗黙に削除しない。
         raise CmocError(
-            "run worktree path は既に存在します。",
+            "run worktree path または Git 登録が既に存在します。",
             ["既存の directory または worktree を確認してから再実行してください。"],
             str(candidate),
         )
+    candidate.parent.mkdir(parents=True, exist_ok=True)
     run_git(["worktree", "add", "-b", branch, str(candidate), start_point], root)
+    # Git の成功だけで作業先を公開せず、初回の書き込み前に登録と実体を確認する。
+    if not matches_linked_worktree(main, candidate, branch):
+        raise _unmanaged_worktree_error(candidate, worktrees_dir(main))
     return worktree
 
 
@@ -563,12 +579,15 @@ def expected_run_worktree(root: Path, branch: str) -> Path:
             ["cmoc run branch 名を確認してください。"],
             f"branch: {branch}",
         )
-    return worktrees_dir(_main_worktree_root(root)) / ids[0] / ids[1]
+    return worktrees_dir(repo_root(root)) / ids[0] / ids[1]
 
 
+@reuse_root_queries(fresh=True)
 def _require_managed_worktree(root: Path, worktree: Path) -> Path:
     """削除対象が管理領域内の登録済みworktreeであることを検証する。"""
-    base = worktrees_dir(_main_worktree_root(root))
+    # Git による削除失敗後も、直前に照合した作業先を信用しない。
+    main = repo_root(root)
+    base = worktrees_dir(main)
     candidate = _absolute_path(worktree)
     if _first_symlink_component(base) or _first_symlink_component(candidate):
         raise _unmanaged_worktree_error(worktree, base)
@@ -586,11 +605,17 @@ def _require_managed_worktree(root: Path, worktree: Path) -> Path:
     expected_branch = f"cmoc/run/{relative.parts[0]}/{relative.parts[1]}"
     if parse_run_branch_ids(expected_branch) is None:
         raise _unmanaged_worktree_error(worktree, base)
-    # {{work-root}}/spec/branch_model.md
-    # 命名規則だけでは不十分であり、削除は対応する Git linked worktree に限定する。
-    if _registered_worktree_branches(root).get(resolved) != expected_branch:
+    # 起点の登録と、実体側から見た所属先・branch の両方を照合する。
+    if not has_run_registration(root, resolved, expected_branch):
         raise _unmanaged_worktree_error(worktree, base)
-    if candidate.exists() and not _has_linked_worktree_metadata(root, candidate):
+    try:
+        resolved.lstat()
+    except FileNotFoundError:
+        # 実体がないと確認できた場合は、残った登録だけを回収する。
+        return resolved
+    except OSError as exc:
+        raise _unmanaged_worktree_error(worktree, base) from exc
+    if not matches_linked_worktree(main, resolved, expected_branch):
         raise _unmanaged_worktree_error(worktree, base)
     return resolved
 
@@ -618,60 +643,78 @@ def _first_symlink_component(path: Path) -> Path | None:
     return None
 
 
-def _registered_worktree_branches(root: Path) -> dict[Path, str]:
-    """Git に登録された worktree と checkout branch の対応を返す。"""
-    output = run_git(["worktree", "list", "--porcelain"], root).stdout
-    registered: dict[Path, str] = {}
-    worktree: Path | None = None
-    for line in output.splitlines():
-        if line.startswith("worktree "):
-            worktree = Path(line.removeprefix("worktree ")).resolve()
-        elif worktree is not None and line.startswith("branch refs/heads/"):
-            registered[worktree] = line.removeprefix("branch refs/heads/")
-    return registered
+def registered_worktrees(root: Path) -> list[tuple[Path, str | None]]:
+    """重複や detached の登録も保ち、Git の登録先と local branch を返す。"""
+    # パス内の改行・末尾空白をフィールド区切りと混同しない。
+    output = run_git(
+        ["worktree", "list", "--porcelain", "-z"], root, path_output=True
+    ).stdout
+    invalid = CmocError(
+        "Git の worktree 登録を確認できません。",
+        ["git worktree list で登録先を確認してください。"],
+        str(root),
+    )
+    if not output.endswith("\0\0"):
+        raise invalid
+    entries: list[tuple[Path, str | None]] = []
+    for record in output.removesuffix("\0\0").split("\0\0"):
+        header, *fields = record.split("\0")
+        path = Path(header.removeprefix("worktree "))
+        if not header.startswith("worktree ") or not path.is_absolute():
+            raise invalid
+        # 先頭の main には管理先が表示されることがある。検証済みの作業先を使う。
+        if not entries:
+            path = repo_root(root)
+        branch = next(
+            (
+                field.removeprefix("branch refs/heads/")
+                for field in fields
+                if field.startswith("branch refs/heads/")
+            ),
+            None,
+        )
+        entries.append((path, branch))
+    return entries
 
 
-def _has_linked_worktree_metadata(root: Path, worktree: Path) -> bool:
-    """worktree path と Git linked worktree metadata の相互参照を検証する。"""
-    # {{work-root}}/reference/src/reference/other/path_model.py
-    # linked worktree の root は直下に .git file を持つ。Git の登録だけでは、
-    # worktree directory が置換された stale entry と区別できないため、metadata の
-    # 相互参照まで確認して fallback の再帰削除を許可する。
-    dot_git = worktree / ".git"
-    if not worktree.is_dir() or dot_git.is_symlink() or not dot_git.is_file():
-        return False
+def has_run_registration(root: Path, worktree: Path, branch: str) -> bool:
+    """run の登録の有無を確認し、配置と branch が一意に対応しなければ停止する。"""
+    # 同じ実パスの別登録も、別の場所で checkout された同名 branch も流用しない。
+    matches = [
+        (path, name)
+        for path, name in registered_worktrees(root)
+        if name == branch or path.resolve() == worktree
+    ]
+    if matches and matches != [(worktree, branch)]:
+        raise _unmanaged_worktree_error(worktree, worktrees_dir(repo_root(root)))
+    return bool(matches)
+
+
+@reuse_root_queries()
+def matches_linked_worktree(main: Path, worktree: Path, branch: str) -> bool:
+    """指定した main に属する一意な linked worktree と checkout 先を照合する。"""
+    # 両 root は同じ AgentCallPathContext で検証する。祖先や転送先への切替も拒否する。
     try:
-        gitdir_line = dot_git.read_text().strip()
-        prefix = "gitdir: "
         if (
-            not gitdir_line.startswith(prefix)
-            or "\n" in gitdir_line
-            or "\r" in gitdir_line
+            worktree == main
+            or work_root(worktree) != worktree
+            or repo_root(worktree) != main
         ):
             return False
-        gitdir = Path(gitdir_line.removeprefix(prefix))
-        if not gitdir.is_absolute():
-            gitdir = worktree / gitdir
-        gitdir = gitdir.resolve()
-        relative_gitdir = gitdir.relative_to(git_common_dir(root) / "worktrees")
-        if not relative_gitdir.parts:
-            return False
-        metadata_gitdir = gitdir / "gitdir"
-        if metadata_gitdir.is_symlink() or not metadata_gitdir.is_file():
-            return False
-        back_reference = Path(metadata_gitdir.read_text().strip())
-        if not back_reference.is_absolute():
-            back_reference = gitdir / back_reference
-        return back_reference.resolve() == dot_git.resolve()
-    except OSError, UnicodeError, ValueError:
+        # 一覧の取得後に branch が変わっていないことを作業先で確認する。
+        head = run_git(["symbolic-ref", "--quiet", "HEAD"], worktree, check=False)
+        return head.returncode == 0 and head.stdout == f"refs/heads/{branch}\n"
+    except CmocError, OSError, ValueError:
         return False
 
 
 def _unmanaged_worktree_error(worktree: Path, base: Path) -> CmocError:
     """管理外worktreeを拒否するための共通エラーを作る。"""
     return CmocError(
-        "cmoc 管理外の worktree は削除できません。",
-        ["worktree path と session state file を確認してください。"],
+        "cmoc 管理外の worktree は利用・削除できません。",
+        [
+            "git worktree list と作業先の branch、session state file を確認してください。"
+        ],
         f"worktree: {worktree}\nmanaged_base: {base}",
     )
 
@@ -682,15 +725,6 @@ def git_common_dir(root: Path) -> Path:
         ["rev-parse", "--path-format=absolute", "--git-common-dir"], root
     ).stdout.strip()
     return Path(common).resolve()
-
-
-def _main_worktree_root(root: Path) -> Path:
-    """linked worktreeからmain worktreeのrootを求める。"""
-    # separate-git-dir repository では Git common directory の parent は
-    # worktree root ではない。branch model の {{repo-root}} を正本の root
-    # resolver から取得し、通常・linked・separate metadata の全てで run-root
-    # を {{repo-root}}/.cmoc/gu/worktree/... に揃える。
-    return repo_root(root)
 
 
 def _git_info_exclude_path(root: Path) -> Path:
@@ -1192,6 +1226,7 @@ def _batch_untracked_git_ignored(repository: Path, candidates: list[Path]) -> se
     result = subprocess.run(
         ["git", "check-ignore", "--stdin", "-z"],
         cwd=repository,
+        env=git_worktree_environment(),
         input=payload,
         capture_output=True,
     )

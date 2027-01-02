@@ -36,6 +36,7 @@ from .runtime_git import (
     capture_worktree_snapshot,
     ensure_cmoc_ignored,
     git_common_dir,
+    git_worktree_environment,
     require_cmoc_ignored,
     restore_worktree_snapshot,
     reuse_git_path_queries,
@@ -881,7 +882,7 @@ def _run_git_with_index(
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     """指定した一時Git indexでコマンドを実行する。"""
-    env = os.environ.copy()
+    env = git_worktree_environment()
     env["GIT_INDEX_FILE"] = str(index_path)
     result = subprocess.run(
         ["git", *args],
