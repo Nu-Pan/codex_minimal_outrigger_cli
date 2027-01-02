@@ -21,7 +21,8 @@ def build_file_access_policy(
         例外の範囲は [SPC-000021]、MCP tool の読み書きは [DEC-000007] を参照。
         sandbox の設定は non-goal である。
     """
-    # mode 別の禁止事項
+    # 共通制限のもとで、作業別の禁止事項と許容範囲を伝える。
+    mode_allow: tuple[str, ...] = ()
     match mode:
         case FileAccessMode.READONLY:
             # NOTE
@@ -40,6 +41,11 @@ def build_file_access_policy(
                 "spec への書き込みは、参照関係の修正を依頼された範囲で decision・spec への参照先 ID と付随する短い説明を直す場合に限る。見出し先頭の項目 ID や仕様の内容を変更してはいけない",
                 "realization は読み書き禁止",
             ]
+        case FileAccessMode.TUI_WRITE:
+            mode_prohibit = []
+            mode_allow = (
+                "上記の禁止事項を守り、依頼の範囲で decision・reference・spec・realization の四区分すべてを読み書きしてよい",
+            )
         case FileAccessMode.DECISION_WRITE:
             # apply の形式検証・修正ステップだけで使う。
             mode_prohibit = [
@@ -66,7 +72,7 @@ def build_file_access_policy(
         case FileAccessMode.SPEC_AND_REALIZATION_WRITE:
             # NOTE
             #   spec, realization に対する編集操作用
-            #   TUI、refactor、feedback issue に基づく自動修正で使用する
+            #   refactor、feedback issue に基づく自動修正で使用する
             mode_prohibit = [
                 "decision, reference は書き込み禁止",
                 # spec, realization は読み書き許可
@@ -109,6 +115,7 @@ def build_file_access_policy(
                     #   モードごとのアクセス規則
                     *mode_prohibit,
                 ),
+                allow=mode_allow,
                 exception=(
                     # NOTE
                     #   cmoc が提供する MCP tool の読み書きは tool 側の権限で制御する。

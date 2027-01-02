@@ -16,6 +16,7 @@ class FileAccessMode(StrEnum):
 
     READONLY = auto()
     DECISION_ASSIST = auto()
+    TUI_WRITE = auto()
     DECISION_WRITE = auto()
     SPEC_WRITE = auto()
     REALIZATION_WRITE = auto()
@@ -70,7 +71,7 @@ class AgentCallParameter:
     # cmoc_editor_input MCP server を呼び出し単位で有効化する
     enable_editor_input_handoff_mcp: bool = False
 
-    # assist の初回・対話・再開と apply の形式修正で decision の検証 MCP を提供する。
+    # assist と tui の初回・対話・再開、apply の形式修正で decision の検証 MCP を提供する。
     enable_decision_validation_mcp: bool = False
 
     # feedback reporter の提供判断。完全 prompt を構築する場合も同じ値を渡す。
