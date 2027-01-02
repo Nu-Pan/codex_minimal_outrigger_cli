@@ -9,7 +9,10 @@ from commons.runtime_feedback_render import (
     publication_notice,
     render_current_cases,
 )
+from commons.runtime_primary_report_review import PrimaryReportReviewState
 from commons.runtime_report_markdown import render_report_document
+from commons.runtime_report_summary import render_invocation_summary
+from commons.runtime_results import TerminalResult
 
 
 def _case(number, status):
@@ -113,6 +116,122 @@ def test_inconclusive_explanation_identifies_repeated_decision_inputs(tmp_path):
             recovery=False,
         )
         assert ("同じ判定入力への復帰" in "\n".join(lines)) == repeated
+
+
+def _invocation(tmp_path, fields, *, findings=(), outcomes=(), verification=()):
+    # 実行の確定記録と、確認用 call の受理結果を別々に渡す。
+    review = PrimaryReportReviewState(
+        accepted={
+            "status": "findings" if findings else "no_findings",
+            "findings": list(findings),
+            "outcomes": list(outcomes),
+            "verification": list(verification),
+        }
+    )
+    return render_invocation_summary(
+        "feedback report",
+        fields,
+        "natural_completion",
+        TerminalResult(result="incomplete" if fields.get("current_cases") else "ok"),
+        review,
+        tmp_path / "detail.md",
+        (),
+        (),
+        primary=tmp_path / "primary.md",
+    ).content
+
+
+@pytest.mark.parametrize("excerpt", [False, True])
+def test_invocation_combines_verdict_and_review_evidence(tmp_path, excerpt):
+    # 判定理由の言い換えと、同じ案件の質問・別の未確認事項を区別する。
+    issue = _case(1, "inconclusive")
+    case_id = issue["case_id"]
+    reason = "前回は送信済み。接続先が未設定のため、受付結果を確認できない。"
+    issue["verification"]["reason"] = reason
+    restatement = f"{case_id} は判定不能。接続先がなく受付の成否は不明。"
+    question = "どの接続先を指定しますか？"
+    gap = "判定不能の案件で、再送の影響も未確認です。"
+    location = f"現在の案件一覧・{case_id}（42行）"
+    quote = reason.partition("。")[2] if excerpt else reason
+    content = _invocation(
+        tmp_path,
+        {
+            "publication_established": True,
+            "publication_report": tmp_path / "published.md",
+            "current_cases": {issue["issue_id"]: issue},
+        },
+        findings=[
+            {
+                "kind": "verification_gap",
+                "summary": restatement,
+                "evidence": [
+                    {"location": location, "quote": quote},
+                    {"location": "同案件・Impact", "quote": "受付状況が不明"},
+                ],
+            },
+            {
+                "kind": "decision",
+                "summary": question,
+                "evidence": [{"location": case_id, "quote": "接続先が未設定"}],
+            },
+            {
+                "kind": "verification_gap",
+                "summary": gap,
+                "evidence": [{"location": case_id, "quote": "前回は送信済み。"}],
+            },
+        ],
+    )
+    section = report_section(content, case_id)
+    assert restatement not in content
+    assert content.count(quote) == 1
+    for value in (reason, location, "同案件・Impact「受付状況が不明」", question, gap):
+        assert value in section
+
+
+def test_invocation_only_combines_checks_quoted_in_full(tmp_path):
+    # 成果と検証にまたがる根拠、複数行の引用、一部だけ引用された検査を照合する。
+    count = "feedback の案件判定の確定記録: 7 件"
+    doctor = "doctor の検査 共通実行環境: 成功 / 設定: 成功 / 管理領域: 成功"
+    diff = "取り込み対象の差分検査: 完了"
+    match = "取り込み先と準備済みの成果の一致を確認しました。"
+    summary = "doctor の各検査に成功。案件判定7件の確定記録、差分と成果の一致を確認。"
+    content = _invocation(
+        tmp_path,
+        {
+            "common_environment": "成功",
+            "config_validation": "成功",
+            "management_validation": "成功",
+            "remediation_checkpoint_count": 7,
+            "join_preconditions": "completed",
+            "join_diff_validation": "completed",
+            "merge_status": "no_op",
+        },
+        outcomes=[
+            {
+                "summary": "7件を判定しました。",
+                "evidence": [{"location": "検証範囲（20行）", "quote": count}],
+            }
+        ],
+        verification=[
+            {
+                "summary": summary,
+                "evidence": [
+                    {"location": "検証範囲（19行）", "quote": doctor},
+                    {"location": "検証範囲（23行）", "quote": "取り込みの事前条件"},
+                    {
+                        "location": "検証範囲（24–25行）",
+                        "quote": f"- `{diff}`\n- `{match}`",
+                    },
+                ],
+            }
+        ],
+    )
+    for check in (count, doctor, diff, match):
+        assert content.count(check) == 1
+    checks = report_section(content, "検証範囲")
+    assert summary in checks and "取り込みの事前条件: 完了" in checks
+    assert "検証範囲（19行）" in checks and "検証範囲（24–25行）" in checks
+    assert "検証範囲（20行）" in report_section(content, "成果と残る課題")
 
 
 def test_publication_notice_preserves_log_path_symbols():

@@ -200,18 +200,21 @@ def inconclusive_case_lines(
                 f"- 検証（{check['status']}） ",
             )
         )
-    lines.extend(
-        ["", _original(verification["reason"], "**判定できなかったことと理由**　")]
-    )
+    reason = verification["reason"]
+    lines.extend(["", _original(reason, "**判定できなかったことと理由**　")])
+    if detail:
+        lines.extend(_original(ref, "- 根拠　") for ref in notes.get(reason, ()))
     if basis["cycle_states"]:
         lines.append(
             "再確認・再修正で同じ判定入力への復帰を繰り返し、収束しませんでした。"
         )
 
     # 質問や判断に必要な値・文面・引用を他の章へ分散させない。
-    if notes:
+    if notes.keys() - {reason}:
         lines.extend(["", "**確認事項**"])
         for summary, references in notes.items():
+            if summary == reason:
+                continue
             lines.append(_original(summary, "- "))
             if detail:
                 lines.extend(_original(ref, "  - 根拠　") for ref in references)
