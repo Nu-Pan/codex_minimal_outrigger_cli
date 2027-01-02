@@ -564,6 +564,7 @@ def _run_refactor_unit(
     file_review_output = cast(_FileReviewOutput, result.output_json)
     if file_review_output["status"] == "incomplete":
         progress.incomplete = file_review_output
+        update_primary_report_fields(incomplete_work=file_review_output["report"])
     actual_changed_paths = worktree_change_paths(
         context.run_worktree,
         include_rename_sources=True,

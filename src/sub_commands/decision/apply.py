@@ -189,6 +189,9 @@ def _cmoc_decision_apply_body() -> TerminalResult:
                         ]
                     )
                     if status != "completed":
+                        update_primary_report_fields(
+                            incomplete_work=result.output_json["report"]
+                        )
                         raise CmocError(
                             f"{_STAGES[role]}が未完了です。",
                             [],

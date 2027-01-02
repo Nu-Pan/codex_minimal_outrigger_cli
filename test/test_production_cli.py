@@ -32,6 +32,7 @@ from typing import Any
 import pytest
 from _cli_support import detail_path, terminal_primary_report
 from _codex_support import (
+    assert_no_permission_overrides,
     codex_arg_value,
     codex_override_config,
 )
@@ -342,6 +343,8 @@ def _production_environment(
     home.mkdir()
     codex_home = tmp_path / "codex-home"
     codex_home.mkdir()
+    # 子の sandbox は隔離したテスト環境で用意する [DEC-000056]。
+    (codex_home / "config.toml").write_text('sandbox_mode = "workspace-write"\n')
     # Codex の runtime state と user config は隔離し、実 provider の認証だけを
     # test-root 内へ複製する。環境変数による認証はそのまま継承する。
     source_auth = _source_codex_home() / "auth.json"
@@ -517,7 +520,7 @@ def _assert_real_codex_call(path: Path, *, tui: bool = False) -> dict[str, objec
     assert payload["reasoning_effort"] == call_config.reasoning_effort
     assert codex_arg_value(argv, "--model") == call_config.model
     override = codex_override_config(argv)
-    assert override["sandbox_workspace_write"] == {"exclude_slash_tmp": False}
+    assert_no_permission_overrides(argv)
     assert "features" not in override
     if tui:
         assert "--enable" not in argv

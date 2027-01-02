@@ -1,7 +1,7 @@
 """Codex CLI 起動前後の argv/env/schema/error 判定をまとめる境界。
 
 責務境界は Codex CLI に渡す実行環境と Codex CLI から返る機械的な実行結果の
-解釈に閉じている。sandbox/argv/cwd、
+解釈に閉じている。argv、cwd、
 CODEX_HOME、child process tracking、schema 配置、JSONL error 判定は同じ
 subprocess 境界の不変条件を共有するため、分割すると呼び出し側が同時に読むべき
 失敗時文脈が増える。現状は Codex subprocess 境界として一箇所に保つ方が凝集性が高い。
@@ -57,7 +57,6 @@ from .runtime_json_schema import reject_non_json_constant
 from .runtime_paths import schema_store_dir
 
 RUN_PROCESS_TRACKING_ENV = "CMOC_RUN_PROCESS_ID_PATH"
-_APPROVAL_ARGS = ("--ask-for-approval", "on-request")
 _active_run_process_tracking_path: Path | None = None
 
 
@@ -553,24 +552,6 @@ def _open_codex_member_fd(pid: int, expected_start: int) -> int | None:
     )
 
 
-def file_access_to_sandbox_mode(mode: FileAccessMode) -> str:
-    """file access mode を検証し、全 agent call 共通の sandbox を返す。"""
-    # 作業別の制限はプロンプトで伝える [DEC-000144]。
-    match mode:
-        case (
-            FileAccessMode.READONLY
-            | FileAccessMode.DECISION_ASSIST
-            | FileAccessMode.DECISION_WRITE
-            | FileAccessMode.SPEC_WRITE
-            | FileAccessMode.REALIZATION_WRITE
-            | FileAccessMode.SPEC_AND_REALIZATION_WRITE
-            | FileAccessMode.JOIN_CONFLICT_RESOLUTION
-        ):
-            return "workspace-write"
-        case _:
-            raise CmocError("不明な FileAccessMode です。", [], str(mode))
-
-
 def _is_bare_toml_key_segment(value: str) -> bool:
     """Codex CLI の dotted override path で bare に渡せる key か判定する。"""
     return re.fullmatch(r"[A-Za-z0-9_-]+", value) is not None
@@ -859,7 +840,7 @@ def _validation_mcp_override_args(
     return _config_override(f"mcp_servers.{VALIDATION_MCP_SERVER}", _toml_value(server))
 
 
-def codex_common_args(*agent_args: str) -> list[str]:
+def codex_common_args() -> list[str]:
     """版の照会を含め、起動ごとに明示する設定を返す。"""
     # 0.180.0 の prompt なし resume は更新確認を行う。表示と選択待ちを両方抑止する。
     # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/tui/src/lib.rs#L1313-L1323
@@ -867,12 +848,18 @@ def codex_common_args(*agent_args: str) -> list[str]:
     # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/tui/src/updates.rs#L27-L34
     # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/tui/src/updates.rs#L150-L165
     return [
-        *_APPROVAL_ARGS,
-        *agent_args,
         "--no-daemon",
-        *_config_override("approvals_reviewer", _toml_value("auto_review")),
         *_config_override("check_for_update_on_startup", "false"),
     ]
+
+
+def codex_version_command(
+    executable: str, cwd: Path
+) -> tuple[list[str], dict[str, str]]:
+    """doctor と更新確認で同じ起動引数と環境を使って版を調べる。"""
+    home = resolve_codex_home(cwd)
+    validate_codex_home(home)
+    return [executable, *codex_common_args(), "--version"], codex_subprocess_env(home)
 
 
 def build_codex_override_args(
@@ -882,8 +869,12 @@ def build_codex_override_args(
     notification_command: Sequence[str] | None = None,
     validation_record_path: Path | None = None,
 ) -> list[str]:
-    """agent call の直接設定を sandbox と config argv にする。"""
-    sandbox_mode = file_access_to_sandbox_mode(parameter.file_access_mode)
+    """作業のアクセスモードを検証し、cmoc が指定する起動引数を返す。"""
+    # 作業別の制限はプロンプトで伝える [DEC-000144]。
+    if not isinstance(parameter.file_access_mode, FileAccessMode):
+        raise CmocError(
+            "不明な FileAccessMode です。", [], str(parameter.file_access_mode)
+        )
     try:
         call_config = config.codex.agent_calls[parameter.agent_call_kind]
     except KeyError as exc:
@@ -897,9 +888,13 @@ def build_codex_override_args(
     # 0.162.1 の notify は argv 配列で設定され、空配列では callback を起動しない。
     # https://github.com/openai/codex/blob/092d3acd6bec3e3a14bdc7e7a2810ab628ab759d/codex-rs/core/src/config/mod.rs#L753-L773
     notification_argv: list[JsonTomlValue] = list(notification_command or ())
+    # 0.180.0 の exec は人間への承認要求を却下する。対話再開でも権限設定を指定しない。
+    # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/exec/src/lib.rs#L2757-L2780
+    # https://github.com/openai/codex/blob/cc8ab2ea5654c15673ca3095fee461c88429a0c3/codex-rs/tui/src/app_server_session.rs#L3497-L3511
     args = [
-        *codex_common_args("--model", call_config.model, "--sandbox", sandbox_mode),
-        *_config_override("sandbox_workspace_write.exclude_slash_tmp", "false"),
+        "--model",
+        call_config.model,
+        *codex_common_args(),
         *_config_override(
             "model_reasoning_effort", _toml_value(call_config.reasoning_effort)
         ),
@@ -1011,9 +1006,6 @@ def _verify_mcp_server(
         if argument not in {"-c", "--config"}:
             continue
         assignment = argv[position + 1]
-        # 動作確認用の sandbox [SPC-000013] には agent の書き込み用設定を渡さない。
-        if assignment.startswith("sandbox_workspace_write."):
-            continue
         overrides.extend(("-c", assignment))
         if assignment.startswith(server_key + "="):
             expected = tomllib.loads("server = " + assignment.split("=", 1)[1])[
@@ -1028,9 +1020,6 @@ def _verify_mcp_server(
             [
                 "codex",
                 "--no-daemon",
-                "--sandbox",
-                "read-only",
-                *_APPROVAL_ARGS,
                 *overrides,
                 "mcp",
                 "get",

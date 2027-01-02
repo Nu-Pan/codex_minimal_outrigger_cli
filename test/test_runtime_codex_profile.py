@@ -1,4 +1,4 @@
-"""Codex argv の model、sandbox、provider 上書き契約を検証する。
+"""Codex argv のモデル設定と実行環境に委ねる設定を検証する。
 
 根拠:
 - {{work-root}}/spec/app_spec/codex_common_rule.md
@@ -18,7 +18,7 @@ from typing import cast
 
 import pytest
 from _codex_support import (
-    assert_agent_sandbox,
+    assert_no_permission_overrides,
     codex_arg_value,
     codex_override_config,
     codex_parameter,
@@ -50,15 +50,20 @@ from commons.runtime_feedback_remediation_mcp import REMEDIATION_CONNECTION_ENV
 from config.cmoc_config import CmocConfig, JsonTomlValue
 
 
-def test_codex_overrides_use_dedicated_sandbox_argument() -> None:
-    """全 file access mode を専用 --sandbox 引数へ欠落なく変換する。"""
+def test_codex_overrides_are_independent_of_file_access_mode() -> None:
+    """どの file access mode でも sandbox や承認設定を指定しない。"""
+    # 同じ作業の mode だけを変えて全引数を比較する。
     config = CmocConfig()
     agent_call_cwd = Path.cwd()
+    baseline = build_codex_override_args(
+        codex_parameter(agent_call_cwd=agent_call_cwd), config
+    )
     for mode in FileAccessMode:
         args = build_codex_override_args(
             codex_parameter(mode, agent_call_cwd=agent_call_cwd), config
         )
-        assert_agent_sandbox(args)
+        assert_no_permission_overrides(args)
+        assert args == baseline
 
 
 def test_prepare_codex_overrides_use_call_defaults_without_home_config(
@@ -71,13 +76,10 @@ def test_prepare_codex_overrides_use_call_defaults_without_home_config(
     call_config = config.codex.agent_calls[parameter.agent_call_kind]
     args = prepare_codex_override_args(parameter, config)
 
-    assert_agent_sandbox(args)
+    assert_no_permission_overrides(args)
     assert args.count("--no-daemon") == 1
-    assert codex_arg_value(args, "--ask-for-approval") == "on-request"
     assert codex_arg_value(args, "--model") == call_config.model
     parsed = codex_override_config(args)
-    assert "approval_policy" not in parsed
-    assert parsed["approvals_reviewer"] == "auto_review"
     assert parsed["model_reasoning_effort"] == call_config.reasoning_effort
     assert "features" not in parsed
     assert parsed["model_provider"] == call_config.model_provider
@@ -147,7 +149,7 @@ def test_codex_overrides_disable_feedback_reporter_for_selected_call() -> None:
 
 
 def test_codex_overrides_reject_unknown_file_access_mode() -> None:
-    """未知 mode では sandbox を推測せず、Codex 起動前の構築段階で失敗する。"""
+    """未知 mode では Codex 起動前の構築段階で失敗する。"""
     parameter = replace(
         codex_parameter(FileAccessMode.READONLY, agent_call_cwd=Path.cwd()),
         file_access_mode=cast(FileAccessMode, "future_mode"),
@@ -165,9 +167,12 @@ def test_reserved_mcp_rejects_external_transport_collision(
     server_name: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    codex_permissions,
 ) -> None:
     """user 設定の同名 URL が残った実効 MCP 設定を起動前に拒否する。"""
     # Git discovery は test_basic_runtime.py に残し、transport の拒否判定を検査する。
+    home = setup_codex_home(tmp_path, monkeypatch)
+    unchanged = codex_permissions(home, tmp_path)
     monkeypatch.setattr(
         path_model_module,
         "_resolve_git_worktree_roots",
@@ -189,12 +194,11 @@ def test_reserved_mcp_rejects_external_transport_collision(
         str(Path(__file__).resolve().parents[1] / "src"),
         str(Path(__file__).resolve().parents[1] / "reference/src"),
     ]
-    calls: list[list[str]] = []
+    calls = []
+    env = codex_subprocess_env(home)
 
-    def fake_run(
-        args: list[str], **_kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        calls.append(args)
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append((args, kwargs["env"]))
         return subprocess.CompletedProcess(
             [],
             0,
@@ -214,19 +218,16 @@ def test_reserved_mcp_rejects_external_transport_collision(
     monkeypatch.setattr(runtime_codex_profile.subprocess, "run", fake_run)
     with pytest.raises(CmocError, match="実効設定が call 固定値と一致しません"):
         runtime_codex_profile._verify_mcp_server(
-            argv, server_name=server_name, cwd=tmp_path, env={}
+            argv, server_name=server_name, cwd=tmp_path, env=env
         )
-    # READONLY の agent と、agent を起動しない設定確認の sandbox を区別する。
-    assert_agent_sandbox(argv)
-    [check] = calls
+    # READONLY の agent と、agent を起動しない設定確認の両方で上書きしない。
+    assert_no_permission_overrides(argv)
+    [(check, check_env)] = calls
     assert check[:2] == ["codex", "--no-daemon"]
     assert check[-4:] == ["mcp", "get", server_name, "--json"]
-    assert check.count("--sandbox") == 1
-    assert codex_arg_value(check, "--sandbox") == "read-only"
-    assert codex_arg_value(check, "--ask-for-approval") == "on-request"
-    expected = codex_override_config(argv)
-    del expected["sandbox_workspace_write"]
-    assert codex_override_config(check) == expected
+    assert_no_permission_overrides(check, check_env)
+    unchanged()
+    assert codex_override_config(check) == codex_override_config(argv)
 
 
 def test_feedback_call_context_values_are_not_written_to_codex_argv(
@@ -378,7 +379,7 @@ def test_codex_overrides_encode_selected_generic_provider() -> None:
     )
 
     parsed = codex_override_config(args)
-    assert codex_arg_value(args, "--sandbox") == "workspace-write"
+    assert_no_permission_overrides(args)
     assert codex_arg_value(args, "--model") == "local-model"
     assert parsed["model_provider"] == provider_id
     assert parsed["model_reasoning_effort"] == "provider-defined-effort"

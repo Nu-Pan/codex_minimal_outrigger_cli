@@ -123,22 +123,10 @@ class CodexUpdate:
     def _check(self, cmoc_process_cwd: Path, deadline: float) -> None:
         # 配布情報の取得専用 process では cmoc の依存を読み込まない。
         try:
-            from .runtime_codex_profile import (
-                codex_common_args,
-                codex_subprocess_env,
-                resolve_codex_home,
-                validate_codex_home,
-            )
+            from .runtime_codex_profile import codex_version_command
 
-            home = resolve_codex_home(cmoc_process_cwd)
-            validate_codex_home(home)
-            env = codex_subprocess_env(home)
-            output = self._read(
-                ["codex", *codex_common_args(), "--version"],
-                cmoc_process_cwd,
-                env,
-                deadline,
-            )
+            argv, env = codex_version_command("codex", cmoc_process_cwd)
+            output = self._read(argv, cmoc_process_cwd, env, deadline)
             match = re.fullmatch(r"codex(?:-cli)? (\S+)", output.decode().strip())
             if not match or not (current := _version(match[1])):
                 return

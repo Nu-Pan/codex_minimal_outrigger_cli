@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import pytest
 import reference.other.path_model as path_model_module
 from _codex_support import (
-    assert_agent_sandbox,
+    assert_no_permission_overrides,
     codex_override_config,
     script_codex_calls,
     setup_codex_home,
@@ -239,7 +239,7 @@ def test_reference_integrity_preserves_intent_within_scope(prompt_repository):
 
 # 初期入力の作業ごとの選択を、設定キーを共有する呼び出しでも別々に確認する。
 # 文書に関する指示 [SPC-000650]、報告基準の選択 [SPC-000210]、
-# 作業別の制限と共通の sandbox 設定 [SPC-000642] が検査対象。
+# 作業別のプロンプトの制限と sandbox 設定の上書きがないこと [SPC-000642] を検査する。
 _CLASSIFY = ("cmoc basic instruction",)
 _READ = ("routing policy", *_CLASSIFY, "文書の読み方")
 _CITE = (*_READ, "reference policy")
@@ -462,7 +462,7 @@ def test_initial_prompt_and_output_at_fake_cli(
     assert prompt == expected_prompt
     assert call["cwd"] == request.agent_call_cwd
     assert request.file_access_mode == mode
-    assert_agent_sandbox(call["argv"])
+    assert_no_permission_overrides(call["argv"], call["env"])
 
     # 依頼や検査結果の同名の見出しは、規定の数や順序に影響させない。
     instructions = prompt_outside_fences(prompt)

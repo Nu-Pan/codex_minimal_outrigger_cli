@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 from _codex_support import (
+    assert_no_permission_overrides,
     codex_arg_value,
     codex_override_config,
     codex_parameter,
@@ -267,6 +268,7 @@ def test_reason_changes_preserve_settings_session_and_work(
     assert artifact.read_text() == "partial work"
     assert len(calls) == 7
     for call in calls:
+        assert_no_permission_overrides(call["argv"], call["env"])
         assert codex_arg_value(call["argv"], "--model") == "work-model"
         overrides = codex_override_config(call["argv"])
         assert overrides["model_provider"] == "custom"
@@ -281,7 +283,6 @@ def test_reason_changes_preserve_settings_session_and_work(
         assert calls[index]["prompt"] == calls[0]["prompt"]
     for index in (1, 2, 3, 5):
         assert "resume" not in calls[index]["argv"]
-        assert codex_arg_value(calls[index]["argv"], "--sandbox") == "workspace-write"
         assert calls[index]["timeout"] > 0
     logs = [
         json.loads(p.read_text())

@@ -24,6 +24,7 @@ from unittest.mock import call as mock_call
 import pytest
 from _cli_support import detail_path, runner, terminal_primary_report
 from _codex_support import (
+    assert_no_permission_overrides,
     call_decision_validation,
     script_codex_calls,
     setup_codex_home,
@@ -5142,7 +5143,9 @@ def test_refactor_corrects_paths_but_never_corrects_accepted_incomplete(
     move = destination is not None
     paths = ["README.md", destination] if move else []
     reason = (
-        "completed には通常検証が不足。追加検証の明示なし。" if move else "調査未完了"
+        "completed には通常検証が不足。追加検証の明示なし。"
+        if move
+        else "読み取り権限がなく、参照元の調査が未完了です。"
     )
 
     def edit(index, call):
@@ -5194,6 +5197,7 @@ def test_refactor_corrects_paths_but_never_corrects_accepted_incomplete(
     assert reason in report_section(
         report, "Accepted incomplete report (not committed)"
     )
+    assert reason in terminal_primary_report(result).read_text()
     assert "品質検証が完了していません" in report
     assert "未完了の申告" in report_section(report, "検証範囲")
     assert report_metadata(report)["completion_reason"] == "error"
@@ -6081,6 +6085,7 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
         assert run_git(path, "status", "--porcelain").stdout == ""
 
 
+@pytest.mark.parametrize("reviewed", [True, False])
 def test_apply_reports_verification_and_review_when_spec_sync_is_incomplete(
     ready_join_session,
     tmp_path,
@@ -6088,21 +6093,35 @@ def test_apply_reports_verification_and_review_when_spec_sync_is_incomplete(
     nonpersistent_codex_ids,
     primary_report_review_runner,
     primary_report_review_builder,
+    reviewed,
 ):
     """同期の正常終了・未完了申告と、確認用 call が拾う未確認事項を分ける。"""
     root, _, state_path = ready_join_session
     setup_codex_home(tmp_path, monkeypatch)
     monkeypatch.setattr(review_module, "run_codex_exec", primary_report_review_runner)
     completed = '{"type":"turn.completed"}\n'
-    quote = "参照元の読み取りに失敗したため、別ファイルの参照は未確認です。"
+    quote = "sandbox で読み取りが制限され、承認要求も却下されたため、別ファイルの参照は未確認です。"
     location = "spec 同期 (incomplete)"
     finding = {
         "kind": "verification_gap",
         "summary": "同期で確認できなかった参照があります。",
         "evidence": [{"location": location, "quote": quote}],
     }
+    review_result = {
+        "status": "findings" if reviewed else "incomplete",
+        "outcomes": [],
+        "verification": [],
+        "findings": [finding] if reviewed else [],
+    }
+    if not reviewed:
+        review_result.update(
+            reason="詳細記録の読み取りが拒否されました。",
+            reviewed_scope="全文が未確認です。",
+        )
 
     def inspect(index, call):
+        # 承認却下後は権限を緩めて再送せず、未完了のまま報告の確認へ進む。
+        assert_no_permission_overrides(call["argv"], call["env"])
         if index == 1:
             assert call_decision_validation(call["argv"]) == {
                 "status": "ok",
@@ -6111,26 +6130,17 @@ def test_apply_reports_verification_and_review_when_spec_sync_is_incomplete(
         elif index == 3:
             assert call["cwd"] == root
             assert "詳細記録のパス" in call["prompt"]
+            assert (
+                quote
+                in next((root / ".cmoc/gu/report/detail").glob("*.md")).read_text()
+            )
 
     calls = script_codex_calls(
         monkeypatch,
         [
             (0, completed, "形式を検証しました。"),
             (0, completed, json.dumps({"status": "incomplete", "report": quote})),
-            (
-                0,
-                completed,
-                json.dumps(
-                    {
-                        "result": {
-                            "status": "findings",
-                            "outcomes": [],
-                            "verification": [],
-                            "findings": [finding],
-                        }
-                    }
-                ),
-            ),
+            (0, completed, json.dumps({"result": review_result})),
         ],
         on_call=inspect,
     )
@@ -6160,9 +6170,14 @@ def test_apply_reports_verification_and_review_when_spec_sync_is_incomplete(
     assert "失敗" in primary and "spec 同期: 未完了" in primary
     assert "realization 追従: 未実行" in primary
     assert "decision 全体の形式検証（検証 MCP）: 合格" in primary
-    assert primary.count(finding["summary"]) == 1
-    review = report_section(primary, "検証範囲")
-    assert finding["summary"] in review and location in review and quote in review
+    assert primary.count(quote) == 1
+    if reviewed:
+        assert primary.count(finding["summary"]) == 1
+        review = report_section(primary, "検証範囲")
+        assert finding["summary"] in review and location in review and quote in review
+    else:
+        assert review_result["reason"] in primary
+        assert quote in report_section(primary, "成果と残る課題")
 
 
 def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
@@ -6176,6 +6191,7 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
     fork = commit_work_unit(root, "spec only")
     setup_codex_home(tmp_path, monkeypatch)
     completed = '{"type":"turn.completed"}\n'
+    reason = "一時領域への書き込みが拒否され、テストは未実施です。"
 
     def validate_first_apply_and_assist(index, call):
         if index in (1, 4):
@@ -6197,7 +6213,7 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
             (
                 0,
                 completed,
-                json.dumps({"status": "incomplete", "report": "検証未実施"}),
+                json.dumps({"status": "incomplete", "report": reason}),
             ),
             (
                 0,
@@ -6221,6 +6237,8 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
         assert f"{role} 終点: {fork}" in report
         assert stage["commit"] is None
     assert metadata["apply_stages"]["realization"]["status"] == "incomplete"
+    # 確認用 call が拾えない場合も、受理した未完了の理由を要約に残す。
+    assert reason in terminal_primary_report(first).read_text()
     assert _state(state_path)["session"]["last_joined_apply_fork_commit"] is None
     assert _state(state_path)["run"]["state"] == "error"
     abandon = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)

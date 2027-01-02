@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 import reference.other.path_model as path_model_module
-from _codex_support import codex_arg_value, codex_override_config
+from _codex_support import assert_no_permission_overrides
 from _request_builder_support import objective_sections, reference_schema_path
 from reference.request_builder.basic import AgentCallParameter, FileAccessMode
 from reference.request_builder.run.join.conflict_resolution import (
@@ -121,11 +121,8 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
     changed_input_args = build_codex_override_args(changed_input_parameter, config)
 
     assert args == changed_input_args
-    assert codex_arg_value(args, "--sandbox") == "workspace-write"
+    assert_no_permission_overrides(args)
     assert all(SOURCE not in arg and TARGET not in arg for arg in args)
-    parsed = codex_override_config(args)
-    assert "permissions" not in parsed
-    assert "default_permissions" not in parsed
 
 
 def test_join_limits_human_managed_edits_and_preserves_reference_intent(

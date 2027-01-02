@@ -4,14 +4,16 @@ agent call の設定選択と固定 [SPC-000642] を扱う。
 """
 
 import json
+import os
 from copy import deepcopy
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 import reference.other.path_model as path_model
 from _codex_support import (
-    assert_agent_sandbox,
+    assert_no_permission_overrides,
     codex_arg_value,
     codex_override_config,
     script_codex_calls,
@@ -131,7 +133,7 @@ def assert_launch(call, config, parameter):
         assert prompt == parameter.prompt
     assert call["cwd"] == parameter.agent_call_cwd
     assert codex_arg_value(call["argv"], "--cd") == str(parameter.agent_call_cwd)
-    assert_agent_sandbox(call["argv"])
+    assert_no_permission_overrides(call["argv"], call["env"])
     selected = config.codex.agent_calls[parameter.agent_call_kind]
     assert codex_arg_value(call["argv"], "--model") == selected.model
     override = codex_override_config(call["argv"])
@@ -143,6 +145,8 @@ def assert_launch(call, config, parameter):
         ].settings
     }
     assert "cmoc_document_search" not in override["mcp_servers"]
+    feedback = override["mcp_servers"]["cmoc_feedback"]
+    assert feedback["tools"]["submit_observation"]["approval_mode"] == "approve"
     for name, enabled, tools in (
         (
             VALIDATION_MCP_SERVER,
@@ -292,11 +296,12 @@ def test_individual_builders_select_their_own_entries(settings_root, monkeypatch
 
 @pytest.mark.parametrize("task", ["refactor", "normalize"])
 def test_settings_tools_and_schema_remain_fixed_across_retry_and_corrections(
-    settings_root, monkeypatch, unchanged_artifacts, task
+    settings_root, monkeypatch, unchanged_artifacts, task, codex_permissions
 ):
     # 報告の有効・無効が異なる作業で、初回の定義をテスト領域へ取り出す。
     root = settings_root
     run = root / "run"
+    unchanged = codex_permissions(Path(os.environ["CODEX_HOME"]), run)
     request = (
         build_refactor_request(run / "src.py", run)
         if task == "refactor"
@@ -316,6 +321,7 @@ def test_settings_tools_and_schema_remain_fixed_across_retry_and_corrections(
         is_probe = index in (2, 5)
         assert_output_schema(call["argv"], root, None if is_probe else schema)
         assert_launch(call, original, probe if is_probe else request)
+        unchanged()
         if index == 1:
             # 変更後の schema なら空 object も通る。機械検証が差し替わると再補正されない。
             source.write_text("{}")
@@ -346,6 +352,7 @@ def test_settings_tools_and_schema_remain_fixed_across_retry_and_corrections(
         parameter, root=root, config=config, quota_poll_interval_sec=0
     )
     assert result.output_json == json.loads(accepted)
+    unchanged()
     assert len(calls) == 7
     assert calls[0]["prompt"] == calls[2]["prompt"] == request.prompt
     assert calls[3]["prompt"] == calls[5]["prompt"] != request.prompt

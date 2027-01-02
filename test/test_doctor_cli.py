@@ -1848,12 +1848,38 @@ def test_doctor_preserves_separate_installation_and_explains_cleanup(
         assert not event["event"].startswith(("document_search", "asset."))
 
 
+def test_doctor_and_normal_start_leave_codex_permissions_unchanged(
+    initial_repository, monkeypatch, without_search_runtime, codex_permissions
+):
+    """明示 doctor と通常起動で権限設定を補正せず、警告も出さない。"""
+    # 両方の起動で、実際に呼ばれる版照会を PATH 上の Fake に限定する。
+    root = initial_repository
+    monkeypatch.chdir(root)
+    unchanged = codex_permissions(without_search_runtime, root)
+    if (root / ".codex/config.toml").exists():
+        run_git(root, "add", ".codex/config.toml")
+        run_git(root, "commit", "-m", "project permissions")
+    for command in (["doctor"], ["session", "fork"]):
+        result = runner.invoke(app, command, catch_exceptions=False)
+        assert result.exit_code == 0, result.output
+        unchanged()
+        primary = terminal_primary_report(result)
+        assert "warning:" not in result.output
+        for text in (
+            result.output,
+            primary.read_text(),
+            detail_path(primary).read_text(),
+        ):
+            assert "sandbox" not in text.lower()
+            assert "承認設定" not in text
+
+
 def test_doctor_update_check_is_independent_of_availability_and_repairs(
     initial_repository, tmp_path, monkeypatch, without_search_runtime, fake_codex_update
 ):
     # doctor 自身の --version は PATH 上の Fake で検査する。
     root = initial_repository
-    home = setup_codex_home(tmp_path, monkeypatch)
+    home = without_search_runtime
     update = fake_codex_update
     opened = []
     monkeypatch.setattr(cli_module, "open_primary_report_in_editor", opened.append)

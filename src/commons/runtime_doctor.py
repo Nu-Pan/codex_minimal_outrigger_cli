@@ -23,6 +23,7 @@ from collections.abc import Collection, Iterator
 from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 
+from .runtime_codex_profile import codex_version_command
 from .runtime_codex_recovery import defer_recovery_interruption
 from .runtime_config import parse_config_json, read_config_text, sync_config
 from .runtime_errors import CmocError
@@ -79,9 +80,17 @@ def _check_common_environment() -> None:
                 [f"{executable} を導入し、PATH から実行できるようにしてください。"],
                 f"dependency: {executable}\nreason: executable not found",
             )
+        if executable == "codex":
+            args, env = codex_version_command(path, Path.cwd())
+        else:
+            args, env = [path, "--version"], None
         try:
             subprocess.run(
-                [path, "--version"], check=True, capture_output=True, timeout=10
+                args,
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=10,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise CmocError(
