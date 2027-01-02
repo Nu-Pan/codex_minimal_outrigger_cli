@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .runtime_errors import safe_text
-from .runtime_feedback_render import inconclusive_case_lines
+from .runtime_feedback_render import case_review_sources, inconclusive_case_lines
 from .runtime_primary_report_review import PrimaryReportReviewState
 from .runtime_primary_report_specs import TerminalClassification
 from .runtime_report_markdown import (
@@ -149,7 +149,9 @@ def _case_summaries(command: str, fields: dict[str, object]) -> list[str]:
 
 
 def _review_case(
-    item: dict[str, Any], cases: dict[str, dict[str, Any]]
+    item: dict[str, Any],
+    cases: dict[str, dict[str, Any]],
+    excerpts: dict[str, tuple[str, ...]],
 ) -> dict[str, Any] | None:
     # 確認結果の本文・根拠位置・引用のどこに ID があっても同じ案件にまとめる。
     if not cases:
@@ -164,26 +166,22 @@ def _review_case(
         if case["case_id"] in text or case["issue_id"] in text
     ]
     if not matches:
-        # ID を伴わない引用は、公開した案件の中で一意に照合できるときだけ使う。
-        for case in cases.values():
-            verification = case["verification"]
-            basis = verification["decision_basis"]
-            values = [
-                case["summary"],
-                verification["reason"],
-                *(
-                    value
-                    for entry in basis["current_evidence"]
-                    for value in entry.values()
-                ),
-                *(
-                    check[key]
-                    for check in basis["verification"]
-                    for key in ("method", "summary")
-                ),
-            ]
-            if any(e["quote"] in value for e in evidence for value in values):
-                matches.append(case)
+        # ID がない場合だけ、同じ実行報告の各引用で使う照合先を一度作る。
+        if not excerpts:
+            excerpts.update(
+                (key, case_review_sources(case)) for key, case in cases.items()
+            )
+        # 共有の引用だけで決めず、照合できた引用すべてに共通する案件を探す。
+        candidates: set[str] | None = None
+        for source in evidence:
+            found = {
+                key
+                for key, values in excerpts.items()
+                if any(source["quote"] in value for value in values)
+            }
+            if found:
+                candidates = found if candidates is None else candidates & found
+        matches = [cases[key] for key in candidates or ()]
     if len(matches) == 1 and matches[0]["verification"]["status"] == "inconclusive":
         return matches[0]
     return None
@@ -449,6 +447,7 @@ def render_invocation_summary(
     groups: dict[str, list[str]] = {}
     sources: dict[str, list[str]] = {}
     case_notes: dict[str, dict[str, list[str]]] = {}
+    case_excerpts: dict[str, tuple[str, ...]] = {}
     _, checks = apply_progress(fields.get("apply_stages"))
     recorded = [
         " ".join(safe_text(check).split())
@@ -470,7 +469,7 @@ def render_invocation_summary(
 
     def add_review(group: str, item: dict[str, Any]) -> None:
         # 同じ説明に複数の引用があるときも、対応先は一つに固定する。
-        case = _review_case(item, cases)
+        case = _review_case(item, cases, case_excerpts)
         if case:
             note = _case_note(item, case)
             refs = case_notes.setdefault(case["case_id"], {}).setdefault(note, [])

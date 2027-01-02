@@ -83,6 +83,34 @@ def _evidence_line(item: dict[str, str]) -> str:
     return f"- {inline_code(path)} / {inline_code(location)}: {inline_code(finding)}"
 
 
+def _summary_line(issue: dict[str, Any]) -> str:
+    # 一覧では複数行の概要を一行に収める。
+    return f"- Summary: {_text(issue['summary'])}"
+
+
+def _reason_line(verification: dict[str, Any]) -> str:
+    # 判定理由は改行も含めて掲載する。
+    return _original(verification["reason"], "- Reason: ")
+
+
+def case_review_sources(issue: dict[str, Any]) -> tuple[str, ...]:
+    """案件 ID のない引用の照合先として、案件一覧の表示と検証記録を返す。"""
+    # 確認用の回答では、値だけでなく Markdown の行全体が引用されることもある。
+    verification = issue["verification"]
+    basis = verification["decision_basis"]
+    return (
+        issue["summary"],
+        _summary_line(issue),
+        _reason_line(verification),
+        *(_evidence_line(entry) for entry in basis["current_evidence"]),
+        *(
+            check[key]
+            for check in basis["verification"]
+            for key in ("method", "summary")
+        ),
+    )
+
+
 def render_current_cases(
     issues: dict[str, dict[str, Any]], *, diagnostic: bool = False
 ) -> str:
@@ -119,7 +147,7 @@ def render_current_cases(
                 f"- Latest result: {status}",
                 f"- Verified at: {verification['verified_at']}",
                 f"- Category: {_text(issue['category'])}",
-                f"- Summary: {_text(issue['summary'])}",
+                _summary_line(issue),
                 f"- Impact: {_text(issue['impact'])}",
                 f"- Occurrences: {issue['occurrence_count']}",
                 f"- Affected sessions: {session_count}",
@@ -127,7 +155,7 @@ def render_current_cases(
                 f"- Last observed: {issue['last_observed_at']}",
             ]
         )
-        lines.append(_original(verification["reason"], "- Reason: "))
+        lines.append(_reason_line(verification))
         lines.append("- Current evidence:")
         if status == "inconclusive":
             # 一覧用に件数を絞った参照とは別に、採用した判定根拠に全件が残る。
