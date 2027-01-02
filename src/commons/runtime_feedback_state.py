@@ -698,7 +698,9 @@ def feedback_writer_lock(repo: Path) -> Iterator[None]:
         except BlockingIOError as exc:
             raise CmocError(
                 "別の feedback writer が repository-local state を更新中です。",
-                ["実行中の `cmoc feedback report` が終了してから再実行してください。"],
+                [
+                    "このリポジトリの feedback 状態を更新中の処理が終了してから再実行してください。"
+                ],
                 str(lock_path),
             ) from exc
         try:

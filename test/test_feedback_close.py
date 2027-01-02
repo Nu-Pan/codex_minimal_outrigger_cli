@@ -527,12 +527,38 @@ def test_close_failure_recovers_fixed_targets_and_preserves_confirmed_state(
                 original(*args, **kwargs)
             raise OSError("injected cleanup failure")
 
+    # ヘッダー名に続く説明も人間の理由の一部であり、異なる説明では再開できない。
+    reason = "Authorization: ヘッダーの欠落を修正して確認した"
     monkeypatch.setattr(close_state, name, broken)
-    failed = _close(issue)
+    failed = _close(issue, reason)
     assert failed.exit_code == 1, failed.output
-    assert "feedback/invocation" in str(terminal_primary_report(failed))
-    checks = report_section(terminal_primary_report(failed).read_text(), "検証範囲")
+    failed_primary = terminal_primary_report(failed)
+    assert "feedback/invocation" in str(failed_primary)
+    # 失敗の前後で案件の公開状態が変わる。候補を残件数に使わない。
+    assert "result: `error`" in failed.stderr
+    if published:
+        assert "publication_status: `completed`" in failed.stderr
+        assert "latest_state_summary: `ok`" in failed.stderr
+        assert "remaining_cases: `0`" in failed.stderr
+    else:
+        assert "publication_status: `not_completed`" in failed.stderr
+        assert "latest_state_summary: `incomplete`" in failed.stderr
+        assert "remaining_cases: `1`" in failed.stderr
+    retry = f"cmoc feedback close {issue['case_id']} --reason"
+    assert retry in failed.stderr
+    assert reason not in failed.stderr
+    primary = failed_primary.read_text()
+    assert retry in report_section(primary, "次の操作")
+    checks = report_section(primary, "検証範囲")
     assert "手動 close の条件: 完了" in checks
+    # 原文を使う記録と、診断用の引数を区別する。
+    failed_detail = detail_path(failed_primary).read_text()
+    assert original_report_input(failed_detail) == reason
+    log = root / report_metadata(failed_detail)["subcommand_log_path"]
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    invoked = next(event for event in events if event["event"] == "command_invoked")
+    assert invoked["argv"][-1] == "[REDACTED:authorization]"
+    assert events[-1]["terminal_result"]["result"] == "error"
     state = feedback_state.validate_feedback_state(root)
     assert (issue["issue_id"] not in state.issues) == published
     if not published:
@@ -548,7 +574,7 @@ def test_close_failure_recovers_fixed_targets_and_preserves_confirmed_state(
         assert conflict.exit_code == 1, conflict.output
         assert "対象または理由が異なります" in conflict.output
         if not published:
-            conflict = _close(issue, "異なる理由")
+            conflict = _close(issue, "Authorization: ヘッダーの重複を修正して確認した")
             assert conflict.exit_code == 1, conflict.output
             assert "対象または理由が異なります" in conflict.output
         blocked_report = runner.invoke(
@@ -560,14 +586,15 @@ def test_close_failure_recovers_fixed_targets_and_preserves_confirmed_state(
     monkeypatch.setattr(close_state, name, original)
     if published:
         (root / "README.md").write_text("state changed after publication\n")
-    resumed_reason = "再開した実行の別の理由" if published else fixed["reason"]
+    assert fixed["reason"] == reason
+    resumed_reason = "再開した実行の別の理由" if published else reason
     resumed = _close(issue, resumed_reason)
     assert resumed.exit_code == 0, resumed.output
     assert "latest_state_summary: `ok`" in resumed.output
     assert "remaining_cases: `0`" in resumed.output
     assert terminal_primary_report(resumed) != target
     resumed_detail = detail_path(terminal_primary_report(resumed))
-    assert resumed_detail != detail_path(terminal_primary_report(failed))
+    assert resumed_detail != detail_path(failed_primary)
     assert (
         report_metadata(resumed_detail.read_text())["publication_execution_id"]
         == target.stem
@@ -579,13 +606,112 @@ def test_close_failure_recovers_fixed_targets_and_preserves_confirmed_state(
     assert close_state.load_close_work(root) is None
     final = feedback_state.validate_feedback_state(root)
     assert len(final.history) == len(old.history) + 1
+    assert final.history[-1]["events"][0]["human_reason"] == reason
     assert issue["issue_id"] not in final.issues
     assert late.exists()
+
+
+@pytest.mark.parametrize("fault", ["missing_cleanup", "duplicate_cleanup", "closed_at"])
+def test_close_recovery_rejects_inconsistent_work_before_publication(
+    open_case, monkeypatch, fault
+):
+    # 作業記録だけを保存して止め、再開前に他の記録との対応を崩す。
+    root, issue = open_case
+    before = feedback_state.load_active_state(root)
+
+    def stop_before_publication(*_args):
+        # 本番と同じ close の固定入力を残す。
+        raise OSError("injected stop after saving close work")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(close_module, "complete_close", stop_before_publication)
+        assert _close(issue).exit_code == 1
+    path = close_state.close_work_path(root)
+    work = close_state.load_close_work(root)
+    if fault == "missing_cleanup":
+        work["old_generation"].pop()
+    elif fault == "duplicate_cleanup":
+        work["old_generation"][0] = work["old_generation"][-1]
+    else:
+        work["closed_at"] = "2000-01-01T00:00:00Z"
+    damaged = canonical_json_bytes(work)
+    path.write_bytes(damaged)
+
+    # 誤った対象を公開・削除せず、調査に必要な記録もすべて保持する。
+    result = _close(issue)
+    assert result.exit_code == 1, result.output
+    assert "feedback state を人間が確認" in result.stderr
+    with pytest.raises(CmocError) as error:
+        close_state.require_no_pending_close(root)
+    assert not any(
+        "cmoc feedback close" in action for action in error.value.next_actions
+    )
+    assert path.read_bytes() == damaged
+    assert feedback_state.load_active_state(root) == before
+    assert not (root / work["report"]["path"]).exists()
+    assert not (root / work["history"]["path"]).exists()
+    assert all(not (root / item["path"]).exists() for item in work["artifacts"])
+
+
+def test_close_does_not_publish_work_changed_during_report_save(open_case, monkeypatch):
+    # 一覧保存中に置き換わった作業記録の hash を、新しい pointer に採用しない。
+    root, issue = open_case
+    before = feedback_state.load_active_state(root)
+    path = close_state.close_work_path(root)
+    write = close_state.write_immutable_bytes
+
+    def change_after_save(target, content):
+        # 対象ごとの path と hash はどちらも正しい状態で一覧を欠落させる。
+        digest = write(target, content)
+        if target.suffix == ".md":
+            work = read_json_object(path)
+            work["old_generation"].pop()
+            path.write_bytes(canonical_json_bytes(work))
+        return digest
+
+    monkeypatch.setattr(close_state, "write_immutable_bytes", change_after_save)
+    result = _close(issue)
+    assert result.exit_code == 1, result.output
+    assert "固定記録が変化" in result.stderr
+    assert "publication_status: `not_completed`" in result.stderr
+    assert feedback_state.load_active_state(root) == before
+    assert path.exists()
+
+
+def test_close_does_not_report_stale_cases_when_pointer_recheck_fails(
+    open_case, monkeypatch
+):
+    # 切替後に障害が続いて current を確認できなければ、切替前の残件も断定しない。
+    root, issue = open_case
+    publish = close_state.publish_current_pointer
+
+    def fail_after_publication(*args, **kwargs):
+        # 実際には公開が成立した後で中断する。
+        publish(*args, **kwargs)
+        raise OSError("injected pointer failure")
+
+    def unreadable(_repo):
+        # 失敗後の再読だけを失敗させる。
+        raise OSError("injected read failure")
+
+    monkeypatch.setattr(close_state, "publish_current_pointer", fail_after_publication)
+    monkeypatch.setattr(close_module, "load_active_state", unreadable)
+    result = _close(issue)
+    assert result.exit_code == 1, result.output
+    assert "injected pointer failure" in result.stderr
+    assert "publication_status: `unknown`" in result.stderr
+    assert "remaining_cases: `未確認`" in result.stderr
+    primary = terminal_primary_report(result).read_text()
+    assert "残件は未確認" in primary
+    assert "cmoc feedback close" not in report_section(primary, "次の操作")
+    assert feedback_state.validate_feedback_state(root).issues == {}
+    assert close_state.load_close_work(root) is not None
 
 
 def test_close_input_failures_save_invocation_reports(open_case, monkeypatch):
     # 入力は有効でも案件が見つからない場合を、入力自体の拒否と区別する。
     unknown_case = ["fbc_zzzzzz_2026-10-08_00-00", "--reason", "external fix"]
+    rejected = [unknown_case[0], "extra", "--reason", "password=dummy-test-value"]
     root, _ = open_case
     # CLI 解析エラーは共通 wrapper の doctor を通る。修復の
     # 検査は reported_case と test_doctor_cli.py に残す。
@@ -601,7 +727,7 @@ def test_close_input_failures_save_invocation_reports(open_case, monkeypatch):
         unknown_case,
         ["fbc_zzzzzz_2026-10-08_00-00", "--reason"],
         ["fbc_zzzzzz_2026-10-08_00-00", "--report", "output.md"],
-        ["fbc_zzzzzz_2026-10-08_00-00", "extra", "--reason", "fixed"],
+        rejected,
     ]:
         result = runner.invoke(
             app, ["feedback", "close", *arguments], catch_exceptions=False
@@ -609,6 +735,10 @@ def test_close_input_failures_save_invocation_reports(open_case, monkeypatch):
         assert result.exit_code == 1, (arguments, result.output)
         report = terminal_primary_report(result)
         assert "feedback/invocation" in str(report), arguments
+        if arguments == rejected:
+            detail = detail_path(report).read_text()
+            log = root / report_metadata(detail)["subcommand_log_path"]
+            assert "dummy-test-value" not in result.output + detail + log.read_text()
         checks = report_section(report.read_text(), "検証範囲")
         if arguments == unknown_case:
             assert "feedback close の入力検査: 完了" in checks
@@ -721,6 +851,10 @@ def test_close_rejects_writer_lock_and_pending_feedback_run(open_case):
         result = _close(issue)
     assert result.exit_code == 1, result.output
     assert "feedback writer" in result.stderr
+    assert "更新中の処理が終了してから再実行" in result.stderr
+    assert "result: `error`" in result.stderr
+    assert "latest_state_summary: `未確認`" in result.stderr
+    assert "remaining_cases: `未確認`" in result.stderr
     assert close_state.load_close_work(root) is None
     assert feedback_state.load_active_state(root) == before
 

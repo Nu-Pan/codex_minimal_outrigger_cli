@@ -301,7 +301,9 @@ def feedback_report() -> None:
 def feedback_close(
     case_id: str | None = typer.Argument(None, help="終了する案件 ID（必須）"),
     reason: str | None = typer.Option(
-        None, "--reason", help="人間が外部解決を確認した理由（必須）"
+        None,
+        "--reason",
+        help="人間が外部解決を確認した理由（必須）。原文を保存するため秘密情報は含めないでください。",
     ),
 ) -> None:
     """外部解決済みの inconclusive 案件を終了する。"""

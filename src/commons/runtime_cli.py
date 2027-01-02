@@ -512,6 +512,21 @@ def _finalize_subcommand(
                 ("unresolved targets", refactor_counts["unresolved_target_count"]),
             ),
         )
+    elif command_name == "feedback close" and classification == "error":
+        # 一覧の公開後にも保存・後処理で失敗し得る。排他内で確認した残件だけを示す。
+        fields = current_primary_report_fields()
+        details = dict(terminal_result.details)
+        for name in (
+            "publication_status",
+            "latest_state_summary",
+            "remaining_cases",
+            "cleanup",
+        ):
+            value = fields.get(name)
+            details[name] = value if value is not None else "未確認"
+        terminal_result = replace(
+            terminal_result, result="error", details=tuple(details.items())
+        )
     elapsed = logger.elapsed()
     terminal_record = _terminal_result_record(
         terminal_result,

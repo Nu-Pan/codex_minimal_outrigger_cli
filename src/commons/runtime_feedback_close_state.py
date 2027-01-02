@@ -20,8 +20,10 @@ from .runtime_feedback_state import (
     _validate_active_issue,
     _validate_artifact_reference,
     artifact_reference,
+    current_generation_artifacts,
     generation_directory,
     generation_root,
+    load_active_state,
     publish_current_pointer,
     publish_generation_artifacts,
 )
@@ -85,6 +87,7 @@ def load_close_work(repo: Path) -> dict[str, Any] | None:
         or not isinstance(record["reason"], str)
         or not record["reason"].strip()
         or not isinstance(record["base_current"], dict)
+        or not is_common_id(record["base_current"].get("generation_id"), "fbg")
     ):
         raise _corruption("feedback close 固定入力が不正です。", path)
     _require_timestamp(record["closed_at"], path, "close closed_at")
@@ -106,6 +109,8 @@ def load_close_work(repo: Path) -> dict[str, Any] | None:
     if (
         not isinstance(generation, dict)
         or not is_common_id(generation.get("generation_id"), "fbg")
+        or generation["generation_id"] == record["base_current"]["generation_id"]
+        or generation.get("created_at") != record["closed_at"]
         or generation.get("report_cut_id") != record["operation_id"]
         or generation.get("base_current") != record["base_current"]
         or generation.get("source")
@@ -152,13 +157,15 @@ def load_close_work(repo: Path) -> dict[str, Any] | None:
     )
     history_record = json.loads(history["content"])
     validate_history_record(history_record, repo / history["path"])
-    event = history_record["events"][0]
     if (
         history_record["generation_id"] != generation["generation_id"]
         or history_record["source"] != generation["source"]
+        or history_record["created_at"] != record["closed_at"]
+        or not isinstance(generation.get("history"), list)
+        or not generation["history"]
         or generation["history"][-1] != history_reference
-        or event["before"] != before
-        or event["human_reason"] != record["reason"]
+        or history_record["events"][0]["before"] != before
+        or history_record["events"][0]["human_reason"] != record["reason"]
     ):
         raise _corruption("feedback close history 対応が不正です。", path)
     report_root = repo / ".cmoc/gu/report/feedback/close"
@@ -211,18 +218,54 @@ def _validate_saved_bytes(
     return reference
 
 
+def close_recovery_action(case_id: str) -> str:
+    """理由の原文は端末に転記せず、固定済みの案件での再開方法を示す。"""
+    # 公開後の再開でも固定済みの理由をそのまま指定できる。
+    return f'固定済みの理由で `cmoc feedback close {case_id} --reason "<固定済み理由>"` を再実行してください。'
+
+
 def require_no_pending_close(repo: Path) -> None:
     """別の writer に未完了 close の再実行を案内する。"""
     # Report は close の固定入力を書き換えて復旧しない。
     record = load_close_work(repo)
     if record is not None:
+        # 固定入力が不整合なら、同じ close の再実行では復旧できない。
+        close_is_published(repo, record, load_active_state(repo))
         raise CmocError(
             "未完了の feedback close があります。",
-            [
-                f"同じ案件 {record['case_id']} と保存済み理由で `cmoc feedback close` を再実行してください。"
-            ],
+            [close_recovery_action(record["case_id"])],
             str(close_work_path(repo)),
         )
+
+
+def close_is_published(repo: Path, record: dict[str, Any], state: ActiveState) -> bool:
+    """固定入力を公開前の base または公開済みの pointer と照合する。"""
+    # 公開前には旧世代が揃っている。個々の参照の検証だけでは欠落を検出できない。
+    path = close_work_path(repo)
+    current = state.current
+    if current == record["base_current"]:
+        if (
+            state.generation_manifest is None
+            or state.issues.get(record["before"]["issue_id"]) != record["before"]
+            or state.generation_manifest["session_commit"]
+            != record["generation"].get("session_commit")
+            or current_generation_artifacts(repo, state) != record["old_generation"]
+        ):
+            raise _corruption("feedback close の対象・旧世代が一致しません。", path)
+        return False
+
+    # 公開後は旧世代の一部が削除済みでも、公開時に固定した作業記録で照合できる。
+    if (
+        current is None
+        or state.generation_manifest != record["generation"]
+        or current["published_at"] != record["closed_at"]
+        or current["report_cut_manifest_sha256"]
+        != sha256_bytes(canonical_json_bytes(record))
+        or current["report_path"] != record["report"]["path"]
+        or current["report_sha256"] != record["report"]["sha256"]
+    ):
+        raise _corruption("feedback close publication point を確認できません。", path)
+    return True
 
 
 def complete_close(
@@ -236,18 +279,7 @@ def complete_close(
     # 同じ排他内で検証した state を引き継ぐ。publication 直前の base 照合は
     # publish_current_pointer が行い、切替後に再読・検証した state を返す。
     generation = record["generation"]
-    published = (
-        state.current is not None
-        and state.current["generation_id"] == generation["generation_id"]
-    )
-    if not published:
-        if (
-            state.current != record["base_current"]
-            or state.issues.get(record["before"]["issue_id"]) != record["before"]
-        ):
-            raise _corruption(
-                "feedback close base current/対象が変化しています。", path
-            )
+    if not close_is_published(repo, record, state):
         write_immutable_bytes(
             repo / record["history"]["path"], record["history"]["content"].encode()
         )
@@ -267,6 +299,9 @@ def complete_close(
         # 検証済み base から対象だけを除き、publication 側で保存済み generation と照合する。
         next_issues = dict(state.issues)
         del next_issues[record["before"]["issue_id"]]
+        work_hash = sha256_bytes(canonical_json_bytes(record))
+        if artifact_reference(repo, path)["sha256"] != work_hash:
+            raise _corruption("feedback close の固定記録が変化しています。", path)
         state = publish_current_pointer(
             repo,
             generation_id=generation["generation_id"],
@@ -274,22 +309,19 @@ def complete_close(
                 key: record["artifacts"][-1][key] for key in ("path", "sha256")
             },
             report_cut_id=record["operation_id"],
-            report_cut_manifest_sha256=sha256_bytes(path.read_bytes()),
+            report_cut_manifest_sha256=work_hash,
             report={key: record["report"][key] for key in ("path", "sha256")},
             published_at=record["closed_at"],
             result=state_summary(next_issues),
         )
+        if not close_is_published(repo, record, state):
+            raise _corruption("feedback close が未公開です。", path)
     if (
         state.current is None
-        or state.current["report_cut_manifest_sha256"]
-        != sha256_bytes(path.read_bytes())
-        or {
-            "path": state.current["report_path"],
-            "sha256": state.current["report_sha256"],
-        }
-        != {key: record["report"][key] for key in ("path", "sha256")}
+        or artifact_reference(repo, path)["sha256"]
+        != state.current["report_cut_manifest_sha256"]
     ):
-        raise _corruption("feedback close publication point を確認できません。", path)
+        raise _corruption("feedback close の固定記録が変化しています。", path)
     # 対象を広げず、途中で削除済みの artifact も正常として扱う。
     for reference in record["old_generation"]:
         _unlink_artifact_reference(
