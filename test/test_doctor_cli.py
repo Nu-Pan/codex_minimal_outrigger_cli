@@ -1216,6 +1216,35 @@ def test_invalid_settings_are_not_repaired(managed_repository, with_legacy, inva
         assert path.read_text() == original
 
 
+@pytest.mark.parametrize("args", [["doctor"], ["session", "fork"]])
+def test_invalid_model_reports_only_the_problematic_setting(
+    managed_repository, monkeypatch, args
+):
+    """通常起動と明示 doctor の両方で修正箇所と許容条件を伝える。"""
+    # 他の設定値や無視する旧設定がエラー表示・詳細記録に紛れないことも確かめる。
+    root = managed_repository
+    monkeypatch.chdir(root)
+    path = doctor_module.config_path(root)
+    data = config_to_dict(CmocConfig())
+    data["document_search"] = "ignored-legacy-value"
+    calls = data["codex"]["agent_calls"]
+    calls["development_edit"]["model"] = "  "
+    calls["spec_edit"]["model"] = "unrelated-model"
+    original = json.dumps(data).encode()
+    path.write_bytes(original)
+
+    result = runner.invoke(app, args, catch_exceptions=False)
+
+    assert result.exit_code == 1, result.output
+    report = detail_path(terminal_primary_report(result)).read_text()
+    for text in (result.output, report):
+        assert str(path) in text
+        assert "codex.agent_calls.development_edit.model" in text
+        assert "空白" in text and "文字列" in text and "手動" in text
+        assert "unrelated-model" not in text and "ignored-legacy-value" not in text
+    assert path.read_bytes() == original
+
+
 @pytest.mark.parametrize("repair", [True, False], ids=["staged", "track"])
 def test_doctor_rejects_secret_before_saving_or_tracking(
     committed_repository, monkeypatch, repair

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from reference.other import cmoc_config
 from reference.other.cmoc_config import (
     CodexCallConfig,
     CodexModelProviderConfig,
@@ -46,49 +47,29 @@ def config_data():
 
 def test_config_defaults_define_direct_settings_for_every_agent_call() -> None:
     """共有設定と個別設定の正本既定値を JSON 変換で保持する。"""
+    # 既定値と種別一覧の変更元は委任先だけにし、全項目を往復して照合する。
+    assert CmocConfig is cmoc_config.CmocConfig
     config = CmocConfig()
-
-    assert config.num_parallel == 8
-    assert config.codex.model_providers == {"openai": CodexModelProviderConfig()}
-    assert set(config.codex.agent_calls) == {
-        "spec_edit",
-        "development_edit",
-        "build_merge_conflict_resolution_request",
-        "build_tui_request",
-        "build_decision_assist_request",
-        "build_decision_format_request",
-        "build_feedback_issue_normalization_request",
-        "build_primary_report_review_request",
-        "build_quota_availability_probe_request",
-    }
+    assert config.codex.agent_calls
     for agent_call_kind, call_config in config.codex.agent_calls.items():
         assert agent_call_kind
         assert call_config.model_provider in config.codex.model_providers
         assert call_config.model
         assert call_config.reasoning_effort
     restored = config_from_dict(config_to_dict(config))
-    assert restored.codex.agent_calls == config.codex.agent_calls
-    assert config_to_dict(restored)["codex"]["agent_calls"] == {
-        agent_call_kind: asdict(call_config)
-        for agent_call_kind, call_config in config.codex.agent_calls.items()
-    }
+    assert restored == config
+    assert config_to_dict(restored) == asdict(config)
 
 
-def test_config_json_preserves_reference_member_order() -> None:
-    """config の JSON 化で agent call 直接設定の定義順を保つ。"""
+def test_config_json_preserves_reference_member_order(tmp_path: Path) -> None:
+    """入れ子の provider 定義や agent call も正本のメンバー順で保存する。"""
+    # 辞書の等価性だけでは順序の入れ替わりを検出できない。
     config = CmocConfig()
-    data = config_to_dict(config)
+    path = tmp_path / ".cmoc/gt/config.json"
+    write_config(path, config)
+    data = json.loads(path.read_text())
 
-    assert list(data) == [
-        "num_parallel",
-        "codex",
-    ]
-    assert list(data["codex"]) == [
-        "model_providers",
-        "agent_calls",
-    ]
-    assert list(data["codex"]["agent_calls"]) == list(config.codex.agent_calls)
-    assert list(data) == list(asdict(config))
+    assert json.dumps(data) == json.dumps(asdict(config))
     assert config_from_dict(dict(reversed(data.items()))) == config
 
 
@@ -256,6 +237,11 @@ def test_config_validates_record_fields_without_defaults(
             sync_config(tmp_path, repair_missing=repair_missing)
         record_name = ".".join(location) or "config"
         assert f"reason: {record_name}.{field}:" in error.value.detail
+        if operation == "replacement":
+            assert "追加" in error.value.detail
+            assert f"{record_name}.overrides:" in error.value.detail
+            assert "除去" in error.value.detail
+            assert "per-call-model" not in error.value.detail
         assert path.read_text() == original
 
 
@@ -435,17 +421,17 @@ def test_config_rejects_invalid_codex_agent_call_settings(
     value: object,
 ) -> None:
     """不正な必須文字列を拒否し、surrogate の診断も UTF-8 出力できる。"""
-    call_config: dict[str, object] = {
-        "model_provider": "openai",
-        "model": "gpt-model",
-        "reasoning_effort": "high",
-    }
-    call_config[field] = value
-    config_data["codex"]["agent_calls"]["development_edit"] = call_config
+    # 他の call にも同名の項目があるため、種別と項目を両方確認する。
+    config_data["codex"]["agent_calls"]["development_edit"][field] = value
     with pytest.raises(CmocError) as exc_info:
         config_from_dict(config_data)
 
     assert exc_info.value.summary == "cmoc config が不正です。"
+    detail = exc_info.value.detail
+    assert f"codex.agent_calls.development_edit.{field}:" in detail
+    assert "文字列" in detail
+    if value == "\x00":
+        assert "NUL" in detail
     if value == "\ud800":
         report = render_error(exc_info.value)
         report.encode("utf-8")
@@ -463,26 +449,30 @@ def test_config_rejects_non_object_codex_name_maps(
         config_from_dict(config_data)
 
     assert exc_info.value.summary == "cmoc config が不正です。"
+    assert f"codex.{field}: object" in exc_info.value.detail
 
 
 @pytest.mark.parametrize(
-    "providers",
+    ("definition", "invalid_field"),
     [
-        {"provider": None},
-        {"provider": {"settings": None}},
-        {"provider": {"settings": []}},
+        (None, "provider"),
+        ({"settings": None}, "provider.settings"),
+        ({"settings": []}, "provider.settings"),
     ],
 )
 def test_config_rejects_invalid_model_provider_definitions(
     config_data,
-    providers: object,
+    definition: object,
+    invalid_field: str,
 ) -> None:
     """provider 定義と settings に object 以外を指定した config を拒否する。"""
-    config_data["codex"]["model_providers"] = providers
+    # 他の call が参照する既定の provider 定義には触れない。
+    config_data["codex"]["model_providers"]["provider"] = definition
     with pytest.raises(CmocError) as exc_info:
         config_from_dict(config_data)
 
     assert exc_info.value.summary == "cmoc config が不正です。"
+    assert f"codex.model_providers.{invalid_field}: object" in exc_info.value.detail
 
 
 @pytest.mark.parametrize("value", [None, [], "invalid"])
@@ -510,6 +500,7 @@ def test_config_rejects_non_integer_int_values(
         config_from_dict({**config_data, **data})
 
     assert exc_info.value.summary == "cmoc config が不正です。"
+    assert "num_parallel: 整数" in exc_info.value.detail
 
 
 def test_config_preserves_generic_model_provider_settings(config_data) -> None:
@@ -568,6 +559,38 @@ def test_config_rejects_values_without_unique_json_toml_encoding(
         config_from_dict(config_data)
 
     assert exc_info.value.summary == "cmoc config が不正です。"
+    assert "codex.model_providers.provider.settings.setting" in exc_info.value.detail
+
+
+@pytest.mark.parametrize(
+    ("invalid", "condition"),
+    [(None, "null"), (2**63, "64"), (float("inf"), "有限")],
+)
+def test_provider_diagnostic_identifies_nested_value(config_data, invalid, condition):
+    """ドットを含むキーと階層を区別し、失敗した配列要素の条件を示す。"""
+    # 有効な要素に含まれる値は診断に転記しない。
+    config_data["codex"]["model_providers"]["local.dev"] = {
+        "settings": {"a.b": ["unrelated-value", {"retry": invalid}]}
+    }
+    with pytest.raises(CmocError) as error:
+        config_from_dict(config_data)
+    detail = error.value.detail
+    assert 'codex.model_providers["local.dev"].settings["a.b"][1].retry:' in detail
+    assert condition in detail
+    assert "unrelated-value" not in detail
+
+
+@pytest.mark.parametrize("provider_id", ["", "  ", "\ud800"])
+def test_config_identifies_invalid_provider_key(config_data, provider_id):
+    """空白や単独サロゲートを含む不正な provider ID も表示可能にする。"""
+    # 空のキーも区別できるように引用した位置を検査する。
+    config_data["codex"]["model_providers"][provider_id] = {"settings": {}}
+    with pytest.raises(CmocError) as error:
+        config_from_dict(config_data)
+    detail = error.value.detail
+    detail.encode("utf-8")
+    assert f"codex.model_providers[{json.dumps(provider_id)}]:" in detail
+    assert "文字列" in detail
 
 
 def test_config_rejects_excessively_nested_provider_setting(config_data) -> None:
@@ -583,8 +606,8 @@ def test_config_rejects_excessively_nested_provider_setting(config_data) -> None
         config_from_dict(config_data)
 
     assert exc_info.value.summary == "cmoc config が不正です。"
-    assert "provider" in exc_info.value.detail
-    assert "nested" in exc_info.value.detail
+    assert "codex.model_providers.provider.settings.nested:" in exc_info.value.detail
+    assert "入れ子" in exc_info.value.detail
     render_error(exc_info.value).encode("utf-8")
 
 
@@ -607,7 +630,9 @@ def test_config_rejects_cyclic_provider_setting(
         config_from_dict(config_data)
 
     assert exc_info.value.summary == "cmoc config が不正です。"
-    assert "cycle" in exc_info.value.detail
+    suffix = "[0]" if container_kind == "list" else ".self"
+    assert f"settings.cycle{suffix}:" in exc_info.value.detail
+    assert "循環" in exc_info.value.detail
     render_error(exc_info.value).encode("utf-8")
 
 
