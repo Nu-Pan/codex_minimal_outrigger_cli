@@ -522,31 +522,73 @@ def run_codex_tui(
         return _resume(resume, root, config, purpose, record, lease)
 
 
+def _check_record_fields(
+    row: dict[str, Any], record: dict[str, Any], fields: tuple[str, ...]
+) -> None:
+    # JSON の false や 0.0 を整数の終了コード 0 と取り違えない。
+    for key in fields:
+        if type(row[key]) is not type(record[key]) or row[key] != record[key]:
+            raise ValueError(f"inconsistent TUI {key}")
+
+
 def _validate_initial_process_records(
     rows: list[dict[str, Any]], record: dict[str, Any]
 ) -> None:
     """今回実行した初回 exec と、引き継いだ成功の根拠を区別する。"""
     # 公開 resume は初回を再実行せず、自身のログに保存した根拠を使う。
-    initial = [row for row in rows if row.get("event") == "tui_initial_exec"]
     if record["resumed_from_execution_id"] is not None:
-        if initial:
+        if rows:
             raise ValueError("public resume unexpectedly contains an initial exec")
         return
-    states = [row.get("process_state") for row in initial]
+
+    # 初回の開始記録はまだ UUID や call ID を持たない。
     if (
-        len(states) < 3
-        or states[0] != "prepared"
-        or states[-1] != "exited"
-        or any(state != "started" for state in states[1:-1])
-        or initial[-1].get("status") != "succeeded"
-        or type(initial[-1].get("returncode")) is not int
-        or initial[-1]["returncode"] != 0
+        not rows
+        or rows[0]["event"] != "tui_startup"
+        or rows[0]["phase"] != "initial_running"
     ):
-        raise ValueError("initial process success or exit is unconfirmed")
+        raise ValueError("initial startup record is missing")
+    running, *initial = rows
+    _check_record_fields(
+        running, record, (*_WORKLOAD_FIELDS, "tui_kind", "resumed_from_execution_id")
+    )
+    if any(
+        key.startswith("initial_") or key in {"fixed_session_id", "session_id_source"}
+        for key in running
+    ):
+        raise ValueError("premature initial exec evidence")
+
+    # process 生成と最初の UUID 取得は別の started 記録になる。成功は終了後だけ。
+    session_id = record["initial_session_id"]
+    stages = [
+        (row["event"], row.get("process_state"), row["codex_session_id"], row["status"])
+        for row in initial
+    ]
+    if stages != [
+        ("tui_initial_exec", "prepared", None, None),
+        ("tui_initial_exec", "started", None, None),
+        ("tui_initial_exec", "started", session_id, None),
+        ("codex_call", None, session_id, "succeeded"),
+        ("tui_initial_exec", "exited", session_id, "succeeded"),
+    ]:
+        raise ValueError("initial exec lifecycle is incomplete or inconsistent")
+
+    # call 結果と process 記録が同じ呼び出し・保存物を指すことを確かめる。
     for row in initial:
-        for key in _WORKLOAD_FIELDS:
-            if row[key] != record[key]:
-                raise ValueError(f"initial process {key} is inconsistent")
+        if row["status"] is None:
+            if row["returncode"] is not None:
+                raise ValueError("premature initial process result")
+        elif type(row["returncode"]) is not int or row["returncode"] != 0:
+            raise ValueError("initial process success or exit is unconfirmed")
+        if row["event"] == "tui_initial_exec":
+            if row["cancel_requested"] is not False:
+                raise ValueError("initial process cancellation is inconsistent")
+            _check_record_fields(row, record, _WORKLOAD_FIELDS)
+        elif (
+            row["agent_call_kind"] != record["agent_call_kind"]
+            or row["resume_session_id"] is not None
+        ):
+            raise ValueError("initial call workload is inconsistent")
         for key in (
             "execution_id",
             "agent_call_id",
@@ -559,18 +601,21 @@ def _validate_initial_process_records(
         ):
             if row[key] != record[f"initial_{key}"]:
                 raise ValueError(f"initial process {key} is inconsistent")
-        if row.get("cancel_requested") or (
-            row.get("codex_session_id") is not None
-            and row["codex_session_id"] != record["initial_session_id"]
-        ):
-            raise ValueError("initial cancellation or session ID is inconsistent")
 
 
 def _validate_tui_process_records(
     rows: list[dict[str, Any]], record: dict[str, Any], root: Path
 ) -> None:
     """生成と終了の対応を検査し、会話の内部状態を再開条件にしない。"""
-    # 同一 invocation の workload・環境・固定 ID が途中で変わっていないことを確認する。
+    # 対話準備の時点では process は未起動で、終了コードも未確定。
+    transition, *processes = rows
+    if (
+        transition["tui_process_state"] != "not_started"
+        or transition["tui_returncode"] is not None
+    ):
+        raise ValueError("invalid TUI state before launch")
+
+    # 準備から終了まで、初回の根拠・workload・環境・固定 ID を保つ。
     fields = (
         *_WORKLOAD_FIELDS,
         "execution_id",
@@ -578,39 +623,35 @@ def _validate_tui_process_records(
         "resumed_from_execution_id",
         "fixed_session_id",
         "session_id_source",
+        *(key for key in record if key.startswith("initial_")),
     )
-    related = [
-        row
-        for row in rows
-        if row.get("event")
-        in {
-            "tui_startup",
-            "tui_process_prepared",
-            "tui_process_started",
-            "tui_process_finished",
-        }
-    ]
-    evidence_fields = tuple(key for key in record if key.startswith("initial_"))
-    for row in related:
-        for key in (*fields, *evidence_fields):
-            if key in row and row[key] != record.get(key):
-                raise ValueError(f"inconsistent TUI {key}")
+
+    for row in rows:
+        _check_record_fields(row, record, fields)
     if record["fixed_session_id"] != record["initial_session_id"]:
         raise ValueError("fixed session ID differs from initial exec")
-    source = record["session_id_source"]
-    if record["resumed_from_execution_id"] is None:
-        if source != {
+    resumed_from = record["resumed_from_execution_id"]
+    if resumed_from is None:
+        expected_source = {
             "kind": "initial_exec",
             "codex_call_id": record["initial_codex_call_id"],
-        }:
-            raise ValueError("initial session ID source is inconsistent")
-    elif not is_common_id(record["resumed_from_execution_id"], "exec") or source != {
-        "kind": "resume",
-        "execution_id": record["resumed_from_execution_id"],
-    }:
+        }
+    else:
+        if not is_common_id(resumed_from, "exec") or record["execution_id"] in (
+            resumed_from,
+            record["initial_execution_id"],
+        ):
+            raise ValueError("resume execution ID is inconsistent")
+        expected_source = {"kind": "resume", "execution_id": resumed_from}
+    if record["session_id_source"] != expected_source:
         raise ValueError("resume session ID source is inconsistent")
-    processes = [row for row in related if row["event"] != "tui_startup"]
+
+    # 対話の異常終了や起動失敗も、生成・終了の結果が確定していれば再開できる。
     state = record["tui_process_state"]
+    if record["phase"] == "tui_finished" and (
+        state != "exited" or record["tui_returncode"] != 0
+    ):
+        raise ValueError("successful TUI startup lacks a normal exit")
     if not processes:
         if state != "not_started" or record["tui_returncode"] is not None:
             raise ValueError("TUI process exit is unconfirmed")
@@ -631,14 +672,17 @@ def _validate_tui_process_records(
     code = finished["returncode"]
     if (
         finished["process_state"] != state
+        or type(code) is not type(record["tui_returncode"])
         or code != record["tui_returncode"]
         or (state == "exited" and type(code) is not int)
         or (state != "exited" and code is not None)
     ):
         raise ValueError("TUI process result is inconsistent")
+    # 初回とは別の call に対話の全記録が対応することを確認する。
     for key, prefix in (("agent_call_id", "ac"), ("codex_call_id", "cc")):
-        if not is_common_id(prepared[key], prefix) or any(
-            row[key] != prepared[key] for row in processes
+        if (
+            not is_common_id(prepared[key], prefix)
+            or prepared[key] == record[f"initial_{key}"]
         ):
             raise ValueError(f"TUI {key} is inconsistent")
     path = (
@@ -649,17 +693,13 @@ def _validate_tui_process_records(
     if prepared["call_log_path"] != str(path.resolve()):
         raise ValueError("TUI call log path is inconsistent")
     call = _parse_log_record(path.read_text(encoding="utf-8"))
-    for key in (
-        *fields,
-        "agent_call_id",
-        "codex_call_id",
-        "call_log_path",
-        "prompt_log_path",
-    ):
-        if key not in prepared or call[key] != prepared[key]:
-            raise ValueError(f"TUI call log {key} is inconsistent")
+    _check_record_fields(call, record, fields)
+    for key in ("agent_call_id", "codex_call_id", "call_log_path", "prompt_log_path"):
+        if any(row[key] != call[key] for row in processes):
+            raise ValueError(f"TUI process {key} is inconsistent")
     if (
         call["process_state"] != state
+        or type(call["returncode"]) is not type(code)
         or call["returncode"] != code
         or call["prompt_log_path"] is not None
     ):
@@ -675,6 +715,87 @@ def _validate_tui_process_records(
         raise ValueError("TUI argv differs from the saved session ID or cwd")
 
 
+def _validate_resume_history(
+    rows: list[dict[str, Any]], execution_id: str, root: Path
+) -> dict[str, Any]:
+    """一つの実行の開始から終了までを順に検査し、対話の最終記録を返す。"""
+    # 最外側の開始と終了はそれぞれ一度だけ記録される。
+    events = [row["event"] for row in rows]
+    if (
+        events.count("command_invoked") != 1
+        or events.count("command_finished") != 1
+        or events[0] != "command_invoked"
+        or events[-1] != "command_finished"
+    ):
+        raise ValueError("outer invocation start or exit is unconfirmed")
+    finished = rows[-1]
+    if (
+        type(finished.get("returncode")) is not int
+        or finished.get("classification") not in {"natural_completion", "error"}
+        or (finished["classification"] == "natural_completion")
+        != (finished["returncode"] == 0)
+    ):
+        raise ValueError("outer invocation result is inconsistent")
+
+    # 進捗や診断を除いた発生順で、初回 exec と対話の境界を一意に決める。
+    lifecycle = [
+        row
+        for row in rows
+        if row["event"]
+        in {
+            "tui_startup",
+            "tui_initial_exec",
+            "codex_call",
+            "tui_process_prepared",
+            "tui_process_started",
+            "tui_process_finished",
+        }
+    ]
+    transitions = [
+        i
+        for i, row in enumerate(lifecycle)
+        if row["event"] == "tui_startup" and row["phase"] == "resume_prepared"
+    ]
+    if len(transitions) != 1 or lifecycle[-1]["event"] != "tui_startup":
+        raise ValueError("TUI transition or final record is unconfirmed")
+    transition = transitions[0]
+    record = lifecycle[-1]
+    if (
+        type(record.get("tui_record_version")) is not int
+        or record["tui_record_version"] != 3
+    ):
+        raise ValueError("unsupported or inconsistent startup record")
+    kind = record.get("tui_kind")
+    if not isinstance(kind, str) or kind not in TUI_REQUEST_BUILDERS:
+        raise ValueError("missing or invalid TUI kind")
+    command = record.get("subcommand")
+    expected_command = (
+        "resume"
+        if record["resumed_from_execution_id"] is not None
+        else kind.replace("_", " ")
+    )
+    if command != expected_command:
+        raise ValueError("subcommand and workload are inconsistent")
+    if record.get("phase") not in {"tui_finished", "tui_failed"} or (
+        record["phase"] == "tui_failed" and finished["classification"] != "error"
+    ):
+        raise ValueError("TUI completion and outer invocation are inconsistent")
+    if (
+        record.get("initial_status") != "succeeded"
+        or record.get("initial_process_state") != "exited"
+        or type(record.get("initial_returncode")) is not int
+        or record.get("initial_returncode") != 0
+    ):
+        raise ValueError("initial success and process exit are unconfirmed")
+    if any(
+        row["execution_id"] != execution_id or row["command"] != command for row in rows
+    ):
+        raise ValueError("invocation identifiers or subcommand are inconsistent")
+    _validate_initial_process_records(lifecycle[:transition], record)
+    _validate_tui_process_records(lifecycle[transition:-1], record, root)
+    return record
+
+
 def _validated_resume_record(
     execution_id: str, root: Path
 ) -> tuple[AgentCallParameter, dict[str, Any]]:
@@ -685,51 +806,11 @@ def _validated_resume_record(
         if not is_common_id(execution_id, "exec"):
             raise ValueError("invalid execution ID")
         rows = _read_resume_log(source)
-        if not rows:
-            raise ValueError("invalid subcommand log")
-        finished = [row for row in rows if row.get("event") == "command_finished"]
-        startups = [row for row in rows if row.get("event") == "tui_startup"]
-        if len(finished) != 1 or not startups or rows[-1] != finished[0]:
-            raise ValueError("outer invocation exit or startup record is unconfirmed")
-        if (
-            type(finished[0].get("returncode")) is not int
-            or finished[0].get("classification") not in {"natural_completion", "error"}
-            or (finished[0]["classification"] == "natural_completion")
-            != (finished[0]["returncode"] == 0)
-        ):
-            raise ValueError("outer invocation result is inconsistent")
-        record = startups[-1]
-        if (
-            record.get("tui_record_version") != 3
-            or record.get("execution_id") != execution_id
-        ):
-            raise ValueError("unsupported or inconsistent startup record")
-        kind = record.get("tui_kind")
-        if not isinstance(kind, str):
-            raise ValueError("missing or invalid TUI kind")
+        record = _validate_resume_history(rows, execution_id, root)
+        kind = record["tui_kind"]
         builder = TUI_REQUEST_BUILDERS[kind]
-        command = record.get("subcommand")
-        expected_command = (
-            "resume"
-            if record["resumed_from_execution_id"] is not None
-            else kind.replace("_", " ")
-        )
-        if command != expected_command:
-            raise ValueError("subcommand and workload are inconsistent")
-        if (
-            record.get("phase") not in {"tui_finished", "tui_failed"}
-            or record.get("initial_status") != "succeeded"
-            or record.get("initial_process_state") != "exited"
-            or type(record.get("initial_returncode")) is not int
-            or record.get("initial_returncode") != 0
-        ):
-            raise ValueError("initial success and process exit are unconfirmed")
-        _validate_initial_process_records(rows, record)
-        _validate_tui_process_records(rows, record, root)
-        if finished[0].get("command") != command or any(
-            row.get("execution_id") != execution_id for row in rows
-        ):
-            raise ValueError("invocation identifiers or subcommand are inconsistent")
+
+        # 今回の実行に属する初回 exec だけ、保存した入出力とも照合する。
         initial_exec = record["initial_execution_id"]
         initial_call = record["initial_codex_call_id"]
         if (

@@ -913,6 +913,76 @@ def test_public_resume_rejects_ineligible_source(directory, monkeypatch, tmp_pat
         assert tui_calls == [], condition
 
 
+def test_public_resume_requires_consistent_startup_history(directory, monkeypatch):
+    """段階ごとの記録がそろっていても、矛盾する実行履歴からは再開しない。"""
+    # 初回成功後の生成失敗と、その実行を再開して正常終了したログを一度ずつ作る。
+    stub_codex_overrides(monkeypatch)
+    write_config(directory / ".cmoc/gt/config.json", CmocConfig())
+    calls, source = failed_initial_success(directory, monkeypatch)
+    dialogs = fake_tui(monkeypatch)
+    result = runner.invoke(app, ["resume", source.stem], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    [resumed] = set(logs_dir(directory).glob("*.jsonl")) - {source}
+    tui_module._validated_resume_record(resumed.stem, directory)
+
+    def reject(log, rows):
+        # 正常なログに対する変更を各ケースで独立させ、再起動も初期入力の再送も防ぐ。
+        log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        with pytest.raises(CmocError, match="再開条件を満たしません") as error:
+            tui_module.resume_codex_tui(log.stem, directory)
+        assert log.stem in error.value.detail
+        assert len(calls) == len(dialogs) == 1
+
+    def changed(rows, target, **fields):
+        # 指定行だけを差し替え、元の行は次の検査にも使う。
+        return [row | fields if row is target else row for row in rows]
+
+    # 初回成功の記録を対話準備より後へ移し、個々の process 内の順序は保つ。
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
+    running = next(row for row in rows if row.get("phase") == "initial_running")
+    call = next(row for row in rows if row["event"] == "codex_call")
+    success = next(
+        row
+        for row in rows
+        if row["event"] == "tui_initial_exec" and row["process_state"] == "exited"
+    )
+    prepared = next(row for row in rows if row.get("phase") == "resume_prepared")
+    swapped = rows.copy()
+    i, j = rows.index(success), rows.index(prepared)
+    swapped[i], swapped[j] = prepared, success
+    reject(source, swapped)
+    reject(source, changed(rows, running, initial_status="failed"))
+    reject(source, changed(rows, call, status="failed"))
+    reject(source, changed(rows, call, resume_session_id=SESSION_ID))
+    reject(source, changed(rows, success, codex_session_id=None))
+    reject(source, [row for row in rows if row is not running])
+    reject(source, [row for row in rows if row is not call])
+
+    # 公開 resume 自身の記録を一か所ずつ壊し、過去の実行から補えないことを確認する。
+    rows = [json.loads(line) for line in resumed.read_text().splitlines()]
+    prepared = next(row for row in rows if row.get("phase") == "resume_prepared")
+    started = next(row for row in rows if row["event"] == "tui_process_started")
+    finished = next(row for row in rows if row.get("phase") == "tui_finished")
+    reject(resumed, rows[1:])
+    reject(resumed, [row for row in rows if row is not prepared])
+    reject(resumed, [*rows[:-1], finished, rows[-1]])
+    reject(resumed, changed(rows, rows[0], command="decision assist"))
+    reject(resumed, changed(rows, prepared, phase="initial_cancelled"))
+    reject(resumed, changed(rows, prepared, initial_returncode=False))
+    reject(resumed, changed(rows, started, call_log_path="other.json"))
+    reject(resumed, changed(rows, finished, phase="tui_failed"))
+    reject(resumed, changed(rows, finished, tui_returncode=False))
+
+    # JSONL と対話の call 記録に残った、初回成功の根拠も一致する必要がある。
+    path = Path(started["call_log_path"])
+    original = path.read_bytes()
+    path.write_text(json.dumps(json.loads(original) | {"initial_status": "failed"}))
+    reject(resumed, rows)
+    path.write_bytes(original)
+    del started["file_access_mode"]
+    reject(resumed, rows)
+
+
 def test_public_resume_checks_json_and_line_boundaries(directory, monkeypatch):
     # 初回成功後に対話の起動が失敗した再開可能な記録を一度だけ用意する。
     stub_codex_overrides(monkeypatch)
