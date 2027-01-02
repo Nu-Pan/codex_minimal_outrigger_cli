@@ -160,10 +160,11 @@ cmoc はこの申請のために呼び出し全体の設定 [SPC-000013] や `Ag
 |---|---|
 | apply の形式検証・修正 [DEC-000003] | `DECISION_WRITE` |
 | assist の初回処理・対話・再開（依頼に応じた編集範囲 [SPC-000329]） | `DECISION_ASSIST` |
+| `cmoc tui` の初回処理・対話・再開（区分をまたぐ調査・修正 [SPC-000501]） | `TUI_WRITE` |
 | apply の spec 同期 | `SPEC_WRITE` |
 | apply の realization 追従 | `REALIZATION_WRITE` |
 | run・session の join での競合・不整合の解消（統合の判断基準 [SPC-000259]） | `JOIN_CONFLICT_RESOLUTION` |
-| refactor、汎用 TUI、feedback の修正 | `SPEC_AND_REALIZATION_WRITE` |
+| refactor、feedback の修正 | `SPEC_AND_REALIZATION_WRITE` |
 | feedback の同一性判定、報告の重要事項確認、回復確認 | `READONLY` |
 
 対話を再開するときも元の mode を維持する [DEC-000039]。制限の文面と例外には共通の構築処理 [SPC-000020] を使う。
@@ -182,7 +183,10 @@ agent が直接読む場合、`{{work-root}}` ツリー外であることだけ�
 
 #### [SPC-000020] prompt の構築と sandbox との関係
 
-呼び出し引数とプロンプトの組み立て [DEC-000020] に従い、`AgentCallParameter.file_access_mode` でファイルアクセス制限 [SPC-000017] を選ぶ。未知の mode は起動前に拒否する。すべての mode で `build_file_access_policy` が返す共通制限、作業別の制限と例外 [DEC-000021] を完全 prompt に組み込む。`READONLY` では四区分への書き込みを禁じ、一時作業領域の利用条件 [SPC-000018] を保つ。
+呼び出し引数とプロンプトの組み立て [DEC-000020] に従い、`AgentCallParameter.file_access_mode` でファイルアクセス制限 [SPC-000017] を選ぶ。未知の mode は起動前に拒否する。すべての mode で、直接アクセスの制限と例外 [DEC-000021] を構築する `reference/src/reference/prompt_builder/policy/file_access.py` の `build_file_access_policy` が返す共通制限、作業別の禁止・許容と例外を完全 prompt に組み込む。
+
+- `TUI_WRITE` では区分別の禁止を追加せず、共通の禁止事項を守り、依頼の範囲で四区分すべてを読み書きできることを「許容」に明記する。保護対象や一時作業領域の制限を解除する例外にはしない。
+- `READONLY` では四区分への書き込みを禁じ、一時作業領域の利用条件 [SPC-000018] を保つ。
 
 例えば、apply の形式検証・修正から spec 同期へ進むと、プロンプトで示す読み書きの範囲が変わる。いずれの mode でも sandbox の設定は実行環境に委ね [SPC-000013]、パスごとの制限を permission profile や sandbox 設定に変換しない [SPC-000022]。
 
@@ -405,14 +409,14 @@ editor input handoff の提供対象、利用条件、および agent の責務�
 
 ## [SPC-000411] decision の形式検証 MCP
 
-作業ごとの builder [DEC-000022] が `AgentCallParameter.enable_decision_validation_mcp` [DEC-000020] を有効にするのは次の二つの用途に限る。起動管理側は検証 tool の公開定義 [DEC-000023] に従い、検証を有効にした各 Codex process に local stdio MCP で `cmoc_decision_validation.validate` を提供する。同名の外部設定や tool の入力で検証先を変更させず、無効な呼び出しでは外部設定による提供も防ぐ。
+作業ごとの builder [DEC-000022] が `AgentCallParameter.enable_decision_validation_mcp` [DEC-000020] を有効にするのは以下の呼び出しに限る。起動管理側は検証 tool の公開定義 [DEC-000023] に従い、検証を有効にした各 Codex process に local stdio MCP で `cmoc_decision_validation.validate` を提供する。同名の外部設定や tool の入力で検証先を変更させず、無効な呼び出しでは外部設定による提供も防ぐ。
 
 検証 MCP は固定した作業先に保存された最新の decision 全体を読み、ファイルを変更しない。項目の ID と表題中の参照 [DEC-000001] を区別し、ID を正規化して異なる表記を一致させない。表題の参照切れと項目 ID の重複はどちらも違反とする。検証 MCP は spec を読まず、SPC 参照や外部リンクを検査しない。形式の合格だけでは決定内容の妥当性や参照意図の保存を保証できない。
 
-- **assist の初回 exec・自動移行先の対話・後日の再開**　いずれも対話と同じ main worktree に固定する。decision を編集したら、エージェントは最後の保存後に検証し、結果と残った問題を示す。依頼外の違反は修正せず報告し、検証できなければ理由を示す。参照の意図や spec に関わる参照は原文で確かめる [SPC-000329]。cmoc は検証合格を初回処理の成功、対話への移行・継続・再開の条件にしない。
+- **`cmoc decision assist` と `cmoc tui`**　初回 exec・自動移行先の対話・後日の再開で、検証先を対話と同じ main worktree に固定する。decision を編集したら、エージェントは最後の保存後に全件を検証し、結果と残った問題を示す。依頼外の違反は修正せず報告し、検証できなければ理由を示す。参照の意図や decision と spec の参照関係は、assist の相談・編集の範囲 [SPC-000329] または tui の依頼の範囲 [SPC-000501] で原文から確かめる。cmoc は検証合格を初回処理の成功、対話への移行・継続・再開の条件にしない。
 - **apply の形式検証・修正** [DEC-000003]　回復後も同じ run worktree に固定する。エージェントは最初に検証し、検査が正常に終了して違反が報告された場合に限って修正を行う。修正では決定内容、参照の意図、形式が正しく一意な既存 ID を保つ。推測が必要な箇所は変更せず、場所と理由を報告する。修正したら最後の保存後に再検証する。
     - cmoc はこの呼び出しに属する最後の結果を検証対象全体のパスと内容に対応付ける。保存済みの最終状態と一致し、検証 tool の出力 schema [DEC-000023] に適合し、形式検証の指示 [DEC-000022] が定める合格条件（`status == "ok"` かつ `problems == []`）を満たす場合だけ spec 同期へ進む。
-    - 未実行、通信・検査の失敗、違反の残存、検証後の追加・削除・変更、結果と対象の対応が不明な場合はいずれも未完了とする。assist を含む別の呼び出しの結果、以前の合格、CLI の正常終了やエージェントの申告で代用しない。
+    - 未実行、通信・検査の失敗、違反の残存、検証後の追加・削除・変更、結果と対象の対応が不明な場合はいずれも未完了とする。assist や tui を含む別の呼び出しの結果、以前の合格、CLI の正常終了やエージェントの申告で代用しない。
     - 未完了の理由と判明した問題箇所を記録して人間に示す。失敗した単位の取り消し規則 [SPC-000343] に従う。
 
 ## [SPC-000035] Codex CLI 呼び出し情報の保存
