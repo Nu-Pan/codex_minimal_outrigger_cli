@@ -1,6 +1,7 @@
 """公開した案件一覧と、今回の実行報告に載せる判定不能案件を描画する。"""
 
 import json
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -83,9 +84,12 @@ def _evidence_line(item: dict[str, str]) -> str:
     return f"- {inline_code(path)} / {inline_code(location)}: {inline_code(finding)}"
 
 
-def _summary_line(issue: dict[str, Any]) -> str:
-    # 一覧では複数行の概要を一行に収める。
-    return f"- Summary: {_text(issue['summary'])}"
+def _summary_and_impact(issue: dict[str, Any]) -> tuple[str, str]:
+    # 一覧の連続する二行を、両方にまたがる引用との照合にも使う。
+    return (
+        f"- Summary: {_text(issue['summary'])}",
+        f"- Impact: {_text(issue['impact'])}",
+    )
 
 
 def _reason_line(verification: dict[str, Any]) -> str:
@@ -100,7 +104,8 @@ def case_review_sources(issue: dict[str, Any]) -> tuple[str, ...]:
     basis = verification["decision_basis"]
     return (
         issue["summary"],
-        _summary_line(issue),
+        issue["impact"],
+        "\n".join(_summary_and_impact(issue)),
         _reason_line(verification),
         *(_evidence_line(entry) for entry in basis["current_evidence"]),
         *(
@@ -147,8 +152,7 @@ def render_current_cases(
                 f"- Latest result: {status}",
                 f"- Verified at: {verification['verified_at']}",
                 f"- Category: {_text(issue['category'])}",
-                _summary_line(issue),
-                f"- Impact: {_text(issue['impact'])}",
+                *_summary_and_impact(issue),
                 f"- Occurrences: {issue['occurrence_count']}",
                 f"- Affected sessions: {session_count}",
                 f"- First observed: {issue['first_observed_at']}",
@@ -193,12 +197,20 @@ def render_current_cases(
     return "\n".join(lines)
 
 
+@dataclass
+class CaseReviewNote:
+    """同じ指摘の根拠をまとめ、判定の説明と追加の確認事項を区別する。"""
+
+    explains_verdict: bool
+    references: list[str] = field(default_factory=list)
+
+
 def inconclusive_case_lines(
     issue: dict[str, Any],
     primary: Path,
     detail: Path | None,
     publication: Path,
-    notes: dict[str, list[str]],
+    notes: dict[str, CaseReviewNote],
     *,
     recovery: bool,
 ) -> list[str]:
@@ -228,24 +240,33 @@ def inconclusive_case_lines(
                 f"- 検証（{check['status']}） ",
             )
         )
+    # 判定を要約した説明には判定理由の原文を添え、別の確認事項に数えない。
     reason = verification["reason"]
-    lines.extend(["", _original(reason, "**判定できなかったことと理由**　")])
-    if detail:
-        lines.extend(_original(ref, "- 根拠　") for ref in notes.get(reason, ()))
+    explanation: list[str] = []
+    other: list[str] = []
+    for summary, note in notes.items():
+        if summary == reason:
+            continue
+        target = explanation if note.explains_verdict else other
+        target.append(_original(summary, "- "))
+        if detail:
+            target.extend(_original(ref, "  - 根拠　") for ref in note.references)
+    label = "**判定できなかったことと理由**"
+    if explanation:
+        lines.extend(["", label, *explanation, ""])
+        lines.append(_original(reason, "判定理由の原文　"))
+    else:
+        lines.extend(["", _original(reason, label + "　")])
+    if detail and reason in notes:
+        lines.extend(_original(ref, "- 根拠　") for ref in notes[reason].references)
     if basis["cycle_states"]:
         lines.append(
             "再確認・再修正で同じ判定入力への復帰を繰り返し、収束しませんでした。"
         )
 
     # 質問や判断に必要な値・文面・引用を他の章へ分散させない。
-    if notes.keys() - {reason}:
-        lines.extend(["", "**確認事項**"])
-        for summary, references in notes.items():
-            if summary == reason:
-                continue
-            lines.append(_original(summary, "- "))
-            if detail:
-                lines.extend(_original(ref, "  - 根拠　") for ref in references)
+    if other:
+        lines.extend(["", "**確認事項**", *other])
 
     # 診断 report は report cut で固定済みのパス、詳細記録は今回の保存先を使う。
     def link(label: str, path: Path) -> str:

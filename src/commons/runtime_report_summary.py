@@ -5,7 +5,11 @@ from pathlib import Path
 from typing import Any
 
 from .runtime_errors import safe_text
-from .runtime_feedback_render import case_review_sources, inconclusive_case_lines
+from .runtime_feedback_render import (
+    CaseReviewNote,
+    case_review_sources,
+    inconclusive_case_lines,
+)
 from .runtime_primary_report_review import PrimaryReportReviewState
 from .runtime_primary_report_specs import TerminalClassification
 from .runtime_report_markdown import (
@@ -187,20 +191,35 @@ def _review_case(
     return None
 
 
-def _case_note(item: dict[str, Any], case: dict[str, Any]) -> str:
-    # 案件 ID だけでは別の未確認事項や質問も一致する。判定の説明で、
-    # 確定理由の引用も照合できるときだけ、その理由に根拠をまとめる。
+def _case_note(item: dict[str, Any], case: dict[str, Any]) -> tuple[str, bool]:
+    # 判定理由を引用した指摘でも、質問や別の未確認事項を含むことがある。
     summary = str(item["summary"])
-    reason = str(case["verification"]["reason"])
     if item.get("kind") in ("decision", "caution") or "？" in summary or "?" in summary:
-        return summary
-    verdict = summary.partition("。")[0].strip()
-    if verdict.endswith(("判定不能", "inconclusive", "判定不能（inconclusive）")):
-        for evidence in item["evidence"]:
-            quote = evidence["quote"]
-            if quote == reason or (quote in reason and "。" in quote):
-                return reason
-    return summary
+        return summary, False
+    reason = str(case["verification"]["reason"])
+    if summary == reason:
+        return reason, True
+
+    # 冒頭が案件自体の判定だけなら省く。「取消処理は判定不能」などは残す。
+    verdict, _, detail = summary.partition("。")
+    verdict = verdict.strip()
+    for identifier in (case["case_id"], case["issue_id"]):
+        if verdict.startswith(identifier):
+            suffix = verdict.removeprefix(identifier).lstrip()
+            verdict = suffix.removeprefix("は").lstrip()
+            break
+    explains_verdict = verdict in (
+        "判定不能",
+        "inconclusive",
+        "判定不能（inconclusive）",
+    )
+    if explains_verdict:
+        summary = detail.strip()
+
+    # 確定理由をそのまま繰り返した文に続く情報も落とさない。
+    if reason.endswith("。") and summary.startswith(reason):
+        return summary.removeprefix(reason).lstrip() or reason, True
+    return summary or reason, explains_verdict
 
 
 def _facts(command: str, fields: dict[str, object]) -> list[str]:
@@ -446,7 +465,7 @@ def render_invocation_summary(
     )
     groups: dict[str, list[str]] = {}
     sources: dict[str, list[str]] = {}
-    case_notes: dict[str, dict[str, list[str]]] = {}
+    case_notes: dict[str, dict[str, CaseReviewNote]] = {}
     case_excerpts: dict[str, tuple[str, ...]] = {}
     _, checks = apply_progress(fields.get("apply_stages"))
     recorded = [
@@ -471,20 +490,24 @@ def render_invocation_summary(
         # 同じ説明に複数の引用があるときも、対応先は一つに固定する。
         case = _review_case(item, cases, case_excerpts)
         if case:
-            note = _case_note(item, case)
-            refs = case_notes.setdefault(case["case_id"], {}).setdefault(note, [])
+            note, explains_verdict = _case_note(item, case)
+            notes = case_notes.setdefault(case["case_id"], {})
+            refs = notes.setdefault(note, CaseReviewNote(explains_verdict)).references
+            reason = case["verification"]["reason"]
             for e in item["evidence"]:
-                # 確定理由に含まれる引用は、その原文を利用して位置を対応付ける。
+                # 判定理由の再掲は位置で示す。質問に添えた短い値などはその場に残す。
                 location, quote = e["location"], e["quote"]
                 source = f"{location}「{quote}」"
-                if note == case["verification"]["reason"] and quote in note:
-                    start = note.index(quote)
+                if quote in reason and (
+                    note == reason or quote == reason or "。" in quote
+                ):
+                    start = reason.index(quote)
                     span = (
                         "全文"
-                        if quote == note
+                        if quote == reason
                         else f"の{start + 1}～{start + len(quote)}文字目"
                     )
-                    source = f"{location}（上記の理由{span}）"
+                    source = f"{location}（判定理由{span}）"
                 if source not in refs:
                     refs.append(source)
             return

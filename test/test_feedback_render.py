@@ -184,8 +184,50 @@ def test_invocation_combines_verdict_and_review_evidence(tmp_path, excerpt):
     section = report_section(content, case_id)
     assert restatement not in content
     assert content.count(quote) == 1
-    for value in (reason, location, "同案件・Impact「受付状況が不明」", question, gap):
-        assert value in section
+    # 言い換えは原文を根拠とする一つの説明にし、別の確認事項に数えない。
+    verdict, questions = section.split("**確認事項**")
+    for value in (reason, location, "同案件・Impact「受付状況が不明」"):
+        assert value in verdict
+    assert restatement.partition("。")[2] not in questions
+    for value in (question, f"{case_id}「接続先が未設定」", gap):
+        assert value in questions
+
+
+def test_invocation_keeps_distinct_gaps_citing_the_same_reason(tmp_path):
+    # 判定の繰り返しに続く別の未確認事項と、判定対象自体が異なる指摘を残す。
+    issue = _case(1, "inconclusive")
+    case_id = issue["case_id"]
+    reason = "受付ログがなく、初回の成否は不明。"
+    issue["verification"]["reason"] = reason
+    retry = "再送時の二重登録も未検証。"
+    cancellation = "取消処理の成否は判定不能。"
+    audit = "監査記録への反映も未確認。"
+    location = f"現在の案件一覧・{case_id} の判定理由"
+    content = _invocation(
+        tmp_path,
+        {
+            "publication_established": True,
+            "publication_report": tmp_path / "published.md",
+            "current_cases": {issue["issue_id"]: issue},
+        },
+        findings=[
+            {
+                "kind": "verification_gap",
+                "summary": summary,
+                "evidence": [{"location": location, "quote": reason}],
+            }
+            for summary in (
+                f"{case_id} は判定不能。{reason}",
+                f"{case_id} は判定不能。{retry}",
+                f"{issue['issue_id']} はinconclusive。{reason}{audit}",
+                cancellation,
+            )
+        ],
+    )
+    section = report_section(content, case_id)
+    for text in (reason, retry, audit, cancellation):
+        assert content.count(text) == 1 and text in section
+    assert section.count(location) == 4
 
 
 def test_invocation_matches_questions_to_quoted_case_lines_without_ids(tmp_path):
@@ -232,6 +274,45 @@ def test_invocation_matches_questions_to_quoted_case_lines_without_ids(tmp_path)
             assert source["location"] in section and source["quote"] in section
     assert content.count(ambiguous["summary"]) == 1
     assert ambiguous["summary"] in report_section(content, "人間の判断")
+
+
+def test_invocation_matches_impact_quotes_without_guessing_between_cases(tmp_path):
+    # 影響欄と別案件の理由に同じ値がある。欄が分かる引用だけを案件に結び付ける。
+    first, second = (_case(n, "inconclusive") for n in (1, 2))
+    value = "再送時に二重登録のおそれ"
+    first["impact"] = value
+    second["verification"]["reason"] = value
+    cases = {case["issue_id"]: case for case in (first, second)}
+    lines = render_current_cases(cases).splitlines()
+    index = next(i for i, line in enumerate(lines) if value in line)
+    impact = lines[index]
+    both = "\n".join(lines[index - 1 : index + 1])
+    questions = {
+        "再送を保留しますか？": impact,
+        "この問題と影響の理解で合っていますか？": both,
+        "追加確認が必要ですか？": value,
+    }
+    content = _invocation(
+        tmp_path,
+        {
+            "publication_established": True,
+            "publication_report": tmp_path / "published.md",
+            "current_cases": cases,
+        },
+        findings=[
+            {
+                "kind": "decision",
+                "summary": question,
+                "evidence": [{"location": "現在の案件一覧", "quote": quote}],
+            }
+            for question, quote in questions.items()
+        ],
+    )
+    for question, quote in questions.items():
+        heading = "人間の判断" if quote == value else first["case_id"]
+        section = report_section(content, heading)
+        assert content.count(question) == 1 and question in section
+        assert quote in section
 
 
 def test_invocation_only_combines_checks_quoted_in_full(tmp_path):
