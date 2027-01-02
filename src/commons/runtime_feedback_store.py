@@ -130,16 +130,25 @@ def _reporter_validator() -> Draft202012Validator:
     return Draft202012Validator(reporter_input_schema())
 
 
-def reporter_input_validation_errors(payload: object) -> list[str]:
-    """正本 reporter schema に対する違反を JSON pointer 付きで返す。"""
+def reporter_input_validation_errors(payload: object, *, prefix: str = "") -> list[str]:
+    """申告単体または保存 record 内での位置と、正本 schema の違反条件を返す。"""
+    # 受信時は最初の違反を返すため、入力のキー順によらず位置順に並べる。
     errors = sorted(
         _reporter_validator().iter_errors(payload),
         key=lambda item: tuple(str(part) for part in item.path),
     )
-    return [
-        f"/{'/'.join(str(part) for part in error.path)}: {error.message}"
-        for error in errors
-    ]
+    # 違反値や未知のキーを含む message は、未置換の秘密情報や応答サイズ超過の
+    # 原因になる。required の不足名を含め、条件は schema 側の情報だけで示す。
+    diagnostics = []
+    for error in errors:
+        path = prefix + "".join(f"/{part}" for part in error.path)
+        if error.validator == "required":
+            reason = error.message
+        else:
+            expected = json.dumps(error.validator_value, ensure_ascii=False)
+            reason = f"{error.validator}={expected}"
+        diagnostics.append(f"{path or '/'}: {reason}")
+    return diagnostics
 
 
 def feedback_root(repo: Path) -> Path:
@@ -494,7 +503,9 @@ def structured_output_subject(kind: str, command: object) -> tuple[str, str] | N
     return None
 
 
-def _normalized_evidence_path(repo: Path, work_root: Path, raw_path: str) -> Path:
+def _normalized_evidence_path(
+    repo: Path, work_root: Path, raw_path: str, index: int
+) -> Path:
     """相対パスの基準を観測元に固定し、両 root のいずれかに収まることを確認する。"""
     # 欠落だけを許容し、symlink の循環や権限不足で解決できない経路は拒否する。
     try:
@@ -503,11 +514,12 @@ def _normalized_evidence_path(repo: Path, work_root: Path, raw_path: str) -> Pat
         )
     except (OSError, ValueError) as exc:
         raise FeedbackRejected(
-            "path_outside_repo", "evidence path cannot be normalized"
+            "path_outside_repo", f"/evidence/{index}/path: cannot be normalized"
         ) from exc
+    # 置換前の path は拒否理由に含めず、対象の根拠を添字で示す。
     if not normalized.is_relative_to(repo) and not normalized.is_relative_to(work_root):
         raise FeedbackRejected(
-            "path_outside_repo", f"evidence path is outside repository: {raw_path}"
+            "path_outside_repo", f"/evidence/{index}/path: outside repository"
         )
     return normalized
 
@@ -579,13 +591,13 @@ def validate_agent_payload(
         if work_root is not None and work_root != repo:
             work_root = work_root.resolve()
     base = work_root or repo
-    for item in evidence:
+    for index, item in enumerate(evidence):
         if not isinstance(item, dict) or item.get("kind") not in PATH_EVIDENCE_KINDS:
             continue
         raw_path = item.get("path")
         if not isinstance(raw_path, str):
             raise FeedbackRejected("evidence_empty", "path evidence requires a path")
-        _normalized_evidence_path(repo, base, raw_path)
+        _normalized_evidence_path(repo, base, raw_path, index)
 
     # secret は schema 検査後に mask し、mask 後の payload を raw record に保存する。
     masked_value, redaction_count = _mask_payload(payload)
@@ -638,7 +650,7 @@ def validate_agent_payload(
         raw_path = item.get("path")
         if not isinstance(raw_path, str):
             raise FeedbackRejected("evidence_empty", "path evidence requires a path")
-        normalized = _normalized_evidence_path(repo, base, raw_path)
+        normalized = _normalized_evidence_path(repo, base, raw_path, index)
         if normalized not in fingerprints_by_path:
             fingerprints_by_path[normalized] = _fingerprint(normalized)
         fingerprints.append(

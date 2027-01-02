@@ -963,10 +963,11 @@ def _observation_reference_targets(
         for index, evidence in enumerate(payload["evidence"]):
             if not isinstance(evidence, dict):
                 continue
-            evidence_path = evidence.get("path")
-            if not isinstance(evidence_path, str):
+            # 観測時に参照先を確定した根拠だけを再取得する。申告の任意の path を
+            # 直接使うと、作業先で確認していない main のファイルまで参照先になる。
+            path = fingerprints.get(index)
+            if path is None:
                 continue
-            path = fingerprints.get(index, evidence_path)
             context = observation.get("context")
             if isinstance(context, dict):
                 path = _observed_relative_path(context, path)

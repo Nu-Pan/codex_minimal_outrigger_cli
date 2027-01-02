@@ -306,19 +306,16 @@ def validate_observation_envelope(
         if not isinstance(payload, dict):
             errors.append("/payload: expected object")
         else:
-            errors.extend(reporter_input_validation_errors(payload))
-            if isinstance(fingerprints, list):
-                expected_indexes = {
+            errors.extend(reporter_input_validation_errors(payload, prefix="/payload"))
+            # 両側の型を確認してから、各 path evidence にちょうど一件ずつ対応するか
+            # 照合する。集合にすると同じ添字に異なる参照先があっても見落とす。
+            if not errors and isinstance(fingerprints, list):
+                expected_indexes = [
                     index
-                    for index, item in enumerate(payload.get("evidence", []))
-                    if isinstance(item, dict)
-                    and item.get("kind") in PATH_EVIDENCE_KINDS
-                }
-                actual_indexes = {
-                    item.get("evidence_index")
-                    for item in fingerprints
-                    if isinstance(item, dict)
-                }
+                    for index, item in enumerate(payload["evidence"])
+                    if item["kind"] in PATH_EVIDENCE_KINDS
+                ]
+                actual_indexes = sorted(item["evidence_index"] for item in fingerprints)
                 if actual_indexes != expected_indexes:
                     errors.append(
                         "/evidence_fingerprints: path evidence indexes do not match payload"
@@ -495,7 +492,7 @@ def _validate_evidence_fingerprint(value: object, index: int) -> list[str]:
     elif not Path(value["normalized_path"]).is_absolute():
         errors.append(f"{prefix}/normalized_path: expected absolute path")
     state = value.get("state")
-    if state not in {"hashed", "missing", "not_file", "unreadable"}:
+    if state not in ("hashed", "missing", "not_file", "unreadable"):
         errors.append(f"{prefix}/state: unsupported value")
     digest = value.get("sha256")
     if state == "hashed":
