@@ -13,6 +13,7 @@ def test_file_access_mode_values_are_json_ready() -> None:
     """FileAccessMode の永続化値は JSON schema 側と共有できる文字列にする。"""
     assert FileAccessMode.READONLY.value == "readonly"
     assert FileAccessMode.DECISION_ASSIST.value == "decision_assist"
+    assert FileAccessMode.TUI_WRITE.value == "tui_write"
     assert (
         FileAccessMode.SPEC_AND_REALIZATION_WRITE.value == "spec_and_realization_write"
     )

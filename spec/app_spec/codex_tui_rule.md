@@ -20,7 +20,7 @@
 
 新規起動では、所属リポジトリの登録から確定した main worktree を保持する。ガイドの雛形と初回 exec の両方で、builder が返した作業先と照合してから使う。不一致ならガイドの提示やその呼び出しを止め、作業先や prompt を書き換えて続行しない。
 
-1. editor input を確定し、各 workload の builder [SPC-000281] で初回 exec 用の完全 prompt を構築する。assist での検証 MCP の扱い [SPC-000411] に従い、形式違反が残っていても対話を開始できるようにする。
+1. editor input を確定し、各 workload の builder [SPC-000281] で初回 exec 用の完全 prompt を構築する。両 workload とも decision の形式検証 MCP の扱い [SPC-000411] に従い、形式違反が残っていても対話を開始できるようにする。
 2. 完全プロンプトの保存と標準入力 [SPC-000037] に従って初回 Codex call 用の完全 prompt を保存し、その保存本文を stdin 入力として初回 exec を開始する。
 3. 非対話呼び出しの会話 ID [SPC-000040] に従って ID を取得し、最終的な成否の判定 [SPC-000052] に従って CLI の正常終了と当該 call の最終成功を確認する。ID の取得だけでは初回完了としない。
 4. 初回 process の終了と必要な記録の保存を確認し、以下の検査済み再開入力を構築する。新しい TUI process 用の設定・MCP・通知を準備する。
@@ -36,7 +36,8 @@
 
 - 内部の自動移行では、初回 exec の成功・終了、保存済み UUID と必要なログを確認する。最外側の cmoc 実行は継続中であり、公開 resume の適格性 [SPC-000459] のうち、最外側の実行の終了条件は適用しない。
 - 後日の公開 resume では、ログによる対話種別の判定 [SPC-000458]、再開対象の適格性と会話選択 [SPC-000459] を満たす。
-- 両経路とも、再開時の作業種別と起動環境の保持 [SPC-000460] に従って、元の workload、file access mode、保存 cwd とそこから導出した path context、および実際の `$CODEX_HOME` の場所を照合する。二段階で共用するモデル設定値と、後日の公開 resume の設定取得時点は、TUI 起動時の設定の確定 [SPC-000068] に従う。
+- 両経路とも、再開時の作業種別と起動環境の保持 [SPC-000460] に従って、元の workload、file access mode、MCP tool の利用条件、保存 cwd とそこから導出した path context、および実際の `$CODEX_HOME` の場所を照合する。二段階で共用するモデル設定値と、後日の公開 resume の設定取得時点は、TUI 起動時の設定の確定 [SPC-000068] に従う。
+- `cmoc tui` の権限を保てない場合は、再開を拒否して新規起動の案内 [SPC-000462] を行う。
 
 ### [SPC-000078] 対話 resume の process
 
@@ -53,7 +54,7 @@ TUI process は対話型の Codex を起動し、端末の入出力を使用す�
 
 共用するモデル設定値と、process ごとに準備する資源を区別する。起動管理側は、初回 exec、自動移行先の TUI、後日の公開 resume で、各 process 用の argv override、MCP の接続・capability・診断 context、および通知設定を準備する。sandbox と承認設定 [SPC-000013] には、初回 exec では非対話、両方の TUI では対話の規則を適用する。終了済み process の資源は再使用せず、初回失敗・取消・TUI 起動失敗でも作成済み資源を回収する。
 
-- 両 workload で feedback の報告と収集 [SPC-000032] と依頼の引き渡し用 MCP [SPC-000033] を準備する。assist では同じ作業先の形式検証 MCP [SPC-000411] も毎回新しく接続する。
+- 両 workload で feedback の報告と収集 [SPC-000032]、依頼の引き渡し用 MCP [SPC-000033]、対話と同じ作業先を検証する decision の形式検証 MCP [SPC-000411] を毎回新しく準備する。
 - 通知の準備・終了処理は、通知の発火と Codex CLI の設定 [SPC-000530]、Windows 通知の送信処理 [SPC-000533] に従う。
 
 #### [SPC-000080] editor input handoff MCP の準備
@@ -88,6 +89,6 @@ TUI の call 記録には、Codex CLI の呼び出し記録 [SPC-000035] が定�
 - 対話 resume で保存された cwd と `$CODEX_HOME` の使用場所を使い、起動時の model provider・Model・Reasoning Effort・provider-local 設定の上書きを適用し、元の workload の規定を保てること。
 - 初回 exec で承認要求が生じたときの扱いと、CLI が会話再開時に適用する設定を確認する。非対話での例外 [SPC-000013] を使う場合も、保存された会話を通じてその上書きが自動移行先や後日の対話に残らないこと。
 - 自動移行と公開 resume で Codex CLI 自身が更新を案内する条件を確認し、cmoc の更新確認 [SPC-000653] と併用しても案内の重複や更新の選択待ちを避けられること。
-- 再開した process がその作業に提供する MCP（assist の形式検証を含む）の新しい設定と context を使用し、初回 exec を含む終了済み process の接続へ戻らないこと。失敗・取消時も含め、接続・capability・子 process を回収できること。
+- 再開した process がその作業に提供する MCP（両 workload の decision の形式検証を含む）の新しい設定と context を使用し、初回 exec を含む終了済み process の接続へ戻らないこと。失敗・取消時も含め、接続・capability・子 process を回収できること。
 
 通知専用処理との連携の検証項目は、通知の実装前に確認する外部契約 [SPC-000531] に従う。必要な契約を確認できない場合は未検証事項として残し、推測や Fake の挙動を確定済みの外部契約に置き換えない。

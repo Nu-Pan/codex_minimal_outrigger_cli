@@ -71,10 +71,13 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     parameter = build_tui_request(original_prompt)
 
     assert parameter.agent_call_kind == "build_tui_request"
-    assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
+    assert parameter.file_access_mode == FileAccessMode.TUI_WRITE
     assert parameter.structured_output_schema_path is None
     assert parameter.agent_call_cwd == root.resolve()
     assert parameter.enable_editor_input_handoff_mcp is True
+    assert parameter.enable_decision_validation_mcp is True
+    assert parameter.enable_feedback_reporting is True
+    assert parameter.enable_feedback_remediation_mcp is False
     complete_prompt = parameter.prompt
     assert_prompt_roots(complete_prompt, root, root)
     for heading in (
@@ -102,17 +105,13 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     task = objective["task"]
     scope = objective["scope"]
     assert '<cmoc_ref target="original_prompt"/>' in task
-    assert "その後の対話でユーザーが依頼した作業" in task
-    assert "人間が定めた要求とこのセッションの規定を守り" in objective["goal"]
-    assert "作業は入力と対話で依頼された範囲に限る" in scope
-    assert (
-        "reference integrity policy、spec policy、realization policy などの規定を根拠に範囲を広げてはいけない"
-        in scope
-    )
-    assert "spec だけの変更を依頼された場合は realization を変更しない" in scope
+    assert "その後の対話に沿って依頼に答える" in task
+    assert "対処の根拠、確認できた範囲と残る課題" in objective["goal"]
+    assert "共通の規定を理由に依頼の範囲を広げない" in scope
+    assert "ステージ済み・未ステージ・未追跡の変更を保つ" in scope
+    assert "退避・巻き戻し・ステージ・commit は行わない" in scope
     criteria = objective["completion criteria"]
-    assert "依頼に関係のない未コミットの変更が保たれ" in criteria
-    assert "実装への影響や残る確認事項" in criteria
+    assert "実装への影響と残る確認事項" in criteria
     assert "non-goals" not in objective
     fixed, dynamic = complete_prompt.split('<cmoc_block id="original_prompt">')
     assert "# realization policy" in fixed
@@ -290,5 +289,6 @@ def test_resume_builder_keeps_workload_without_initial_input(
         "enable_editor_input_handoff_mcp",
         "enable_decision_validation_mcp",
         "enable_feedback_reporting",
+        "enable_feedback_remediation_mcp",
     ):
         assert getattr(resumed, field) == getattr(fresh, field)

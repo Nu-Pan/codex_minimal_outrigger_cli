@@ -364,7 +364,7 @@ def test_tui_runs_editor_and_launches_codex_directly(
         events.append("tui")
         tui_calls.append((parameter, kwargs))
         assert kwargs["purpose"] == "tui codex"
-        assert parameter.file_access_mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE
+        assert parameter.file_access_mode == FileAccessMode.TUI_WRITE
         assert parameter.structured_output_schema_path is None
         assert parameter is builder_calls[1][1]
 
@@ -413,7 +413,7 @@ def test_tui_runs_editor_and_launches_codex_directly(
     assert not list((root / ".cmoc" / "gu" / "editor_input").glob("*_orig.md"))
     assert not list((root / ".cmoc" / "gu" / "log" / "editor_input").glob("*_cmpl.md"))
     complete_prompt = tui_calls[0][0].prompt
-    assert "# file access policy (spec_and_realization_write)" in complete_prompt
+    assert "# file access policy (tui_write)" in complete_prompt
     for heading in (
         "# cmoc basic instruction",
         "# reference policy",
@@ -499,7 +499,7 @@ def test_tui_saves_input_and_ignores_both_roots_from_linked_worktree(
     assert tui_kwargs["config"] is config
     assert tui_kwargs["purpose"] == ("decision assist" if is_assist else "tui codex")
     assert parameter.agent_call_cwd == root.resolve()
-    assert parameter.enable_decision_validation_mcp is is_assist
+    assert parameter.enable_decision_validation_mcp
     [saved_input] = (root / ".cmoc" / "gu" / "log" / "editor_input").glob("*_orig.md")
     assert opened_inputs == [saved_input]
     handoff_start.assert_called_once()

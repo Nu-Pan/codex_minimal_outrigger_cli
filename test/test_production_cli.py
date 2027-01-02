@@ -533,7 +533,11 @@ def _assert_real_codex_call(path: Path, *, tui: bool = False) -> dict[str, objec
     validation = override["mcp_servers"]["cmoc_decision_validation"]
     assert validation["enabled"] is (
         agent_call_kind
-        in {"build_decision_format_request", "build_decision_assist_request"}
+        in {
+            "build_decision_format_request",
+            "build_decision_assist_request",
+            "build_tui_request",
+        }
     )
     provider_id = call_config.model_provider
     assert override["model_provider"] == provider_id

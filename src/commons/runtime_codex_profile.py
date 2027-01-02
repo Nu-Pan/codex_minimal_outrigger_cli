@@ -793,6 +793,11 @@ def _mcp_python_path() -> str:
     return os.pathsep.join(map(str, sources))
 
 
+def _validation_record_path(directory: Path, agent_call_id: str) -> Path:
+    # 検証先の指定と、保存した起動引数の照合で同じ命名規則を使う。
+    return directory / f"{agent_call_id}_decision_validation.json"
+
+
 def reserve_validation_record(
     parameter: AgentCallParameter, directory: Path, agent_call_id: str
 ) -> Path | None:
@@ -800,7 +805,7 @@ def reserve_validation_record(
     # apply の同一 call 内の回復に限り同じ記録を使い、対話移行時には作り直す。
     if not parameter.enable_decision_validation_mcp:
         return None
-    record = directory / f"{agent_call_id}_decision_validation.json"
+    record = _validation_record_path(directory, agent_call_id)
     record.touch(exist_ok=False)
     return record
 
@@ -838,6 +843,59 @@ def _validation_mcp_override_args(
             }
         )
     return _config_override(f"mcp_servers.{VALIDATION_MCP_SERVER}", _toml_value(server))
+
+
+def _mcp_override_args(
+    parameter: AgentCallParameter, validation_record_path: Path | None
+) -> list[str]:
+    # 起動時と再開元の検査で同じ提供条件を使う。
+    return [
+        *_feedback_mcp_override_args(parameter.enable_feedback_reporting),
+        *_remediation_mcp_override_args(parameter),
+        *_validation_mcp_override_args(parameter, validation_record_path),
+        *_editor_input_handoff_mcp_override_args(
+            parameter.enable_editor_input_handoff_mcp
+        ),
+    ]
+
+
+def matches_tui_mcp_args(
+    parameter: AgentCallParameter, argv: object, directory: Path, agent_call_id: str
+) -> bool:
+    """記録した MCP の提供・利用条件と検証先を再開用の指定と照合する。"""
+
+    # ローカル環境の Python と import 元は権限に含めず、過去の接続を復元しない。
+    def permissions(args: list[str]) -> dict[str, object]:
+        # cmoc がサーバー単位で渡した TOML だけを検査する。
+        settings: dict[str, object] = {}
+        for flag, value in zip(args, args[1:]):
+            if flag not in ("--config", "-c") or not value.startswith("mcp_servers."):
+                continue
+            name, _, table = value.partition("=")
+            server = tomllib.loads(f"server = {table}")["server"]
+            if (
+                name in settings
+                or not isinstance(server, dict)
+                or not isinstance(server.get("enabled"), bool)
+                or not isinstance(server.get("required"), bool)
+            ):
+                raise ValueError("invalid MCP server override")
+            local = {"command", "env", "startup_timeout_sec", "tool_timeout_sec"}
+            settings[name] = {
+                key: item for key, item in server.items() if key not in local
+            }
+        return settings
+
+    # 検証記録先は過去の call ID に対応するものを期待する。
+    if not isinstance(argv, list) or not all(isinstance(arg, str) for arg in argv):
+        return False
+    expected = _mcp_override_args(
+        parameter, _validation_record_path(directory, agent_call_id)
+    )
+    try:
+        return permissions(argv) == permissions(expected)
+    except ValueError, RecursionError:
+        return False
 
 
 def codex_common_args() -> list[str]:
@@ -902,12 +960,7 @@ def build_codex_override_args(
         # 固定した session ID は通知専用処理へ渡し、TUI の状態監視に使わない。
         *_config_override("notify", _toml_value(notification_argv)),
         *_config_override("tui.notifications", "false"),
-        *_feedback_mcp_override_args(parameter.enable_feedback_reporting),
-        *_remediation_mcp_override_args(parameter),
-        *_validation_mcp_override_args(parameter, validation_record_path),
-        *_editor_input_handoff_mcp_override_args(
-            parameter.enable_editor_input_handoff_mcp
-        ),
+        *_mcp_override_args(parameter, validation_record_path),
     ]
     args.extend(_model_provider_override_args(call_config.model_provider, config))
     return args
@@ -985,6 +1038,10 @@ def codex_subprocess_env(codex_home: Path) -> dict[str, str]:
     return {**environment, "CODEX_HOME": value}
 
 
+class McpConfigurationError(CmocError):
+    """予約した MCP の提供条件を Codex 起動前に確認できなかった。"""
+
+
 def _verify_mcp_server(
     argv: list[str],
     *,
@@ -1038,7 +1095,7 @@ def _verify_mcp_server(
     except FileNotFoundError:
         raise
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise CmocError(
+        raise McpConfigurationError(
             f"{label} MCP の実効設定を確認できません。",
             [f"Codex CLI と{label} MCP の設定を確認してください。"],
             f"server: {server_name}",
@@ -1061,7 +1118,7 @@ def _verify_mcp_server(
             if name in expected
         )
     ):
-        raise CmocError(
+        raise McpConfigurationError(
             f"{label} MCP の実効設定が call 固定値と一致しません。",
             ["user/project の同名 MCP 設定を取り除いてから再実行してください。"],
             f"server: {server_name}",

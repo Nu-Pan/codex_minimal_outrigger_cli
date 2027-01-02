@@ -428,6 +428,7 @@ def test_file_access_policy_titles_and_bodies_match_modes(
             "decision, reference は依頼された範囲を越えて編集してはいけない",
             "realization は読み書き禁止",
         },
+        FileAccessMode.TUI_WRITE: set(),
         FileAccessMode.DECISION_WRITE: {"reference, spec, realization は読み書き禁止"},
         FileAccessMode.SPEC_WRITE: {
             "decision, reference は書き込み禁止",
@@ -444,9 +445,17 @@ def test_file_access_policy_titles_and_bodies_match_modes(
     assert set(denials) == set(FileAccessMode)
     for mode, expected in denials.items():
         result = _build_file_access_policy(mode, path_context)
+        allow = ("**許容**",) if mode == FileAccessMode.TUI_WRITE else ()
         rendered = _render_policy(
-            result, ("**必須**", "**禁止**", "**例外**", "**補足情報**")
+            result, ("**必須**", "**禁止**", *allow, "**例外**", "**補足情報**")
         )
+        if allow:
+            permitted = rendered.split("\n**許容**\n")[1].split("\n**例外**\n")[0]
+            assert "禁止事項を守り、依頼の範囲で" in permitted
+            assert (
+                "decision・reference・spec・realization の四区分すべてを読み書き"
+                in permitted
+            )
         assert result[1].title == f"file access policy ({mode.value})"
         assert (
             set(result[1].children[0].prohibit) & set.union(*denials.values())

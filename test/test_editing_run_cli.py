@@ -57,6 +57,7 @@ from reference.request_builder.common.quota_probe import PROBE_RESPONSE
 from reference.request_builder.decision.assist.build_request import (
     build_decision_assist_request,
 )
+from reference.request_builder.tui.build_request import build_tui_request
 
 import commons.runtime_cli as runtime_cli
 import commons.runtime_git as git_module
@@ -6371,8 +6372,9 @@ def test_apply_reports_verification_and_review_when_spec_sync_is_incomplete(
         assert quote in report_section(primary, "成果と残る課題")
 
 
+@pytest.mark.parametrize("builder", [build_decision_assist_request, build_tui_request])
 def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
-    ready_join_session, tmp_path, monkeypatch, nonpersistent_codex_ids
+    ready_join_session, tmp_path, monkeypatch, nonpersistent_codex_ids, builder
 ):
     """spec 単独の差分でも追従し、未完了の正規回答と次回の検証漏れを別々に扱う。"""
     root, _, state_path = ready_join_session
@@ -6384,7 +6386,7 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
     completed = '{"type":"turn.completed"}\n'
     reason = "一時領域への書き込みが拒否され、テストは未実施です。"
 
-    def validate_first_apply_and_assist(index, call):
+    def validate_first_apply_and_dialog(index, call):
         if index in (1, 4):
             assert (Path(call["cwd"]) == root) == (index == 4)
             assert call_decision_validation(call["argv"]) == {
@@ -6410,11 +6412,11 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
                 0,
                 '{"type":"thread.started","thread_id":"019efe07-4886-7423-b252-625febbe31eb"}\n'
                 + completed,
-                "assist で検証",
+                "対話で検証",
             ),
             (0, completed, "検証済みと申告"),
         ],
-        on_call=validate_first_apply_and_assist,
+        on_call=validate_first_apply_and_dialog,
     )
     first = runner.invoke(app, ["decision", "apply"], catch_exceptions=False)
     assert first.exit_code == 1, first.output
@@ -6434,9 +6436,9 @@ def test_spec_only_apply_uses_shared_base_and_never_reuses_another_validation(
     assert _state(state_path)["run"]["state"] == "error"
     abandon = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
     assert abandon.exit_code == 0, abandon.output
-    # 同じ内容でも、main の assist の合格は次の apply の検証を代替しない。
+    # 同じ内容でも、main での対話の合格は次の apply の検証を代替しない。
     run_codex_exec(
-        build_decision_assist_request("決定を検証してください"),
+        builder("決定を検証してください"),
         root=root,
         config=load_config(root),
     )
