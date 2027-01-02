@@ -211,9 +211,13 @@ feedback の処理モデル [SPC-000201] が定める条件で wave loop を自�
 
 normalization では、同一性判定 [SPC-000384] の schema と宣言済みの決定論的事後条件を満たした Structured Output だけを正式な checkpoint に使う。修正・再確認では、修正用 MCP の受付記録 [SPC-000646] から、issue 単位の確定条件 [SPC-000390] を満たした判定だけを正式な checkpoint に使う。最終回答や検査・受付だけの記録は判定の代わりにしない。
 
-issue remediation checkpoint は、少なくとも次の情報を hash で結び付ける。
+同一性判定と修正・再確認の builder の版を、feedback run の開始時に別々の hash で固定する。作業ごとの呼び出し [DEC-000022] に加え、作業先・呼び出し引数・プロンプトの組み立て・Markdown 表現 [DEC-000020] と、その作業で使う共通の文面 [DEC-000021] の定義元ファイルの内容を含める。修正・再確認には修正用 MCP の公開定義 [DEC-000023] も含める。
 
-- run、wave、issue identity、既存の案件 ID、論理 agent call とその成功を示す call log、builder、および検査した修正結果の schema [DEC-000022]
+各 checkpoint に対応する builder の hash を記録する。manifest に登録された checkpoint の検証時と、保存後の中断で欠けた参照の復元時には、同じ run の manifest に固定した判定種別ごとの hash と照合し、不一致ならエラーとする。復旧時に起動した cmoc の版が変わっていても、比較には保存済みの値を使う。
+
+issue remediation checkpoint は、これに加えて少なくとも次の情報を hash で結び付ける。
+
+- run、wave、issue identity、既存の案件 ID、論理 agent call とその成功を示す call log、および検査した修正結果の schema [DEC-000022]
 - 固定入力、受付済みの `validation_id` と対応する判定案の全文、および終端結果
 - 検査時の差分・判定根拠と、提出時・確定直前にそれらが変わっていないことを確認した記録 [SPC-000646]
 - 再確認の場合は、先行 checkpoint、再確認を必要とした根拠の変化、および旧結果と新結果の関係

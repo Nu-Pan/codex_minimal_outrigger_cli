@@ -30,6 +30,7 @@ import subprocess
 import threading
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from inspect import getfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn
@@ -50,7 +51,16 @@ from _request_builder_support import (
 from markdown_it import MarkdownIt
 from reference.mcp.feedback.remediation import RemediationTool, build_remediation_tools
 from reference.other.struct_doc import render_sd_node_as_markdown
+from reference.prompt_builder.complete_prompt import build_complete_prompt
+from reference.prompt_builder.policy.cmoc_basic import build_document_reading_policy
 from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
+from reference.prompt_builder.policy.file_access import build_file_access_policy
+from reference.prompt_builder.policy.fundamental import build_fundamental_policy
+from reference.prompt_builder.policy.realization import build_realization_policy
+from reference.prompt_builder.policy.reference import build_reference_integrity_policy
+from reference.prompt_builder.policy.request_review import build_request_review_policy
+from reference.prompt_builder.policy.routing import build_routing_policy
+from reference.prompt_builder.policy.spec import build_spec_policy
 from reference.request_builder.decision.apply.build_request import (
     build_decision_apply_realization_request,
 )
@@ -1355,18 +1365,9 @@ def test_feedback_remediation_schema_rejects_blank_explanations() -> None:
             record[field] = original
 
 
-def test_feedback_processing_versions_hash_canonical_builders() -> None:
-    """checkpoint version は prompt 構築 builder とその依存を識別する。"""
-    normalize_path = feedback_report_module._builder_source_path(
-        _build_canonical_normalize_parameter
-    )
-    verify_path = feedback_report_module._builder_source_path(
-        _build_canonical_remediate_parameter
-    )
-    renderer_path = feedback_report_module._builder_source_path(
-        feedback_report_module.render_sd_node_as_markdown
-    )
-
+def test_feedback_processing_versions_hash_canonical_builders(monkeypatch) -> None:
+    """定義元の内容だけが変わったとき、その定義を使う判定の版だけが変わる。"""
+    # 互換 import でも委任先の関数を直接使う。
     assert (
         build_feedback_issue_normalization_request
         is _build_canonical_normalize_parameter
@@ -1374,20 +1375,40 @@ def test_feedback_processing_versions_hash_canonical_builders() -> None:
     assert (
         build_feedback_issue_remediation_request is _build_canonical_remediate_parameter
     )
-    versions = feedback_report_module._processing_versions()
-    normalization_version = feedback_report_module._builder_version_hash(
-        normalize_path,
-        (renderer_path,),
-    )
-    assert versions["normalization_builder"] == normalization_version
-    verification_version = feedback_report_module._builder_version_hash(
-        verify_path,
-        (
-            renderer_path,
-            feedback_report_module._builder_source_path(build_remediation_tools),
-        ),
-    )
-    assert versions["remediation_builder"] == verification_version
+    # reference は変更せず、同じパスから読む内容を一つずつ差し替える。
+    original = feedback_report_module._processing_versions()
+    read_bytes = Path.read_bytes
+
+    def changed_source(path):
+        content = read_bytes(path)
+        return content + b"\n# changed\n" if path == changed else content
+
+    monkeypatch.setattr(Path, "read_bytes", changed_source)
+    normalize = {"normalization_builder"}
+    remediate = {"remediation_builder"}
+    both = normalize | remediate
+    for source, affected in (
+        (path_model_module.AgentCallPathContext, both),
+        (FileAccessMode, both),
+        (build_complete_prompt, both),
+        (render_sd_node_as_markdown, both),
+        (build_file_access_policy, both),
+        (build_fundamental_policy, both),
+        (build_routing_policy, both),
+        (build_document_reading_policy, both),
+        (_build_canonical_normalize_parameter, normalize),
+        (_build_canonical_remediate_parameter, remediate),
+        (build_feedback_criteria, remediate),
+        (build_reference_integrity_policy, remediate),
+        (build_spec_policy, remediate),
+        (build_realization_policy, remediate),
+        (build_remediation_tools, remediate),
+        (build_request_review_policy, set()),
+    ):
+        changed = Path(getfile(source))
+        current = feedback_report_module._processing_versions()
+        differences = {key for key, value in original.items() if current[key] != value}
+        assert differences == affected, changed
 
 
 def test_pending_observations_rejects_symlinked_root(

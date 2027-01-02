@@ -460,6 +460,7 @@ def report_cut_inputs(feedback_run):
     normalization = normalization_checkpoint_path(
         repo, h.manifest["report_cut_id"], observation_id
     )
+    versions = h.manifest["inputs"]["versions"]
     output = {"existing_issue_id": None}
     write_immutable_json(
         normalization,
@@ -469,8 +470,8 @@ def report_cut_inputs(feedback_run):
             "report_cut_id": h.manifest["report_cut_id"],
             "candidate_id": observation_id,
             "input_sha256": "0" * 64,
-            "builder_sha256": "1" * 64,
-            "schema_sha256": "2" * 64,
+            "builder_sha256": versions["normalization_builder"],
+            "schema_sha256": versions["normalization_schema"],
             "structured_output": output,
             "output_sha256": sha256_bytes(canonical_json_bytes(output)),
         },
@@ -649,6 +650,31 @@ def test_report_cut_manifest_cleanup_relaxes_only_input_existence(report_cut_inp
         validate(False)
 
 
+@pytest.mark.parametrize("kind", ["normalization", "remediation"])
+def test_checkpoint_requires_run_builder_even_during_recovery(report_cut_inputs, kind):
+    """ファイル自体の hash が正しくても、別の builder による判定は採用しない。"""
+    # 通常の読込では manifest に記録したファイルの hash も差し替えておく。
+    h, paths = report_cut_inputs
+    repo = h.context.repo
+    path = paths[kind]
+    checkpoint = read_json_object(path)
+    checkpoint["builder_sha256"] = "0" * 64
+    path.write_bytes(canonical_json_bytes(checkpoint))
+    entries = h.manifest["processing"][f"{kind}_checkpoints"]
+    entries[0].update(artifact_reference(repo, path))
+    with pytest.raises(CmocError, match="builder"):
+        _validate_report_cut_manifest(repo, h.manifest, h.path)
+
+    # checkpoint の保存直後に停止した場合も、未登録の判定を取り込まない。
+    entries.clear()
+    h.path.write_bytes(canonical_json_bytes(h.manifest))
+    with pytest.raises(CmocError, match="builder"):
+        load_report_cut(repo)
+    with pytest.raises(CmocError, match="builder"):
+        recover_report_cut_checkpoint_references(repo, h.manifest, h.path)
+    assert not entries
+
+
 def test_normalization_checkpoint_rejects_schema_invalid_output(tmp_path):
     """normalization checkpoint は output hash だけで正式結果にならない。"""
     output = {
@@ -672,6 +698,7 @@ def test_normalization_checkpoint_rejects_schema_invalid_output(tmp_path):
             checkpoint,
             tmp_path / "normalization.json",
             expected_kind="normalization",
+            run_versions={"normalization_builder": checkpoint["builder_sha256"]},
             expected_report_cut_id=checkpoint["report_cut_id"],
             expected_candidate_id=checkpoint["candidate_id"],
         )
@@ -692,6 +719,7 @@ def test_remediation_checkpoint_rejects_malformed_fields(feedback_run):
             value,
             path,
             expected_kind="remediation",
+            run_versions=loaded["inputs"]["versions"],
             expected_report_cut_id=checkpoint["report_cut_id"],
             expected_candidate_id=checkpoint["candidate_id"],
         )
@@ -1175,6 +1203,10 @@ def test_checkpoint_reference_recovery_keeps_rechecks(feedback_run, monkeypatch)
     with pytest.raises(OSError, match="reference update failed"):
         _run(h)
     monkeypatch.setattr(report, "_record_checkpoint", original)
+
+    # 復旧時に cmoc が更新されていても、保存済みの版が一致すれば取り込める。
+    installed = {**h.manifest["inputs"]["versions"], "remediation_builder": "0" * 64}
+    monkeypatch.setattr(report, "_processing_versions", lambda: installed)
     assert recover_report_cut_checkpoint_references(h.context.repo, h.manifest, h.path)
     loaded, _ = load_report_cut(h.context.repo)
     assert len(loaded["processing"]["remediation_checkpoints"]) == 2
