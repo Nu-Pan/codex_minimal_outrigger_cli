@@ -14,6 +14,7 @@ import reference.other.path_model as path_model_module
 from _handoff_support import handoff_body
 from _request_builder_support import (
     assert_assist_investigation,
+    assert_prompt_roots,
     assert_request_review_policy,
     objective_sections,
 )
@@ -75,8 +76,7 @@ def test_tui_launch_builder_uses_fixed_parameter_and_policies(
     assert parameter.agent_call_cwd == root.resolve()
     assert parameter.enable_editor_input_handoff_mcp is True
     complete_prompt = parameter.prompt
-    assert f"- {{{{repo-root}}}} = {root}" in complete_prompt
-    assert f"- {{{{work-root}}}} = {root}" in complete_prompt
+    assert_prompt_roots(complete_prompt, root, root)
     for heading in (
         "# cmoc basic instruction",
         "# reference policy",

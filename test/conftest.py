@@ -11,7 +11,7 @@ from functools import partial
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from _codex_support import assert_no_permission_overrides, setup_codex_home
@@ -317,10 +317,25 @@ def input_path(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def editor_popen(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """editor の起動と終了待ちを別々に制御し、他の subprocess は実行する。"""
+    process = MagicMock(spec=subprocess.Popen)
+    process.__enter__.return_value = process
+    process.wait.return_value = 0
+    popen = Mock(return_value=process)
+    monkeypatch.setattr(
+        prompt_editor_input_module, "subprocess", SimpleNamespace(Popen=popen)
+    )
+    return popen
+
+
+@pytest.fixture
 def handoff_start(monkeypatch: pytest.MonkeyPatch) -> Mock:
     """保存・editor 制御の検査では TCP lifecycle を専用の結合テストへ委ねる。"""
     # 実 target の登録・guide・無効化は test_editor_input_handoff.py に残す。
-    target = SimpleNamespace(target_id="eit_000000_2026-09-29_15-04", close=Mock())
+    target = SimpleNamespace(
+        target_id="eit_000000_2026-09-29_15-04", begin_editor_wait=Mock(), close=Mock()
+    )
     start = Mock(return_value=target)
     monkeypatch.setattr(prompt_editor_input_module, "start_editor_input_handoff", start)
     return start

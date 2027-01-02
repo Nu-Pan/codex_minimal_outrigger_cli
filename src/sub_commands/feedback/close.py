@@ -12,6 +12,8 @@ from cmoc_runtime import (
 )
 from commons.runtime_doctor import run_doctor_preprocess
 from commons.runtime_feedback_close_state import (
+    close_is_published,
+    close_recovery_action,
     close_work_path,
     complete_close,
     load_close_work,
@@ -65,7 +67,8 @@ def cmoc_feedback_close_impl(case_id: str | None, reason: str | None) -> None:
     if case_id is not None:
         argv.append(case_id)
     if reason is not None:
-        argv.extend(["--reason", reason])
+        # 診断用の引数だけを伏せ、固定入力と照合には受け取った原文を渡す。
+        argv.extend(["--reason", mask_feedback_text(reason)])
     run_cli_subcommand(
         _close_body,
         case_id,
@@ -78,6 +81,8 @@ def cmoc_feedback_close_impl(case_id: str | None, reason: str | None) -> None:
 
 def cmoc_feedback_close_parse_error_impl(arguments: list[str], detail: str) -> None:
     """CLI parser が拒否した close の入力も共通 invocation report に残す。"""
+    # 引数を分解できない場合も、診断用の記録には同じマスキングを適用する。
+    arguments = [mask_feedback_text(value) for value in arguments]
 
     # 解析で止まった場合も、入力検査の結果を共通の報告経路に渡す。
     def failed_input() -> None:
@@ -92,7 +97,7 @@ def cmoc_feedback_close_parse_error_impl(arguments: list[str], detail: str) -> N
             [
                 "案件 ID 1 つと非空の --reason を指定してください。--report は使用できません。"
             ],
-            detail,
+            mask_feedback_text(detail),
         )
 
     run_cli_subcommand(
@@ -132,48 +137,30 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
         close_input_validation="completed", close_preconditions="not_confirmed"
     )
     with feedback_writer_lock(repository):
-        fixed_update: dict[str, Any] | None = None
-        cleanup_completed = False
-        try:
-            state = validate_feedback_state(repository)
-            _record_cases(state)
-            _require_no_feedback_run(repository)
+        state = validate_feedback_state(repository)
+        _record_cases(state)
+        _require_no_feedback_run(repository)
+        work = load_close_work(repository)
+        if work is not None:
+            published = close_is_published(repository, work, state)
+            if work["case_id"] == case_id:
+                _record_close(repository, work)
+            # ログ用の伏せ字で比較すると、異なる人間の宣言を同一視してしまう。
+            if work["case_id"] != case_id or (
+                not published and work["reason"] != reason
+            ):
+                raise CmocError(
+                    "未完了の close と対象または理由が異なります。",
+                    [close_recovery_action(work["case_id"])],
+                    str(close_work_path(repository)),
+                )
             update_primary_report_fields(
-                next_operation="同じ案件 ID と保存済み理由で close を再実行してください。"
+                close_preconditions="completed",
+                close_previously_published=published,
+                close_recovery=True,
             )
-            work = load_close_work(repository)
-            if work is not None:
-                published = (
-                    state.current is not None
-                    and state.current["generation_id"]
-                    == work["generation"]["generation_id"]
-                )
-                if work["case_id"] == case_id:
-                    fixed_update = work
-                    _record_close(repository, work)
-                    update_primary_report_fields(
-                        close_previously_published=published, close_recovery=True
-                    )
-                if work["case_id"] != case_id or (
-                    not published and work["reason"] != mask_feedback_text(reason)
-                ):
-                    raise CmocError(
-                        "未完了の close と対象または理由が異なります。",
-                        [
-                            f"案件 {work['case_id']} と固定済み理由による close を再実行してください。"
-                        ],
-                        str(close_work_path(repository)),
-                    )
-                update_primary_report_fields(close_preconditions="completed")
-                path, state = complete_close(repository, work, state)
-                cleanup_completed = True
-                return _completed(
-                    state,
-                    path,
-                    "already_closed" if published else "closed",
-                    work,
-                    reason,
-                )
+            fixed = work
+        else:
             # 終了済み案件は確定履歴から照合し、再発の案件に読み替えない。
             prior: tuple[dict[str, Any], dict[str, Any]] | None = None
             for history in state.history:
@@ -247,30 +234,49 @@ def _close_body(case_id: str | None, reason: str | None) -> TerminalResult:
                 )
             update_primary_report_fields(close_preconditions="completed")
             fixed = _prepare_close(repository, state, target, reason)
-            fixed_update = fixed
+            published = False
             _record_close(repository, fixed)
-            write_immutable_json(close_work_path(repository), fixed)
+
+        # 初回と復旧で同じ確定点を使い、完了ログの失敗とは区別する。
+        try:
+            if work is None:
+                write_immutable_json(close_work_path(repository), fixed)
             path, state = complete_close(repository, fixed, state)
-            cleanup_completed = True
-            return _completed(state, path, "closed", fixed, reason)
-        except BaseException:
-            # 確定後の失敗でも最新状態を戻さず、invocation の不足と区別する。
-            try:
-                state = load_active_state(repository)
-                published = (
-                    fixed_update is not None
-                    and state.current is not None
-                    and state.current["generation_id"]
-                    == fixed_update["generation"]["generation_id"]
-                )
-                _record_cases(state)
-                update_primary_report_fields(
-                    publication_status="completed" if published else "not_completed",
-                    cleanup="completed" if cleanup_completed else "not_completed",
-                )
-            except CmocError, OSError, ValueError:
-                pass
+        except BaseException as exc:
+            _record_failed_close(repository, fixed, exc)
             raise
+        return _completed(
+            state, path, "already_closed" if published else "closed", fixed, reason
+        )
+
+
+def _record_failed_close(
+    repo: Path, record: dict[str, Any], error: BaseException
+) -> None:
+    # 再読に失敗した場合は、公開前の一覧や未公開の候補で補わない。
+    update_primary_report_fields(
+        current_generation=None,
+        remaining_cases=None,
+        latest_state_summary=None,
+        current_cases=None,
+        publication_status="unknown",
+        cleanup="not_completed",
+    )
+    try:
+        state = load_active_state(repo)
+        published = close_is_published(repo, record, state)
+        _record_cases(state)
+        update_primary_report_fields(
+            publication_status="completed" if published else "not_completed",
+        )
+        # 復旧可能な保存失敗だけに再開手順を示し、不整合時の対処は上書きしない。
+        if isinstance(error, OSError) and load_close_work(repo) == record:
+            update_primary_report_fields(
+                recovery_next_actions=(close_recovery_action(record["case_id"]),)
+            )
+    except CmocError, OSError, ValueError:
+        # 状態を照合できなくても元の障害を報告する。
+        pass
 
 
 def _require_no_feedback_run(repo: Path) -> None:
@@ -311,7 +317,6 @@ def _prepare_close(
     logger = current_subcommand_logger()
     assert logger is not None
     log_path = logger.path.relative_to(repo).as_posix()
-    reason = mask_feedback_text(reason)
     history_record = {
         "schema_version": 1,
         "generation_id": generation_id,
@@ -491,6 +496,13 @@ def _completed(
     input_reason: str,
 ) -> TerminalResult:
     # Writer 排他内で検証した状態を使い、完了表示のための読み直しを省く。
+    _record_cases(state)
+    update_primary_report_fields(
+        publication_execution_id=record["execution_id"],
+        publication_report=str(path),
+        publication_status="completed",
+        cleanup="completed",
+    )
     logger = current_subcommand_logger()
     if logger is not None:
         logger.event(
@@ -505,15 +517,6 @@ def _completed(
             current=state.current,
             cleanup="completed",
         )
-    _record_cases(state)
-    update_primary_report_fields(
-        publication_execution_id=record["execution_id"],
-        publication_report=str(path),
-        publication_status="completed",
-        next_operation=None,
-        cleanup="completed",
-        current_generation=state.current,
-    )
     return TerminalResult(
         result=result,
         details=(

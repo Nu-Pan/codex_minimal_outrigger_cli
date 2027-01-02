@@ -44,6 +44,7 @@ pytestmark = pytest.mark.usefixtures(
 def editor_input(
     monkeypatch: pytest.MonkeyPatch,
     handoff_start: Mock,
+    editor_popen: Mock,
 ) -> Callable[[str], list[Path]]:
     """CLI の editor 起動時に指定本文を書き、実際に渡された入力 path を記録する。"""
 
@@ -54,21 +55,19 @@ def editor_input(
     def supply_input(content: str) -> list[Path]:
         opened: list[Path] = []
 
-        def edit_input(argv: list[str]) -> SimpleNamespace:
+        def edit_input() -> int:
+            (argv,) = editor_popen.call_args.args
             path = Path(argv[-1])
             assert path.read_bytes() == b""
             handoff_start.return_value.close.assert_not_called()
             opened.append(path)
             path.write_text(content, encoding="utf-8")
-            return SimpleNamespace(returncode=0)
+            return 0
 
         monkeypatch.setattr(
             prompt_editor_input_module, "_select_editor", lambda: ["fake-editor"]
         )
-        # 他 module の subprocess.run は置換せず、実 Git・doctor の検証を保つ。
-        monkeypatch.setattr(
-            prompt_editor_input_module, "subprocess", SimpleNamespace(run=edit_input)
-        )
+        editor_popen.return_value.wait.side_effect = edit_input
         # 実行可能な外部 command は system tools に限定する。
         monkeypatch.setenv("PATH", "/usr/bin")
         return opened
@@ -90,6 +89,7 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
     cli_terminal_directory: Path,
     monkeypatch: pytest.MonkeyPatch,
     handoff_start: Mock,
+    editor_popen: Mock,
     command: list[str],
     raw_input: bytes,
     save_fails: bool,
@@ -125,18 +125,16 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
 
     # TCP・guide の cleanup は専用 test と editor 失敗 test が実経路で検証する。
     # ここでは target を閉じてから確定保存へ進む CLI の制御だけを観測する。
-    def edit_input(argv: list[str]) -> SimpleNamespace:
+    def edit_input() -> int:
+        (argv,) = editor_popen.call_args.args
         assert doctor_roots == [root]
         assert ignored_roots == [root]
         handoff_start.return_value.close.assert_not_called()
         Path(argv[-1]).write_bytes(raw_input)
-        return SimpleNamespace(returncode=0)
+        return 0
 
     # editor の起動・引数は専用 test が検証する。ここでは入力中断後の CLI 制御を扱う。
-    # module 内の境界だけを置換し、他の subprocess.run は実行する。
-    monkeypatch.setattr(
-        prompt_editor_input_module, "subprocess", SimpleNamespace(run=edit_input)
-    )
+    editor_popen.return_value.wait.side_effect = edit_input
     monkeypatch.setattr(
         prompt_editor_input_module, "_select_editor", lambda: ["fake-editor"]
     )
@@ -208,9 +206,11 @@ def test_editor_input_abort_preserves_input_and_finalizes_without_workload(
 
 
 @pytest.mark.parametrize("command", [["tui"], ["decision", "assist"]])
-@pytest.mark.parametrize("failure", ["input", "guide", "spawn", "exit", "cancel"])
+@pytest.mark.parametrize(
+    "failure", ["input", "guide", "spawn", "exit", "cancel", "moved_guide"]
+)
 def test_editor_failure_keeps_existing_input_and_closes_target(
-    cli_terminal_directory, monkeypatch, handoff_source, command, failure
+    cli_terminal_directory, monkeypatch, handoff_source, editor_popen, command, failure
 ):
     """同名ファイルと上書き済み本文を保ち、失敗後の送信と初回実行を防ぐ。"""
     root = cli_terminal_directory
@@ -221,6 +221,8 @@ def test_editor_failure_keeps_existing_input_and_closes_target(
     monkeypatch.setattr(tui_input, "ensure_prompt_editor_roots_ignored", lambda _: None)
     launch = Mock()
     monkeypatch.setattr(tui_input, "run_codex_tui", launch)
+    collect = Mock(wraps=tui_input.collect_prompt_editor_input)
+    monkeypatch.setattr(tui_input, "collect_prompt_editor_input", collect)
     monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(root))
     editor = prompt_editor_input_module
     monkeypatch.setattr(editor, "_select_editor", lambda: ["fake-editor"])
@@ -237,35 +239,62 @@ def test_editor_failure_keeps_existing_input_and_closes_target(
     )
     submissions = []
 
-    def edit(argv):
-        if failure == "spawn":
-            raise FileNotFoundError("fake-editor")
+    def fail_spawn(argv):
+        # 起動の成否がまだ分からない時点で、表示済み target へ実際に送信する。
+        target_id = displayed[0].removeprefix("editor input handoff target ID: ")
+        submissions.append(handoff_mcp._submit(handoff_input(target_id, "early")))
+        raise FileNotFoundError("fake-editor")
+
+    def wait():
         target_id = displayed[0].removeprefix("editor input handoff target ID: ")
         submissions.append(handoff_mcp._submit(handoff_input(target_id, "saved")))
         if failure == "cancel":
             raise KeyboardInterrupt
-        return SimpleNamespace(returncode=7)
+        if failure == "moved_guide":
+            # editor が正常終了しても、ガイドの後始末を確認できなければ確定しない。
+            guide.rename(root / "moved.md")
+            guide.write_bytes(b"unrelated file")
+            return 0
+        return 7
 
-    run = Mock(side_effect=edit)
-    monkeypatch.setattr(editor, "subprocess", SimpleNamespace(run=run))
+    if failure == "spawn":
+        editor_popen.side_effect = fail_spawn
+    editor_popen.return_value.wait.side_effect = wait
     result = runner.invoke(app, command, catch_exceptions=failure == "cancel")
     assert result.exit_code != 0
     if failure == "cancel":
         # Typer の版により、割り込みは終了コード 130 または Click の Abort になる。
         assert result.exit_code == 130 or isinstance(result.exception, click.Abort)
+    collect.assert_not_called()
     launch.assert_not_called()
     if failure in {"input", "guide"}:
-        run.assert_not_called()
+        editor_popen.assert_not_called()
         assert not displayed
         assert (body if failure == "input" else guide).read_bytes() == b"existing"
+        if failure == "guide":
+            assert "ガイド" in result.output
+            assert str(guide) in result.output
+            assert "local transport" not in result.output
         return
-    run.assert_called_once_with(["fake-editor", str(body)])
+    editor_popen.assert_called_once_with(["fake-editor", str(body)])
     target_id = displayed[0].removeprefix("editor input handoff target ID: ")
     assert handoff_mcp._submit(handoff_input(target_id, "late"))["status"] == "rejected"
-    assert not guide.exists()
+    if failure == "moved_guide":
+        assert guide.read_bytes() == b"unrelated file"
+        assert (root / "moved.md").is_file()
+        assert "ガイド" in result.output
+        assert "Traceback" not in result.output
+    else:
+        assert not guide.exists()
     if failure == "spawn":
+        editor_popen.return_value.wait.assert_not_called()
+        assert submissions[0]["status"] == "rejected"
         assert not body.read_bytes()
     else:
+        if failure == "cancel":
+            editor_popen.return_value.kill.assert_called_once_with()
+        elif failure == "exit":
+            editor_popen.return_value.kill.assert_not_called()
         assert submissions == [{"status": "accepted"}]
         assert body.read_text() == handoff_body("saved", handoff_source)
 

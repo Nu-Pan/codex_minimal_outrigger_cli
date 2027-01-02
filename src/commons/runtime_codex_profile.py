@@ -755,9 +755,9 @@ def _editor_input_handoff_mcp_override_args(enabled: bool) -> list[str]:
     # https://github.com/openai/codex/blob/be2951ea34f0d295ed0becf97079f92fa5f6950e/codex-rs/codex-mcp/src/tools.rs#L59-L97
     server: dict[str, JsonTomlValue] = {
         "command": sys.executable,
-        "args": ["-m", "commons.runtime_editor_input_handoff_mcp"],
-        # 共有 venv の editable install が別 checkout を指していても起動元と揃える。
-        "env": {"PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+        # 作業先の同名モジュールを優先せず、起動元の MCP と委任先を使う。
+        "args": ["-P", "-m", "commons.runtime_editor_input_handoff_mcp"],
+        "env": {"PYTHONPATH": _mcp_python_path()},
         "env_vars": [EDITOR_INPUT_REPOSITORY_ENV, EDITOR_INPUT_SOURCE_ENV],
         "enabled": enabled,
         # handoff の利用可否は TUI agent call 自体の成功条件を変更しない。

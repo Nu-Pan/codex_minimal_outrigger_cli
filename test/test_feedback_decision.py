@@ -1,8 +1,8 @@
 """feedback の判定根拠に依存設定を含め、機械生成物を除くことを検証する。"""
 
+import shutil
 from collections import Counter
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -74,10 +74,8 @@ def test_basis_captures_tracked_configuration_and_nested_inputs(tmp_path, monkey
         path.write_text("old\n")
     monkeypatch.setattr(
         decision,
-        "run_git",
-        lambda *_args: SimpleNamespace(
-            stdout="\0".join([*paths[:-1], *runtime_paths, "nested/"]) + "\0"
-        ),
+        "worktree_file_names",
+        lambda _root: [*paths[:-1], *runtime_paths, "nested/"],
     )
     monkeypatch.setattr(
         decision,
@@ -98,9 +96,7 @@ def test_basis_captures_tracked_configuration_and_nested_inputs(tmp_path, monkey
 def test_basis_uses_git_modes_across_atomic_write_and_checkout(tmp_path, monkeypatch):
     path = tmp_path / "source.py"
     path.write_text("pass\n")
-    monkeypatch.setattr(
-        decision, "run_git", lambda *_args: SimpleNamespace(stdout="source.py\0")
-    )
+    monkeypatch.setattr(decision, "worktree_file_names", lambda _root: ["source.py"])
     monkeypatch.setattr(
         decision, "enumerate_cmoc_basic_instruction_files", lambda _root: ([], [path])
     )
@@ -112,25 +108,25 @@ def test_basis_uses_git_modes_across_atomic_write_and_checkout(tmp_path, monkeyp
     assert decision.worktree_inputs(tmp_path) != before
 
 
-def test_basis_excludes_only_verified_nested_git_metadata(tmp_path, monkeypatch):
-    metadata = tmp_path / "nested" / ".git" / "config"
-    kept = tmp_path / "nested" / "fake" / ".git" / "kept.txt"
-    metadata.parent.mkdir(parents=True)
+def test_basis_excludes_only_verified_nested_git_metadata(
+    tmp_path, _empty_repository_seed, monkeypatch
+):
+    # 末尾に空白のあるリポジトリ内に、管理情報ではない .git も置く。
+    nested = shutil.copytree(_empty_repository_seed, tmp_path / "nested ")
+    metadata = nested / ".git" / "config"
+    assert metadata.is_file()
+    kept = nested / "fake" / ".git" / "kept.txt"
     kept.parent.mkdir(parents=True)
-    metadata.write_text("metadata\n")
     kept.write_text("kept\n")
 
-    def fake_run_git(args, cwd, *_args, **_kwargs):
-        if args[0] == "ls-files":
-            return SimpleNamespace(
-                stdout="nested/.git/config\0nested/fake/.git/kept.txt\0",
-                returncode=0,
-            )
-        if Path(cwd) == tmp_path / "nested":
-            return SimpleNamespace(stdout=f"{cwd}\n", returncode=0)
-        return SimpleNamespace(stdout="", returncode=1)
-
-    monkeypatch.setattr(decision, "run_git", fake_run_git)
+    # 外側の列挙に両方のパスが含まれた場合も、実際の Git 管理情報だけを除く。
+    metadata_name = metadata.relative_to(tmp_path).as_posix()
+    kept_name = kept.relative_to(tmp_path).as_posix()
+    monkeypatch.setattr(
+        decision,
+        "worktree_file_names",
+        lambda _root: [metadata_name, kept_name],
+    )
     monkeypatch.setattr(
         decision,
         "enumerate_cmoc_basic_instruction_files",
@@ -138,7 +134,7 @@ def test_basis_excludes_only_verified_nested_git_metadata(tmp_path, monkeypatch)
     )
 
     before = decision.worktree_inputs(tmp_path)
-    assert set(before) == {"nested/fake/.git/kept.txt"}
+    assert set(before) == {kept_name}
     kept.write_text("changed\n")
     after = decision.worktree_inputs(tmp_path)
     assert set(after) == set(before)
@@ -146,14 +142,14 @@ def test_basis_excludes_only_verified_nested_git_metadata(tmp_path, monkeypatch)
 
 
 def test_basis_ignores_deleted_tracked_nested_git_named_input(tmp_path, monkeypatch):
-    def fake_run_git(args, *_args, **_kwargs):
-        if args[0] == "ls-files":
-            return SimpleNamespace(
-                stdout="nested/fake/.git/deleted.txt\0", returncode=0
-            )
-        raise AssertionError("deleted paths must not trigger nested Git probing")
-
-    monkeypatch.setattr(decision, "run_git", fake_run_git)
+    # 削除済みのファイルを列挙しても、親のリポジトリ判定まで進まない。
+    probe = Mock()
+    monkeypatch.setattr(decision, "is_git_worktree_root", probe)
+    monkeypatch.setattr(
+        decision,
+        "worktree_file_names",
+        lambda _root: ["nested/fake/.git/deleted.txt"],
+    )
     monkeypatch.setattr(
         decision,
         "enumerate_cmoc_basic_instruction_files",
@@ -161,17 +157,14 @@ def test_basis_ignores_deleted_tracked_nested_git_named_input(tmp_path, monkeypa
     )
 
     assert decision.worktree_inputs(tmp_path) == {}
+    probe.assert_not_called()
 
 
 def test_basis_rejects_git_output_path_outside_worktree(tmp_path, monkeypatch):
     outside = tmp_path / "outside.txt"
     outside.write_text("must not be read\n")
     monkeypatch.setattr(
-        decision,
-        "run_git",
-        lambda *_args, **_kwargs: SimpleNamespace(
-            stdout="../outside.txt\0", returncode=0
-        ),
+        decision, "worktree_file_names", lambda _root: ["../outside.txt"]
     )
     monkeypatch.setattr(
         decision,
@@ -197,11 +190,7 @@ def test_basis_checks_shared_parents_once_without_reusing_file_contents(
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(name)
-    monkeypatch.setattr(
-        decision,
-        "run_git",
-        lambda *_args, **_kwargs: SimpleNamespace(stdout="\0".join(paths) + "\0"),
-    )
+    monkeypatch.setattr(decision, "worktree_file_names", lambda _root: paths)
     monkeypatch.setattr(
         decision, "enumerate_cmoc_basic_instruction_files", lambda _root: ([], [])
     )
@@ -241,11 +230,7 @@ def test_basis_rejects_symlinked_parent_without_reading_target(
     source = worktree / relative
     source.parent.mkdir(parents=True)
     source.write_text("source\n")
-    monkeypatch.setattr(
-        decision,
-        "run_git",
-        lambda *_args, **_kwargs: SimpleNamespace(stdout=f"{relative}\0"),
-    )
+    monkeypatch.setattr(decision, "worktree_file_names", lambda _root: [str(relative)])
     monkeypatch.setattr(
         decision, "enumerate_cmoc_basic_instruction_files", lambda _root: ([], [])
     )
@@ -270,11 +255,7 @@ def test_basis_normalizes_relative_worktree_path(tmp_path, monkeypatch):
     path.parent.mkdir()
     path.write_text("source\n")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        decision,
-        "run_git",
-        lambda *_args, **_kwargs: SimpleNamespace(stdout="source.py\0"),
-    )
+    monkeypatch.setattr(decision, "worktree_file_names", lambda _root: ["source.py"])
     monkeypatch.setattr(
         decision,
         "enumerate_cmoc_basic_instruction_files",

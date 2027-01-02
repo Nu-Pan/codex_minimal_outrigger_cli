@@ -46,8 +46,12 @@ from _git_support import (
     init_repo,
     run_git,
 )
-from _report_support import report_metadata, report_section
-from _request_builder_support import assert_join_call, configure_join
+from _report_support import report_metadata, report_section, report_text
+from _request_builder_support import (
+    assert_join_call,
+    assert_prompt_roots,
+    configure_join,
+)
 
 import cmoc_runtime
 import commons.runtime_cli as runtime_cli
@@ -63,6 +67,7 @@ from basic.acp import AgentCallParameter, FileAccessMode
 from cmoc_runtime import CmocError
 from commons.runtime_codex_profile import build_codex_override_args
 from commons.runtime_refactor import sync_refactor_state, write_refactor_state
+from commons.runtime_report_markdown import inline_code
 from commons.runtime_session_join import load_session_join_record, pending_session_join
 from config.cmoc_config import CmocConfig
 from main import app
@@ -1167,7 +1172,7 @@ def test_session_join_merges_conflict_and_incidental_changes(
     # marker が残る失敗時の準備取消は専用ケースで検査する。
     # {{work-root}}/spec/app_spec/merge_conflict_resolution.md
     repository = shutil.copytree(_session_home_repository_seed, tmp_path / "repo")
-    root = repository / ".cmoc" / "gu" / "worktree" / "linked"
+    root = repository / ".cmoc" / "gu" / "worktree" / "linked `tree`"
     run_git(repository, "worktree", "add", "-b", "linked-home", str(root), "HEAD")
     context_target = root / "spec" / "spec.md"
     mode_target = root / "spec" / "mode.md"
@@ -1176,7 +1181,7 @@ def test_session_join_merges_conflict_and_incidental_changes(
     newline_target = root / "src" / "line\nbreak.txt"
     newline_target.parent.mkdir()
     newline_target.write_text("base\n")
-    added = root / "src" / "added.py"
+    added = root / "src" / "added`file.py"
     modified = root / "src" / "modified.py"
     deleted = root / "src" / "deleted.py"
     renamed = root / "src" / "renamed.py"
@@ -1221,10 +1226,9 @@ def test_session_join_merges_conflict_and_incidental_changes(
         assert parameter.agent_call_cwd == root
         assert parameter.file_access_mode == FileAccessMode.JOIN_CONFLICT_RESOLUTION
         assert current_branch(root) == session_branch
-        assert f"- {{{{repo-root}}}} = {repository}" in parameter.prompt
-        assert f"- {{{{work-root}}}} = {root}" in parameter.prompt
-        assert "{{source_commit}}" in parameter.prompt
-        assert "{{target_commit}}" in parameter.prompt
+        definitions = assert_prompt_roots(parameter.prompt, repository, root)
+        assert "{{source_commit}}" in definitions
+        assert "{{target_commit}}" in definitions
         assert str(context_target) not in parameter.prompt
         assert str(newline_target) not in parameter.prompt
         override_args = build_codex_override_args(parameter, CmocConfig())
@@ -1288,7 +1292,15 @@ def test_session_join_merges_conflict_and_incidental_changes(
     rendered_report = detail_path(terminal_primary_report(result)).read_text(
         encoding="utf-8"
     )
-    assert f"- `{context_target}`" in rendered_report
+    # 初期 prompt の作業先と同じパスを、Markdown の区切りと混同せずに読める。
+    conflicts = report_section(rendered_report, "conflict 解消")
+    assert f"- {inline_code(str(context_target))}" in conflicts
+    paths = report_text(conflicts).splitlines()
+    assert str(context_target) in paths
+    assert json.dumps(str(newline_target), ensure_ascii=False) in paths
+    incidental = report_text(report_section(conflicts, "付随編集")).splitlines()
+    assert str(added) in incidental
+    assert str(renamed) in incidental and str(moved) in incidental
     assert "- conflict 解消用 agent call: `completed`" in rendered_report
     assert "- 機械検査後の merge 確定: `confirmed`" in rendered_report
     assert FakeCodexResult.output_text in rendered_report
@@ -1297,7 +1309,7 @@ def test_session_join_merges_conflict_and_incidental_changes(
         "spec/mode.md": "prefix\nresolved change\nsuffix\n",
         "src/line\nbreak.txt": "resolved change\n",
         "src/moved.py": "previous implementation\n",
-        "src/added.py": "related implementation\n",
+        "src/added`file.py": "related implementation\n",
         "src/modified.py": "related implementation\n",
     }
     # HEAD の内容を一括取得し、改行 path は NUL、各本文は byte 長で区切る。

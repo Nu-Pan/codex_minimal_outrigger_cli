@@ -30,6 +30,7 @@ import subprocess
 import threading
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from inspect import getfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn
@@ -42,6 +43,7 @@ from _codex_support import codex_override_config, script_codex_calls, setup_code
 from _git_support import SESSION_ID, current_branch, make_repo, run_git
 from _report_support import assert_report_layout, report_metadata, report_section
 from _request_builder_support import (
+    assert_prompt_roots,
     objective_sections,
     reference_schema_path,
     successful_answer,
@@ -49,7 +51,16 @@ from _request_builder_support import (
 from markdown_it import MarkdownIt
 from reference.mcp.feedback.remediation import RemediationTool, build_remediation_tools
 from reference.other.struct_doc import render_sd_node_as_markdown
+from reference.prompt_builder.complete_prompt import build_complete_prompt
+from reference.prompt_builder.policy.cmoc_basic import build_document_reading_policy
 from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
+from reference.prompt_builder.policy.file_access import build_file_access_policy
+from reference.prompt_builder.policy.fundamental import build_fundamental_policy
+from reference.prompt_builder.policy.realization import build_realization_policy
+from reference.prompt_builder.policy.reference import build_reference_integrity_policy
+from reference.prompt_builder.policy.request_review import build_request_review_policy
+from reference.prompt_builder.policy.routing import build_routing_policy
+from reference.prompt_builder.policy.spec import build_spec_policy
 from reference.request_builder.decision.apply.build_request import (
     build_decision_apply_realization_request,
 )
@@ -422,6 +433,13 @@ def test_reporter_exposes_only_canonical_submission_tool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """stdio MCP discovery と collector 転送を一つの agent-facing tool に限定する。"""
+    # 共通の読み込み処理が誤った schema を返しても検出できるよう、正本と直接照合する。
+    schema_path = (
+        Path(__file__).parents[1]
+        / "reference/src/reference/mcp/feedback/reporter_input.json"
+    )
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    assert reporter_input_schema() == schema
     listed = reporter_module._response(
         {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
     )
@@ -430,7 +448,7 @@ def test_reporter_exposes_only_canonical_submission_tool(
         {
             "name": "submit_observation",
             "description": "現在の workload では解消できない問題を、後続の自動修復または人間対応の候補として cmoc collector へ送信する。",
-            "inputSchema": reporter_input_schema(),
+            "inputSchema": schema,
             "annotations": {
                 "readOnlyHint": False,
                 "destructiveHint": False,
@@ -481,14 +499,25 @@ def test_reporter_exposes_only_canonical_submission_tool(
     assert len(sent) == 1
 
 
+def _published_observation(report, observation_id):
+    # 実行記録から該当する申告の JSON を取り出し、構文と内容を同時に確認する。
+    [publication] = [
+        node.content
+        for node in MarkdownIt().parse(report.split(observation_id, 1)[1])
+        if node.type == "fence" and node.info == "json"
+    ]
+    return json.loads(publication)
+
+
 @pytest.mark.parametrize(
-    "outcome", ["accepted", "suspected_secret", "collector_unavailable"]
+    "outcome",
+    ["accepted", "suspected_secret", "schema_invalid", "collector_unavailable"],
 )
 def test_feedback_credentials_and_evidence_across_reporter(
     tmp_path, monkeypatch, collector_directory, feedback_prompt_directory, outcome
 ):
     """Fake の起動から実 reporter・保存・実行記録まで、認証情報と申告を分離する。"""
-    # 同じ秘密情報を使い、伏せた後も根拠が残るかどうかだけを変える。
+    # 同じ秘密情報を使い、置換後の根拠の有無と文字数違反を検査する。
     root = collector_directory
     run = feedback_prompt_directory
     setup_codex_home(tmp_path, monkeypatch)
@@ -496,7 +525,13 @@ def test_feedback_credentials_and_evidence_across_reporter(
     logger = SubcommandLogger(root, "decision apply")
     secret = "ghp_123456789012345678901234"
     prefix = "" if outcome == "suspected_secret" else "operation failed (403) "
-    payload = _payload(kind="other", path=None, text=prefix + secret)
+    text = prefix + secret
+    if outcome == "schema_invalid":
+        # UTF-8 で 32 KiB 以内でも、違反値をそのまま返すと応答は 64 KiB を超える。
+        text += "😀" * 7500
+        assert len(json.dumps(text, ensure_ascii=True)) > 64 * 1024
+    payload = _payload(kind="other", path=None, text=text)
+    assert len(canonical_json_bytes(payload)) - 1 <= 32 * 1024
     replies = []
 
     def submit(_index, call):
@@ -531,7 +566,11 @@ def test_feedback_credentials_and_evidence_across_reporter(
                 check=True,
             )
         assert capability not in reply.stdout + reply.stderr
-        replies.append(json.loads(reply.stdout)["result"]["structuredContent"])
+        assert secret not in reply.stdout + reply.stderr
+        result = json.loads(reply.stdout)["result"]
+        assert not result["isError"]
+        assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+        replies.append(result["structuredContent"])
 
     # 申告本文は collector のマスキング前にも確認する。
     invocation, token = start_feedback_invocation(root, run, "decision apply", logger)
@@ -580,16 +619,15 @@ def test_feedback_credentials_and_evidence_across_reporter(
         assert read_json_object(path)["payload"] == expected
         assert capability not in path.read_text()
         assert secret not in path.read_text() + report
-        [publication] = [
-            node.content
-            for node in MarkdownIt().parse(report.split(path.stem, 1)[1])
-            if node.type == "fence" and node.info == "json"
-        ]
-        assert json.loads(publication) == expected
+        assert _published_observation(report, path.stem) == expected
     else:
         assert reply["status"] == "rejected" and reply["code"] == outcome
         assert observations == []
         assert secret not in report
+        if outcome == "schema_invalid":
+            assert reply["retryable"] is False
+            assert "/evidence/0/text" in reply["message"]
+            assert "maxLength" in reply["message"]
 
 
 def test_reporter_discovery_supports_editable_namespace_package(
@@ -1104,10 +1142,12 @@ def test_feedback_normalization_preserves_json_and_excludes_search_hint(
     assert "deduplication_hint" not in prompt
     assert "候補検索だけに使う文字列" not in prompt
 
-    # JSON 境界と入力保存の検査にも同じ構築結果を使い、prompt の再描画を省く。
+    # 同じ prompt から、比較用の JSON だけを末尾のパス定義と分けて検査する。
+    assert_prompt_roots(prompt, run.parent, run)
+    inputs, _ = prompt.rsplit("\n# place holder definition\n", 1)
     blocks = [
         json.loads(t.content)
-        for t in MarkdownIt().parse(prompt)
+        for t in MarkdownIt().parse(inputs)
         if t.type == "fence" and t.info == "json"
     ]
     assert blocks == [expected_observation, [candidate]]
@@ -1325,18 +1365,9 @@ def test_feedback_remediation_schema_rejects_blank_explanations() -> None:
             record[field] = original
 
 
-def test_feedback_processing_versions_hash_canonical_builders() -> None:
-    """checkpoint version は prompt 構築 builder とその依存を識別する。"""
-    normalize_path = feedback_report_module._builder_source_path(
-        _build_canonical_normalize_parameter
-    )
-    verify_path = feedback_report_module._builder_source_path(
-        _build_canonical_remediate_parameter
-    )
-    renderer_path = feedback_report_module._builder_source_path(
-        feedback_report_module.render_sd_node_as_markdown
-    )
-
+def test_feedback_processing_versions_hash_canonical_builders(monkeypatch) -> None:
+    """定義元の内容だけが変わったとき、その定義を使う判定の版だけが変わる。"""
+    # 互換 import でも委任先の関数を直接使う。
     assert (
         build_feedback_issue_normalization_request
         is _build_canonical_normalize_parameter
@@ -1344,20 +1375,40 @@ def test_feedback_processing_versions_hash_canonical_builders() -> None:
     assert (
         build_feedback_issue_remediation_request is _build_canonical_remediate_parameter
     )
-    versions = feedback_report_module._processing_versions()
-    normalization_version = feedback_report_module._builder_version_hash(
-        normalize_path,
-        (renderer_path,),
-    )
-    assert versions["normalization_builder"] == normalization_version
-    verification_version = feedback_report_module._builder_version_hash(
-        verify_path,
-        (
-            renderer_path,
-            feedback_report_module._builder_source_path(build_remediation_tools),
-        ),
-    )
-    assert versions["remediation_builder"] == verification_version
+    # reference は変更せず、同じパスから読む内容を一つずつ差し替える。
+    original = feedback_report_module._processing_versions()
+    read_bytes = Path.read_bytes
+
+    def changed_source(path):
+        content = read_bytes(path)
+        return content + b"\n# changed\n" if path == changed else content
+
+    monkeypatch.setattr(Path, "read_bytes", changed_source)
+    normalize = {"normalization_builder"}
+    remediate = {"remediation_builder"}
+    both = normalize | remediate
+    for source, affected in (
+        (path_model_module.AgentCallPathContext, both),
+        (FileAccessMode, both),
+        (build_complete_prompt, both),
+        (render_sd_node_as_markdown, both),
+        (build_file_access_policy, both),
+        (build_fundamental_policy, both),
+        (build_routing_policy, both),
+        (build_document_reading_policy, both),
+        (_build_canonical_normalize_parameter, normalize),
+        (_build_canonical_remediate_parameter, remediate),
+        (build_feedback_criteria, remediate),
+        (build_reference_integrity_policy, remediate),
+        (build_spec_policy, remediate),
+        (build_realization_policy, remediate),
+        (build_remediation_tools, remediate),
+        (build_request_review_policy, set()),
+    ):
+        changed = Path(getfile(source))
+        current = feedback_report_module._processing_versions()
+        differences = {key for key, value in original.items() if current[key] != value}
+        assert differences == affected, changed
 
 
 def test_pending_observations_rejects_symlinked_root(
@@ -2577,6 +2628,8 @@ def test_agent_store_rejects_outside_path_and_masks_secret(
             ),
         )
     assert masked_outside.value.code == "path_outside_repo"
+    assert "/evidence/0/path" in masked_outside.value.message
+    assert "abcdefghijklmnopqrstuvwxyz" not in masked_outside.value.message
 
     (root / "loop").symlink_to("loop")
     with pytest.raises(FeedbackRejected) as malformed:
@@ -3192,6 +3245,19 @@ def test_agent_store_rejects_non_directory_observation_parent(
     assert rejected.value.code == "context_invalid"
 
 
+@pytest.mark.parametrize("kind", ["file", "log"])
+def test_agent_payload_reports_missing_evidence_path(feedback_directory, kind):
+    """条件付きの必須項目が欠けた場合は、不足名と対象の位置を示す。"""
+    # 先頭の error には path を要求しない。
+    payload = _payload(kind="error", path=None)
+    payload["evidence"].append({"kind": kind, "text": "参照先がない"})
+    with pytest.raises(FeedbackRejected) as error:
+        validate_agent_payload(payload, feedback_directory)
+    assert error.value.code == "schema_invalid"
+    assert "/evidence/1" in error.value.message
+    assert "path" in error.value.message
+
+
 @pytest.mark.parametrize("redacted", [False, True], ids=["plain", "redacted"])
 @pytest.mark.parametrize("exceeds_limit", [False, True], ids=["at-limit", "over-limit"])
 def test_agent_payload_summary_limit_after_redaction(
@@ -3250,13 +3316,101 @@ def test_agent_payload_utf8_size_limit_after_redaction(
     assert canonical_json_bytes(payload) == original
 
 
-def test_agent_rejects_incomplete_key_outside_evidence(
+def test_agent_preserves_evidence_around_credentials_in_storage_and_report(
     feedback_directory, stored_feedback_context
 ):
-    """根拠が残っても、別の項目で秘密鍵の範囲が不明なら申告を保存しない。"""
-    # schema を満たす申告で、鍵の終端だけを欠落させる。
+    """引用符のエスケープ、ヘッダーの改行、JSON の区切りで根拠を失わない。"""
+    # 引用符の直前にあるバックスラッシュの奇数・偶数を区別する。
+    text = (
+        r'password="dummy\"hidden tail" failed (403) '
+        r"client_secret='dummy\'more\\'"
+        "\r\n"
+        "Authorization:\r\nHTTP/1.1 401 Unauthorized"
+    )
+    payload = _payload(kind="error", path=None, text=text)
+    payload["impact"] = "missing value for api_key="
+    result, path = store_agent_observation(
+        feedback_directory, stored_feedback_context, payload
+    )
+    expected = _payload(
+        kind="error",
+        path=None,
+        text=(
+            "[REDACTED:credential] failed (403) [REDACTED:credential]\r\n"
+            "[REDACTED:authorization]\r\nHTTP/1.1 401 Unauthorized"
+        ),
+    )
+    expected["impact"] = payload["impact"]
+    assert result["redaction_count"] == 3
+    saved = read_json_object(path)["payload"]
+    assert saved == expected
+
+    # JSON へ変換したときに加わる引用符は値の一部ではない。
+    event = {
+        "event": "feedback_observation_accepted",
+        "observation_id": result["observation_id"],
+        "payload": saved,
+    }
+    report = execution_record_markdown(None, saved_events=(event,))
+    assert _published_observation(report, path.stem) == expected
+
+
+def test_agent_masks_separate_keys_and_folded_authorization(feedback_directory):
+    """複数の鍵と折り返したヘッダーの間にある根拠だけを残す。"""
+    # 異なるラベルを含む正常な対は、それぞれ独立に置換する。
+    text = (
+        "-----BEGIN RSA PRIVATE KEY-----\ndummy\n-----END RSA PRIVATE KEY-----\n"
+        "Authorization: Basic\r\n\tdummy-token\r\nHTTP/1.1 403 Forbidden\n"
+        "-----BEGIN PRIVATE KEY-----\ndummy\n-----END PRIVATE KEY-----"
+    )
+    masked, _, count = validate_agent_payload(
+        _payload(kind="error", path=None, text=text), feedback_directory
+    )
+    assert count == 3
+    assert masked["evidence"][0]["text"] == (
+        "[REDACTED:private_key]\n[REDACTED:authorization]\r\n"
+        "HTTP/1.1 403 Forbidden\n[REDACTED:private_key]"
+    )
+
+
+def test_feedback_json_masks_unsafe_fields_without_losing_other_details():
+    """報告の表示では境界不明の値や置換後にキーが衝突する部分だけを伏せる。"""
+    # JSON の整形前に検査し、他の項目の改行と引用符をそのまま表示する。
+    details = {
+        "evidence": [
+            'password="dummy hidden tail',
+            {"api_key=dummy1": "one", "api_key=dummy2": "two"},
+            'Authorization: Bearer dummy\nerror "403"',
+        ],
+    }
+    assert json.loads(feedback_store_module.masked_feedback_json(details)) == {
+        "evidence": [
+            "[REDACTED:credential]",
+            "[REDACTED:secret]",
+            '[REDACTED:authorization]\nerror "403"',
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "impact",
+    [
+        "Authorization: -----BEGIN PRIVATE KEY-----\ndummy-material",
+        "-----BEGIN RSA PRIVATE KEY-----\n-----BEGIN PRIVATE KEY-----\n"
+        "-----END RSA PRIVATE KEY-----\ndummy-material",
+        'api_key="dummy hidden tail',
+        r"password = 'dummy\' hidden tail",
+        'access-token="dummy\nhidden tail"',
+        r"password='dummy'\''hidden tail'",
+    ],
+)
+def test_agent_rejects_unsafe_secret_outside_evidence(
+    feedback_directory, stored_feedback_context, impact
+):
+    """根拠が残っても、別の項目で秘密情報の範囲が不明なら申告を保存しない。"""
+    # schema を満たす申告で、境界を判定できない値を一つ混ぜる。
     payload = _payload()
-    payload["impact"] = "Authorization: -----BEGIN PRIVATE KEY-----\ndummy-material"
+    payload["impact"] = impact
     with pytest.raises(FeedbackRejected) as error:
         store_agent_observation(feedback_directory, stored_feedback_context, payload)
     assert error.value.code == "suspected_secret"
@@ -3267,10 +3421,12 @@ def test_agent_rejects_incomplete_key_outside_evidence(
     "text",
     [
         "Authorization:x",
+        "Authorization:\r\nBasic dummy-token",
         "[REDACTED:authorization]",
         " ",
         "Bearer dummy-value",
         "api_key=dummy",
+        r'password="dummy\"hidden tail"',
     ],
 )
 def test_agent_payload_requires_meaningful_evidence(
@@ -3289,6 +3445,8 @@ def test_agent_payload_requires_meaningful_evidence(
     [
         ("schema_version", 1, "/schema_version"),
         ("category", "oracle", "/category"),
+        ("evidence", None, "/evidence"),
+        ("evidence", [{"kind": [], "text": "不正な型"}], "/evidence/0/kind"),
         (
             "evidence",
             [{"kind": "oracle", "text": "仕様の問題", "path": "README.md"}],
@@ -3315,9 +3473,32 @@ def test_stored_invalid_reporter_schema_is_rejected_without_rewriting(
     with pytest.raises(CmocError, match="raw observation validation") as error:
         feedback_report_module._pending_observations(root)
     assert str(raw) in error.value.detail
-    assert error_path in error.value.detail
+    assert f"/payload{error_path}" in error.value.detail
     assert raw.read_bytes() == content
     assert load_active_state(root).current is None
+
+
+@pytest.mark.parametrize("defect", ["duplicate", "index", "state"])
+def test_raw_path_evidence_requires_one_valid_fingerprint(
+    feedback_directory, stored_feedback_context, defect
+):
+    """同じ根拠に異なる参照先がある場合も、型が不正な場合も検査エラーにする。"""
+    # 正常な保存結果から fingerprint だけを変え、申告側の違反と区別する。
+    _, raw = store_agent_observation(
+        feedback_directory, stored_feedback_context, _payload()
+    )
+    observation = read_json_object(raw)
+    fingerprints = observation["evidence_fingerprints"]
+    if defect == "duplicate":
+        other = str(feedback_directory / "other.md")
+        fingerprints.append({**fingerprints[0], "normalized_path": other})
+    elif defect == "index":
+        fingerprints[0]["evidence_index"] = []
+    else:
+        fingerprints[0]["state"] = {}
+
+    errors = validate_observation_envelope(observation)
+    assert any(error.startswith("/evidence_fingerprints") for error in errors)
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
@@ -4434,7 +4615,8 @@ def test_inconclusive_cases_link_to_original_verdicts(
         {"method": "受付照会", "status": "not_run", "summary": "接続先なし"}
     ]
     _install_codex_outputs(monkeypatch, *(outputs[key] for key in sorted(outputs)))
-    question = "どの設定値を使いますか？"
+    # 複数行の質問でも、質問と原文へのリンクが同じ案件の見出し内に残ること。
+    question = "どの設定値を使いますか？\n設定例の値は 1 秒から 8 秒までです。"
 
     def review(*_args, **_kwargs):
         # 質問を返すのは一件だけ。復旧では確認できた案件がなくても一覧を保つ。
@@ -4943,29 +5125,42 @@ def test_machine_threshold_excludes_expired_scope_in_boundary_bucket() -> None:
     assert aggregate is None
 
 
+@pytest.mark.parametrize("invalid", ["json", "evidence"])
 def test_invalid_raw_observation_blocks_publication(
-    feedback_publication_session: Path,
+    feedback_publication_session: Path, invalid: str
 ) -> None:
     """validation 不通過 raw を処理済みにせず、正常 report を publication しない。"""
+    # 保存時の receipt がない入力を作り、本文自体の検査と記録を確認する。
     root = feedback_publication_session
-    observation_id = "fbo_000099_2026-08-01_00-00"
-    raw_path = observation_path(root, observation_id, "2030-01-02T00:00:00Z")
-    raw_path.parent.mkdir(parents=True, exist_ok=True)
-    raw_content = "not-json\n"
-    raw_path.write_text(raw_content)
+    if invalid == "json":
+        observation_id = "fbo_000099_2026-08-01_00-00"
+        raw_path = observation_path(root, observation_id, "2030-01-02T00:00:00Z")
+        raw_path.parent.mkdir(parents=True, exist_ok=True)
+        raw_content = b"not-json\n"
+    else:
+        _, raw_path, _ = _store_agent_issue(root, SESSION_ID)
+        observation = read_json_object(raw_path)
+        observation["payload"]["evidence"] = None
+        raw_content = canonical_json_bytes(observation)
+        (feedback_root(root) / "intake.json").unlink()
+    raw_path.write_bytes(raw_content)
 
     result = runner.invoke(app, ["feedback", "report"])
 
     assert result.exit_code == 1
-    assert raw_path.read_text() == raw_content
+    assert raw_path.read_bytes() == raw_content
     assert str(raw_path) in result.output
     assert not (feedback_root(root) / "active" / "current.json").exists()
     assert not list((root / ".cmoc/gu/report/feedback").glob("*.md"))
     invocation_report = terminal_primary_report(result)
     assert invocation_report.parent.name == "invocation"
-    assert (
-        'terminal_classification: "error"' in detail_path(invocation_report).read_text()
-    )
+    detail = detail_path(invocation_report).read_text()
+    assert 'terminal_classification: "error"' in detail
+    log = root / ".cmoc/gu/log/sub_command" / f"{invocation_report.stem}.jsonl"
+    for record in (detail, log.read_text()):
+        assert str(raw_path) in record
+        if invalid == "evidence":
+            assert "/payload/evidence" in record and "array" in record
 
 
 def test_cleanup_corruption_is_a_required_recovery_failure(
@@ -5018,6 +5213,7 @@ def test_observed_worktree_and_permissions_survive_raw_cleanup(tmp_path):
     linked.mkdir()
     (repo / "README.md").write_text("main")
     (linked / "README.md").write_text("linked")
+    (repo / "unrelated.txt").write_text("only in main")
     log = repo / "execution.log"
     log.write_text("log")
     context = _context(repo, head_commit="a" * 40)
@@ -5054,6 +5250,10 @@ def test_observed_worktree_and_permissions_survive_raw_cleanup(tmp_path):
         payload["workload_limitation"] = (
             "相談のみ" if worktree == repo else "形式修正のみ"
         )
+        # error の任意の path は申告には残るが、file・log のように参照先を確定していない。
+        payload["evidence"].append(
+            {"kind": "error", "path": "unrelated.txt", "text": "実行失敗"}
+        )
         payload["evidence"].append(
             {"kind": "log", "path": str(log), "text": "共通の診断記録"}
         )
@@ -5077,6 +5277,10 @@ def test_observed_worktree_and_permissions_survive_raw_cleanup(tmp_path):
         assert {"README.md", "execution.log"} == {
             item["path"] for item in issue["reference_targets"]
         }
+        assert any(
+            item["kind"] == "error" and item["path"] == "unrelated.txt"
+            for item in issue["representative_evidence"]
+        )
         for item in issue["representative_evidence"]:
             assert item["workload"] == {
                 "subcommand": command,

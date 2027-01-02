@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 import reference.other.path_model as path_model_module
-from _request_builder_support import objective_sections
+from _request_builder_support import assert_prompt_roots, objective_sections
 from reference.other.struct_doc import (
     SDCodeBlock,
     SDHeader,
@@ -111,7 +111,7 @@ def customized_prompt_markdown(path_context: AgentCallPathContext) -> str:
         enable_feedback_reporting=True,
         static_sections=[SDHeader("caller static", "- static")],
         dynamic_sections=[SDHeader("caller dynamic", "- dynamic")],
-        additional_placeholders={"work-root": path_context.work_root},
+        additional_placeholders={"work-root": str(path_context.work_root)},
         include_request_review_policy=True,
         include_cmoc_basic_instruction=True,
         include_document_reading_policy=True,
@@ -356,21 +356,64 @@ def test_complete_prompt_merges_equal_root_definitions_and_rejects_conflicts(
     path_context: AgentCallPathContext,
     customized_prompt_markdown: str,
 ) -> None:
-    """root placeholder は同値なら統合し、異値なら prompt 構築を失敗させる。"""
-    context = path_context
+    """Path と文字列も文字列表現が同じ場合だけ一つの定義に統合する。"""
+    # 各規定の Path と、作業固有の文字列が同じ root を定義する。
+    assert customized_prompt_markdown.count("\n# place holder definition\n") == 1
+    assert_prompt_roots(
+        customized_prompt_markdown, path_context.repo_root, path_context.work_root
+    )
 
-    assert customized_prompt_markdown.count("- {{work-root}} =") == 1
+    # 同じ場所を指す文字列でも、Path に変換して表記の差を消してはいけない。
+    for value in (
+        path_context.work_root / "other-worktree",
+        f"{path_context.work_root}/.",
+    ):
+        with pytest.raises(ValueError, match="Conflicting placeholder definition"):
+            build_complete_prompt(
+                context="背景",
+                task="- task",
+                goal="確認結果",
+                file_access_mode=FileAccessMode.READONLY,
+                path_context=path_context,
+                additional_placeholders={"work-root": value},
+                enable_feedback_reporting=True,
+            )
 
-    with pytest.raises(ValueError, match="Conflicting placeholder definition"):
-        build_complete_prompt(
-            context="背景",
-            task="- task",
-            goal="確認結果",
-            file_access_mode=FileAccessMode.READONLY,
-            path_context=context,
-            additional_placeholders={"work-root": context.work_root / "other-worktree"},
-            enable_feedback_reporting=True,
-        )
+
+@pytest.mark.parametrize("filename", ["file.py", "file name.py"])
+def test_placeholder_format_and_duplicate_detection(
+    path_context: AgentCallPathContext,
+    monkeypatch: pytest.MonkeyPatch,
+    filename: str,
+) -> None:
+    """追加パスだけで表示形式が切り替わり、どちらでも定義の重複を検出する。"""
+    # 一時ディレクトリの名前に左右されないよう、表示用の両 root を固定する。
+    main = Path("/repo")
+    work = main / "linked"
+    roots: PlaceholderMap = {"repo-root": main, "work-root": work}
+    monkeypatch.setattr(
+        AgentCallPathContext, "root_placeholder_definitions", lambda _: roots.copy()
+    )
+    prompt = build_complete_prompt(
+        context="背景",
+        task="{{target-path}} を確認すること",
+        goal="確認結果",
+        file_access_mode=FileAccessMode.READONLY,
+        path_context=path_context,
+        additional_placeholders={"target-path": work / filename},
+    )
+    rendered = render_sd_node_as_markdown(*prompt)
+    definitions = assert_prompt_roots(rendered, main, work)
+    assert definitions["{{target-path}}"] == str(work / filename)
+
+    # 先頭の定義を二重にすると、JSON の後勝ちでも見逃してはいけない。
+    if filename == "file.py":
+        entry = "- {{repo-root}} = /repo\n"
+    else:
+        entry = '"{{repo-root}}": "/repo",'
+    assert rendered.count(entry) == 1
+    with pytest.raises(AssertionError, match="duplicate placeholder"):
+        assert_prompt_roots(rendered.replace(entry, entry * 2), main, work)
 
 
 def test_file_access_policy_titles_and_bodies_match_modes(
@@ -511,8 +554,7 @@ def test_complete_prompt_keeps_root_tokens_and_records_work_root_placeholder(
     assert (
         '"summary": "realization file and {{repo-root}} stay in code block"' in rendered
     )
-    assert f"- {{{{repo-root}}}} = {path_context.repo_root}" in rendered
-    assert f"- {{{{work-root}}}} = {path_context.work_root}" in rendered
+    assert_prompt_roots(rendered, path_context.repo_root, path_context.work_root)
 
 
 def test_build_realization_policy_renders_core_conformance_requirements(

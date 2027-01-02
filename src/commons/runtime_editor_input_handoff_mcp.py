@@ -164,7 +164,7 @@ def _call_target(payload: object, *, tool_name: str) -> dict[str, object]:
         # 送信元は tool input や受信先から推測せず、起動時の context だけを使う。
         try:
             source = editor_input_handoff_source_from_env()
-        except ValueError, TypeError:
+        except ValueError, TypeError, RecursionError:
             return _rejected(
                 "source_unavailable",
                 "editor input handoff source is unavailable",
@@ -360,16 +360,19 @@ def _response(request: object) -> dict[str, object] | None:
 
 def main() -> int:
     """newline-framed stdio MCP server loop を実行する。"""
+    # 解析できない行だけを拒否し、同じ process で後続の要求を受け付ける。
     for line in sys.stdin:
+        response: dict[str, object] | None
         try:
             request = json.loads(line)
-            response = _response(request)
-        except UnicodeError, json.JSONDecodeError:
+        except ValueError, RecursionError:
             response = {
                 "jsonrpc": "2.0",
                 "id": None,
                 "error": {"code": -32700, "message": "Parse error"},
             }
+        else:
+            response = _response(request)
         if response is not None:
             sys.stdout.write(
                 json.dumps(response, ensure_ascii=False, separators=(",", ":")) + "\n"

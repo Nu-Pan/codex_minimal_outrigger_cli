@@ -114,9 +114,12 @@ def _read_optional_output(path: Path) -> tuple[str, Any]:
         output_text = output_bytes.decode("utf-8", errors="replace")
         output_json = None
     else:
+        # 自由記述は整数変換の桁数制限などで JSON にできなくても本文を返す。
         try:
-            output_json = json.loads(output_text)
-        except RecursionError, json.JSONDecodeError:
+            output_json = json.loads(
+                output_text, parse_constant=reject_non_json_constant
+            )
+        except RecursionError, ValueError:
             output_json = None
     # Path.read_text() が行っていた改行変換を本文の返却でも保つ。
     return output_text.replace("\r\n", "\n").replace("\r", "\n"), output_json

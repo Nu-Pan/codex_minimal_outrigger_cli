@@ -306,19 +306,16 @@ def validate_observation_envelope(
         if not isinstance(payload, dict):
             errors.append("/payload: expected object")
         else:
-            errors.extend(reporter_input_validation_errors(payload))
-            if isinstance(fingerprints, list):
-                expected_indexes = {
+            errors.extend(reporter_input_validation_errors(payload, prefix="/payload"))
+            # 両側の型を確認してから、各 path evidence にちょうど一件ずつ対応するか
+            # 照合する。集合にすると同じ添字に異なる参照先があっても見落とす。
+            if not errors and isinstance(fingerprints, list):
+                expected_indexes = [
                     index
-                    for index, item in enumerate(payload.get("evidence", []))
-                    if isinstance(item, dict)
-                    and item.get("kind") in PATH_EVIDENCE_KINDS
-                }
-                actual_indexes = {
-                    item.get("evidence_index")
-                    for item in fingerprints
-                    if isinstance(item, dict)
-                }
+                    for index, item in enumerate(payload["evidence"])
+                    if item["kind"] in PATH_EVIDENCE_KINDS
+                ]
+                actual_indexes = sorted(item["evidence_index"] for item in fingerprints)
                 if actual_indexes != expected_indexes:
                     errors.append(
                         "/evidence_fingerprints: path evidence indexes do not match payload"
@@ -495,7 +492,7 @@ def _validate_evidence_fingerprint(value: object, index: int) -> list[str]:
     elif not Path(value["normalized_path"]).is_absolute():
         errors.append(f"{prefix}/normalized_path: expected absolute path")
     state = value.get("state")
-    if state not in {"hashed", "missing", "not_file", "unreadable"}:
+    if state not in ("hashed", "missing", "not_file", "unreadable"):
         errors.append(f"{prefix}/state: unsupported value")
     digest = value.get("sha256")
     if state == "hashed":
@@ -698,7 +695,9 @@ def feedback_writer_lock(repo: Path) -> Iterator[None]:
         except BlockingIOError as exc:
             raise CmocError(
                 "別の feedback writer が repository-local state を更新中です。",
-                ["実行中の `cmoc feedback report` が終了してから再実行してください。"],
+                [
+                    "このリポジトリの feedback 状態を更新中の処理が終了してから再実行してください。"
+                ],
                 str(lock_path),
             ) from exc
         try:
@@ -1941,27 +1940,22 @@ def _validate_report_cut_manifest(
     }:
         raise _corruption("report cut processing status が不正です。", path)
     checkpoint_contracts = (
+        ("normalization", "observation_id", is_observation_id),
         (
-            "normalization_checkpoints",
-            "observation_id",
-            report_cut_directory(repo, str(report_cut_id_value))
-            / "checkpoint"
-            / "normalization",
-            is_observation_id,
-        ),
-        (
-            "remediation_checkpoints",
+            "remediation",
             "candidate_id",
-            report_cut_directory(repo, str(report_cut_id_value))
-            / "checkpoint"
-            / "remediation",
             lambda value: (
                 isinstance(value, str)
                 and re.fullmatch(r"fbi_[a-z2-7]{26}", value) is not None
             ),
         ),
     )
-    for name, id_name, expected_root, identity_validator in checkpoint_contracts:
+    checkpoint_root = (
+        report_cut_directory(repo, str(report_cut_id_value)) / "checkpoint"
+    )
+    for kind, id_name, identity_validator in checkpoint_contracts:
+        name = f"{kind}_checkpoints"
+        expected_root = checkpoint_root / kind
         remediation_calls: set[str] = set()
         entries = processing.get(name)
         if not isinstance(entries, list):
@@ -1996,15 +1990,12 @@ def _validate_report_cut_manifest(
                 _validate_report_cut_checkpoint(
                     checkpoint,
                     checkpoint_path,
-                    expected_kind=(
-                        "normalization"
-                        if name == "normalization_checkpoints"
-                        else "remediation"
-                    ),
+                    expected_kind=kind,
+                    run_versions=versions,
                     expected_report_cut_id=str(report_cut_id_value),
                     expected_candidate_id=str(identifier),
                 )
-                if name == "remediation_checkpoints":
+                if kind == "remediation":
                     call_id = checkpoint["audit"]["agent_call_id"]
                     if call_id in remediation_calls:
                         raise _corruption(
@@ -2012,9 +2003,7 @@ def _validate_report_cut_manifest(
                         )
                     remediation_calls.add(call_id)
             identifiers.append(
-                str(item["path"])
-                if name == "remediation_checkpoints"
-                else str(identifier)
+                str(item["path"]) if kind == "remediation" else str(identifier)
             )
         if identifiers != sorted(identifiers) or len(identifiers) != len(
             set(identifiers)
@@ -2361,6 +2350,7 @@ def _validate_report_cut_checkpoint(
     path: Path,
     *,
     expected_kind: str,
+    run_versions: dict[str, str],
     expected_report_cut_id: str,
     expected_candidate_id: str,
 ) -> None:
@@ -2393,6 +2383,11 @@ def _validate_report_cut_checkpoint(
         or not isinstance(output, dict)
     ):
         raise _corruption("report cut checkpoint identity が不正です。", path)
+    # 復旧時も当該 run の開始時に固定した版を使い、現在のソースとは比較しない。
+    if checkpoint["builder_sha256"] != run_versions[f"{expected_kind}_builder"]:
+        raise _corruption(
+            "checkpoint の builder が run の固定入力と一致しません。", path
+        )
     if expected_kind == "remediation":
         from .runtime_feedback_run_state import validate_remediation_checkpoint
 
@@ -2916,6 +2911,7 @@ def _validate_report_cut_artifact_inventory(
                 checkpoint,
                 artifact,
                 expected_kind=kind,
+                run_versions=manifest["inputs"]["versions"],
                 expected_report_cut_id=report_cut_id_value,
                 expected_candidate_id=identity,
             )
@@ -3039,6 +3035,7 @@ def recover_report_cut_checkpoint_references(
                 checkpoint,
                 checkpoint_path_value,
                 expected_kind=kind,
+                run_versions=manifest["inputs"]["versions"],
                 expected_report_cut_id=report_cut_id_value,
                 expected_candidate_id=identity,
             )

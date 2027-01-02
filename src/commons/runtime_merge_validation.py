@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .runtime_document_ids import DocumentIds
 from .runtime_errors import CmocError
-from .runtime_git import file_role, run_git
+from .runtime_git import file_role, git_worktree_environment, run_git
 from .runtime_run_lifecycle import tree_changes
 
 type Entry = tuple[str, str]
@@ -112,6 +112,7 @@ def _read_blobs(root: Path, objects: set[str]) -> Iterator[tuple[str, bytes]]:
     result = subprocess.run(
         ["git", "cat-file", "--batch"],
         cwd=root,
+        env=git_worktree_environment(),
         input="".join(oid + "\n" for oid in ids).encode(),
         capture_output=True,
         check=True,
@@ -142,11 +143,19 @@ def check_merged_documents(
     for tree in trees:
         ids = DocumentIds()
         for name, (_, oid) in tree.items():
-            ids.add(
-                name,
-                documents[oid],
-                "decision" if name.startswith("decision/") else "spec",
-            )
+            # 検査自体の失敗は統合で生じた参照切れと分け、解析できなかった版を示す。
+            try:
+                ids.add(
+                    name,
+                    documents[oid],
+                    "decision" if name.startswith("decision/") else "spec",
+                )
+            except ValueError as exc:
+                raise CmocError(
+                    "統合対象の文書を検査できません。",
+                    [],
+                    f"{name}: {exc} (blob {oid})",
+                ) from exc
         inventories.append(ids)
     before = inventories[:2]
     merged = inventories[-1]

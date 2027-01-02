@@ -130,16 +130,25 @@ def _reporter_validator() -> Draft202012Validator:
     return Draft202012Validator(reporter_input_schema())
 
 
-def reporter_input_validation_errors(payload: object) -> list[str]:
-    """正本 reporter schema に対する違反を JSON pointer 付きで返す。"""
+def reporter_input_validation_errors(payload: object, *, prefix: str = "") -> list[str]:
+    """申告単体または保存 record 内での位置と、正本 schema の違反条件を返す。"""
+    # 受信時は最初の違反を返すため、入力のキー順によらず位置順に並べる。
     errors = sorted(
         _reporter_validator().iter_errors(payload),
         key=lambda item: tuple(str(part) for part in item.path),
     )
-    return [
-        f"/{'/'.join(str(part) for part in error.path)}: {error.message}"
-        for error in errors
-    ]
+    # 違反値や未知のキーを含む message は、未置換の秘密情報や応答サイズ超過の
+    # 原因になる。required の不足名を含め、条件は schema 側の情報だけで示す。
+    diagnostics = []
+    for error in errors:
+        path = prefix + "".join(f"/{part}" for part in error.path)
+        if error.validator == "required":
+            reason = error.message
+        else:
+            expected = json.dumps(error.validator_value, ensure_ascii=False)
+            reason = f"{error.validator}={expected}"
+        diagnostics.append(f"{path or '/'}: {reason}")
+    return diagnostics
 
 
 def feedback_root(repo: Path) -> Path:
@@ -436,25 +445,32 @@ def _store_observation(
 
 def mask_feedback_text(value: str) -> str:
     """report cut に保存する text へ raw observation と同じ secret masking を適用する。"""
-    # {{work-root}}/spec/app_spec/feedback_state.md
-    # 参照元の抜粋などで鍵の範囲を確定できない場合は本文を出さない。
-    result = mask_secrets(value)
-    return result[0] if result is not None else "[REDACTED:private_key]"
+    # 参照元の抜粋などで境界を確定できない場合も、伏せた結果だけを使う。
+    return mask_secrets(value)[0]
 
 
-def _mask_payload(value: Any) -> tuple[Any, int]:
+def masked_feedback_json(value: object, *, indent: int | None = None) -> str:
+    """報告用に各文字列を伏せてから JSON 化し、区切りやエスケープを保つ。"""
+    # 受理済みの記録は拒否できないため、境界不明の項目は全体を伏せて表示する。
+    masked, _ = _mask_payload(value, for_display=True)
+    return json.dumps(masked, ensure_ascii=False, indent=indent)
+
+
+def _mask_payload(value: Any, *, for_display: bool = False) -> tuple[Any, int]:
     """JSON object の key と value 内の文字列を再帰的に secret masking する。"""
     # 申告は一部でも安全に置換できない場合、保存前に全体を拒否する。
     if isinstance(value, str):
-        result = mask_secrets(value)
-        if result is None:
+        masked, count = mask_secrets(value)
+        if count is None:
+            if for_display:
+                return masked, 1
             raise FeedbackRejected("suspected_secret", "unsafe secret boundary")
-        return result
+        return masked, count
     if isinstance(value, list):
         masked_items: list[Any] = []
         total = 0
         for item in value:
-            masked, count = _mask_payload(item)
+            masked, count = _mask_payload(item, for_display=for_display)
             masked_items.append(masked)
             total += count
         return masked_items, total
@@ -462,13 +478,15 @@ def _mask_payload(value: Any) -> tuple[Any, int]:
         masked_object: dict[str, Any] = {}
         total = 0
         for key, item in value.items():
-            masked_key, key_count = _mask_payload(key)
+            masked_key, key_count = _mask_payload(key, for_display=for_display)
             if masked_key in masked_object:
+                if for_display:
+                    return "[REDACTED:secret]", 1
                 raise FeedbackRejected(
                     "suspected_secret",
                     "payload keys collide after secret redaction",
                 )
-            masked, count = _mask_payload(item)
+            masked, count = _mask_payload(item, for_display=for_display)
             masked_object[masked_key] = masked
             total += key_count + count
         return masked_object, total
@@ -485,7 +503,9 @@ def structured_output_subject(kind: str, command: object) -> tuple[str, str] | N
     return None
 
 
-def _normalized_evidence_path(repo: Path, work_root: Path, raw_path: str) -> Path:
+def _normalized_evidence_path(
+    repo: Path, work_root: Path, raw_path: str, index: int
+) -> Path:
     """相対パスの基準を観測元に固定し、両 root のいずれかに収まることを確認する。"""
     # 欠落だけを許容し、symlink の循環や権限不足で解決できない経路は拒否する。
     try:
@@ -494,11 +514,12 @@ def _normalized_evidence_path(repo: Path, work_root: Path, raw_path: str) -> Pat
         )
     except (OSError, ValueError) as exc:
         raise FeedbackRejected(
-            "path_outside_repo", "evidence path cannot be normalized"
+            "path_outside_repo", f"/evidence/{index}/path: cannot be normalized"
         ) from exc
+    # 置換前の path は拒否理由に含めず、対象の根拠を添字で示す。
     if not normalized.is_relative_to(repo) and not normalized.is_relative_to(work_root):
         raise FeedbackRejected(
-            "path_outside_repo", f"evidence path is outside repository: {raw_path}"
+            "path_outside_repo", f"/evidence/{index}/path: outside repository"
         )
     return normalized
 
@@ -570,13 +591,13 @@ def validate_agent_payload(
         if work_root is not None and work_root != repo:
             work_root = work_root.resolve()
     base = work_root or repo
-    for item in evidence:
+    for index, item in enumerate(evidence):
         if not isinstance(item, dict) or item.get("kind") not in PATH_EVIDENCE_KINDS:
             continue
         raw_path = item.get("path")
         if not isinstance(raw_path, str):
             raise FeedbackRejected("evidence_empty", "path evidence requires a path")
-        _normalized_evidence_path(repo, base, raw_path)
+        _normalized_evidence_path(repo, base, raw_path, index)
 
     # secret は schema 検査後に mask し、mask 後の payload を raw record に保存する。
     masked_value, redaction_count = _mask_payload(payload)
@@ -629,7 +650,7 @@ def validate_agent_payload(
         raw_path = item.get("path")
         if not isinstance(raw_path, str):
             raise FeedbackRejected("evidence_empty", "path evidence requires a path")
-        normalized = _normalized_evidence_path(repo, base, raw_path)
+        normalized = _normalized_evidence_path(repo, base, raw_path, index)
         if normalized not in fingerprints_by_path:
             fingerprints_by_path[normalized] = _fingerprint(normalized)
         fingerprints.append(

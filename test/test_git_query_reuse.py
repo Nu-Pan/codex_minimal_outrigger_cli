@@ -27,40 +27,42 @@ from commons.runtime_run_lifecycle import (
 def test_worktree_mutations_avoid_repeated_root_discovery(
     committed_repository, tmp_path, monkeypatch, anchor
 ):
-    """作成・削除ごとの root 探索を一度に保ち、linked 起点でも同じ管理先を使う。"""
+    """作成・削除の各段階で起点と実体を一度ずつ照合し、同じ管理先を使う。"""
     root = committed_repository
     repository = root
     if anchor == "linked":
         repository = tmp_path / "linked"
         run_git(root, "worktree", "add", "-b", "linked-query", str(repository), "HEAD")
     target = root / ".cmoc/gu/worktree" / SESSION_ID / RUN_ID
-    root_queries = 0
+    root_queries = Counter()
     prune_calls = 0
     original_run = git_module.subprocess.run
 
     def record_query(argv, *args, **kwargs):
-        nonlocal root_queries, prune_calls
+        nonlocal prune_calls
         if argv[0] == "git" and "--show-toplevel" in argv:
-            root_queries += 1
+            root_queries[kwargs["cwd"]] += 1
         if argv[:3] == ["git", "worktree", "prune"]:
             prune_calls += 1
         return original_run(argv, *args, **kwargs)
 
     monkeypatch.setattr(git_module.subprocess, "run", record_query)
     assert git_module.create_run_worktree(repository, RUN_BRANCH, target) == target
-    assert root_queries <= 1
+    assert root_queries == {repository: 1, target: 1}
     assert target.is_dir()
     assert run_git(target, "branch", "--show-current").stdout.strip() == RUN_BRANCH
 
-    root_queries = 0
+    root_queries.clear()
     assert git_module.remove_worktree(repository, target).returncode == 0
-    assert root_queries <= 1
+    assert root_queries == {repository: 1, target: 1}
     assert prune_calls == 0
     assert not target.exists()
     assert str(target) not in run_git(root, "worktree", "list", "--porcelain").stdout
 
 
-@pytest.mark.parametrize("state_after_failure", ["registered", "missing", "detached"])
+@pytest.mark.parametrize(
+    "state_after_failure", ["registered", "missing", "detached", "replaced"]
+)
 def test_remove_worktree_preserves_fallback_cleanup_and_rechecks_registration(
     committed_repository, monkeypatch, state_after_failure
 ):
@@ -72,25 +74,34 @@ def test_remove_worktree_preserves_fallback_cleanup_and_rechecks_registration(
     original_run = git_module.run_git
     prune_calls = 0
 
-    def fail_removal(args, git_cwd, check=True):
+    def fail_removal(args, git_cwd, check=True, **kwargs):
         nonlocal prune_calls
         if args[:2] == ["worktree", "remove"]:
             if state_after_failure == "detached":
                 run_git(target, "switch", "--detach")
             elif state_after_failure == "missing":
                 shutil.rmtree(target)
+            elif state_after_failure == "replaced":
+                # 一覧は同じ branch のまま、実体は別の worktree に差し替わる。
+                target.rename(root / "saved")
+                target.mkdir()
+                (target / "keep.txt").write_text("keep\n")
+                init_repo(target, initial_branch=RUN_BRANCH)
             return CommandResult(1, "", "simulated removal failure")
         if args[:2] == ["worktree", "prune"]:
             prune_calls += 1
-        return original_run(args, git_cwd, check=check)
+        return original_run(args, git_cwd, check=check, **kwargs)
 
     monkeypatch.setattr(git_module, "run_git", fail_removal)
-    if state_after_failure == "detached":
-        with pytest.raises(CmocError, match="cmoc 管理外の worktree"):
+    if state_after_failure in {"detached", "replaced"}:
+        with (
+            reuse_root_queries(),
+            pytest.raises(CmocError, match="cmoc 管理外の worktree"),
+        ):
             git_module.remove_worktree(root, target)
         assert prune_calls == 0
         assert (target / "keep.txt").read_text() == "keep\n"
-        assert (target / ".git").is_file()
+        assert (target / ".git").is_file() == (state_after_failure == "detached")
     else:
         result = git_module.remove_worktree(root, target)
         assert result.returncode == 1

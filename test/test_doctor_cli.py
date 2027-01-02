@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from multiprocessing.connection import Connection
 from pathlib import Path
 from types import SimpleNamespace
@@ -436,14 +437,14 @@ def test_doctor_preprocess_repairs_git_state(
     assert run_git(root, "ls-files", "--", ".cmoc/gt/config.json").stdout.strip() == (
         ".cmoc/gt/config.json"
     )
+    # 保存処理とは独立に、委任先から全項目の既定値と順序を照合する。
     config = json.loads(config_path.read_text())
-    assert config == config_to_dict(CmocConfig())
+    assert json.dumps(config) == json.dumps(asdict(CmocConfig()))
     assert "document_search" not in config
     assert not (root / ".cmoc/gu/document_search").exists()
     assert credential not in config_path.read_text()
     assert credential not in run_git(root, "show", "HEAD:.cmoc/gt/config.json").stdout
     assert "num_try_falv_recovery" not in config["codex"]
-    assert config["codex"]["model_providers"] == {"openai": {"settings": {}}}
     assert run_git(root, "ls-files", "--", ".cmoc/gu").stdout.strip() == ""
     assert (
         run_git(
@@ -1216,9 +1217,38 @@ def test_invalid_settings_are_not_repaired(managed_repository, with_legacy, inva
         assert path.read_text() == original
 
 
-@pytest.mark.parametrize("repair", [True, False], ids=["staged", "track"])
+@pytest.mark.parametrize("args", [["doctor"], ["session", "fork"]])
+def test_invalid_model_reports_only_the_problematic_setting(
+    managed_repository, monkeypatch, args
+):
+    """通常起動と明示 doctor の両方で修正箇所と許容条件を伝える。"""
+    # 他の設定値や無視する旧設定がエラー表示・詳細記録に紛れないことも確かめる。
+    root = managed_repository
+    monkeypatch.chdir(root)
+    path = doctor_module.config_path(root)
+    data = config_to_dict(CmocConfig())
+    data["document_search"] = "ignored-legacy-value"
+    calls = data["codex"]["agent_calls"]
+    calls["development_edit"]["model"] = "  "
+    calls["spec_edit"]["model"] = "unrelated-model"
+    original = json.dumps(data).encode()
+    path.write_bytes(original)
+
+    result = runner.invoke(app, args, catch_exceptions=False)
+
+    assert result.exit_code == 1, result.output
+    report = detail_path(terminal_primary_report(result)).read_text()
+    for text in (result.output, report):
+        assert str(path) in text
+        assert "codex.agent_calls.development_edit.model" in text
+        assert "空白" in text and "文字列" in text and "手動" in text
+        assert "unrelated-model" not in text and "ignored-legacy-value" not in text
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("case", ["staged", "track", "dotted-header"])
 def test_doctor_rejects_secret_before_saving_or_tracking(
-    committed_repository, monkeypatch, repair
+    committed_repository, monkeypatch, case
 ):
     """共有設定に秘密を検出したらファイルと index を保ち、修正箇所だけを示す。"""
     # ステージ済みの別の値と未追跡の入力の両方を確認する。
@@ -1226,18 +1256,22 @@ def test_doctor_rejects_secret_before_saving_or_tracking(
     path = doctor_module.config_path(root)
     path.parent.mkdir(parents=True)
     data = config_to_dict(CmocConfig())
-    if repair:
+    if case == "staged":
         path.write_text(json.dumps(data))
         run_git(root, "add", ".cmoc/gt/config.json")
-        secret = "dummy-unprefixed-credential"
-        field = "codex.model_providers.openai.settings.http_headers.Authorization"
-        data["codex"]["model_providers"]["openai"]["settings"] = {
-            "http_headers": {"Authorization": secret}
-        }
-    else:
+    if case == "track":
         secret = "ghp_123456789012345678901234"
         field = "codex.agent_calls.development_edit.model"
         data["codex"]["agent_calls"]["development_edit"]["model"] = secret
+    else:
+        # ドットを含む単一のキーも、環境変数名の指定と混同せず検出する。
+        key = "http_headers" if case == "staged" else "extra.env_http_headers"
+        suffix = ".http_headers" if case == "staged" else '["extra.env_http_headers"]'
+        secret = "dummy-unprefixed-credential"
+        field = f"codex.model_providers.openai.settings{suffix}.Authorization"
+        data["codex"]["model_providers"]["openai"]["settings"] = {
+            key: {"Authorization": secret}
+        }
     original = json.dumps(data).encode()
     path.write_bytes(original)
     staged = run_git(root, "ls-files", "--stage", "--", ".cmoc/gt/config.json").stdout
@@ -1271,7 +1305,7 @@ def test_missing_config_requires_explicit_doctor(initial_repository, monkeypatch
     assert str(path) in detail_path(terminal_primary_report(result)).read_text()
     assert not path.exists()
     run_doctor(root)
-    assert json.loads(path.read_text()) == config_to_dict(CmocConfig())
+    assert json.loads(path.read_text()) == asdict(CmocConfig())
 
 
 def test_doctor_generates_config_under_broad_cmoc_ignore(

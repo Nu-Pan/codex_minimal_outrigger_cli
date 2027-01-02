@@ -146,11 +146,12 @@ pytest とテスト配置の根拠は、テストの基本規則 [SPC-000635]、
   "python.testing.pytestEnabled": true,
   "python.testing.unittestEnabled": false,
   "python.testing.cwd": "${workspaceFolder}",
-  "python.testing.pytestArgs": ["test", "-ra", "-m", "not real_path_integration"]
+  "python.testing.pytestArgs": ["test", "-ra", "-m", "not real_path_integration"],
+  "python.envFile": "${workspaceFolder}/.vscode/python_testing.env"
 }
 ```
 
-既存の `.code-workspace` と `pyproject.toml` などの設定を確認して統合する。設定ファイルの配置や分割は固定しない。marker だけでは対象を分離できない場合の調整は、検査対象の選択 [SPC-000615] に従う。
+`codex_minimal_outrigger_cli.code-workspace` の `settings` とフォルダーの `.vscode/settings.json` を確認し、対象フォルダーで有効な設定と `pyproject.toml` の `[tool.pytest.ini_options]` を照合して統合する。設定ファイルの配置や分割は固定しない。marker だけでは対象を分離できない場合の調整は、検査対象の選択 [SPC-000615] に従う。
 
 環境変数の意味上の要件と適用範囲は、Python 開発モードと ResourceWarning の検査 [SPC-000617] を正本とする。同節の実行設定を、`python.envFile` で指定する環境変数ファイルから Python 拡張へ渡す。環境変数ファイルへの記述例は次のとおりとする。
 
@@ -159,14 +160,15 @@ PYTHONDEVMODE=1
 PYTHONWARNINGS=error::ResourceWarning
 ```
 
-環境変数ファイルの配置先は既存のファイルと設定に合わせて選ぶ。設定後にテストを再探索し、pytest を実行する Python process に両変数が適用されることを確認する。統合ターミナルだけで環境変数を設定したことを、この確認の代わりにしてはいけない。
+環境変数ファイルの配置先は既存のファイルと設定に合わせて選ぶ。設定後は通常テストの再探索と実行 [SPC-000621] で、pytest を実行する Python process に両変数が適用されることを確認する。統合ターミナルだけで環境変数を設定したことを、この確認の代わりにしてはいけない。
 
 ### [SPC-000621] 通常テストを探索して実行する
 
 1. テストと設定を保存し、テストタブの更新操作、または `Test: Refresh Tests` で再探索する。探索に失敗した場合は、表示されたエラーと Python の出力を確認する。
-2. 探索された個々の test の実行ボタンで個別実行し、ファイルの実行ボタンでそのファイル内の対象 test を実行する。
-3. テストタブの「すべて実行」で、探索された通常テストを全件実行する。
-4. 結果をテストタブで確認する。失敗した test は、結果とエディターの失敗表示から該当箇所とエラー内容を確認する。
+2. 設定の受入確認 [SPC-000623] では、完了ゲート [SPC-000625] の通常テスト用 pytest コマンドに `--collect-only -q` を加えて node ID を一覧し、実行前にテストタブの探索結果と照合する。対象が異なる場合は、pytest 連携設定 [SPC-000620] を見直して再探索する。
+3. 個々の test の実行ボタンで個別実行し、ファイルの実行ボタンでそのファイル内の対象 test を実行する。設定の確認には `test/test_pytest_environment.py` の各テストを使う。開発モードと `ResourceWarning` のエラー化が有効で、cwd と import 元 [SPC-000591] が現在の worktree を指すことを確認する。
+4. テストタブの「すべて実行」で、探索された通常テストを全件実行する。
+5. 結果をテストタブで確認する。失敗した test は、結果とエディターの失敗表示から該当箇所とエラー内容を確認する。
 
 ### [SPC-000622] 人間が実経路統合テストへ切り替える
 

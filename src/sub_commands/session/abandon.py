@@ -13,14 +13,15 @@ from cmoc_runtime import (
     require_clean_worktree,
     run_cli_subcommand,
     run_git,
-    session_fork_lock,
     start_subcommand_step,
     work_root,
     write_state,
 )
 from commons.runtime_paths import reuse_root_queries
 from commons.runtime_primary_report import update_primary_report_fields
+from commons.runtime_run import run_lifecycle_lock
 from commons.runtime_run_join import pending_run_actions
+from commons.runtime_run_join_state import restore_pending_join
 
 
 def cmoc_session_abandon_impl() -> None:
@@ -40,9 +41,8 @@ def _cmoc_session_abandon_body() -> TerminalResult:
     with reuse_root_queries():
         repo = repo_root()
         work = work_root()
-    # session join/fork と state の事前検証・branch cleanup が競合しないよう、
-    # session lifecycle 全体を同じ repository lock で直列化する。
-    with session_fork_lock(repo):
+    # 未完了の run の復元にも同じ排他を使い、branch の削除まで保持する。
+    with run_lifecycle_lock(repo):
         from commons.runtime_session_join import require_no_pending_session_join
 
         update_primary_report_fields(session_abandon_preconditions="not_confirmed")
@@ -55,8 +55,12 @@ def _cmoc_session_abandon_body() -> TerminalResult:
             session_state_after=None,
         )
         start_subcommand_step(2, "事前条件を確認", "validate preconditions")
+        # doctor 後に別の join が ready 初期化直後で停止している場合も復元する。
+        is_session = branch.startswith("cmoc/session/")
+        if is_session:
+            restore_pending_join(repo, branch)
         _session_id, path, state = load_state_for_branch(repo, branch)
-        if not branch.startswith("cmoc/session/"):
+        if not is_session:
             raise CmocError(
                 "session abandon は session branch 上で実行してください。", [], branch
             )

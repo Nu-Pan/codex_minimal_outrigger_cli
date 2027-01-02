@@ -26,6 +26,7 @@ from _cli_support import detail_path, runner, terminal_primary_report
 from _codex_support import (
     assert_no_permission_overrides,
     call_decision_validation,
+    codex_arg_value,
     script_codex_calls,
     setup_codex_home,
 )
@@ -46,6 +47,7 @@ from _report_support import (
 from _request_builder_support import (
     assert_join_call,
     assert_output_schema,
+    assert_prompt_roots,
     configure_join,
 )
 from reference.request_builder.common.primary_report_review import (
@@ -87,7 +89,7 @@ from commons.runtime_primary_report import (
     start_primary_report_context,
 )
 from commons.runtime_refactor import load_refactor_state, write_refactor_state
-from commons.runtime_report_markdown import ReportSummary
+from commons.runtime_report_markdown import ReportSummary, inline_code
 from commons.runtime_results import TerminalResult
 from commons.runtime_run import run_process_id_path
 from commons.runtime_run_lifecycle import (
@@ -99,6 +101,7 @@ from commons.runtime_run_lifecycle import (
     start_editing_run,
     worktree_change_paths,
 )
+from commons.runtime_session_join import SessionJoinRecord, pending_session_join
 from commons.runtime_state import (
     RunPart,
     SessionPart,
@@ -1150,6 +1153,22 @@ def test_run_abandon_prunes_missing_registered_run_worktree(
     assert run_git(root, "branch", "--list", context.run_branch).stdout == ""
 
 
+def test_moved_run_registration_is_not_an_absent_worktree(
+    ready_abandon_run: EditingRunContext, tmp_path: Path
+) -> None:
+    """Git に登録された移動先があるときは、旧配置の欠落を回収済みと扱わない。"""
+    # ディレクトリだけが消えた場合とは異なり、Git の登録も移動する。
+    context = ready_abandon_run
+    moved = tmp_path / "moved"
+    run_git(context.repo, "worktree", "move", str(context.run_worktree), str(moved))
+
+    result = runner.invoke(app, ["run", "abandon"], catch_exceptions=False)
+    assert result.exit_code == 1, result.output
+    assert "cmoc 管理外の worktree" in result.output
+    assert current_branch(moved) == context.run_branch
+    assert _state(context.state_path)["run"]["branch"] == context.run_branch
+
+
 @pytest.mark.parametrize("ready_abandon_run", ["running"], indirect=True)
 def test_run_abandon_requires_process_stop_confirmation(
     ready_abandon_run: EditingRunContext,
@@ -1649,7 +1668,7 @@ def test_refactor_fork_keeps_original_investigation_target_after_rename(
         assert f"- `{source}`" in unresolved and f"要確認 {source}" in unresolved
         assert f"- `{destination}`" not in unresolved
     assert 'completion_reason: "user_interruption"' in report
-    assert f"Codex call log: `{previous_call_log}`" in report
+    assert f"Codex call log: {inline_code(str(previous_call_log))}" in unresolved
 
 
 def test_refactor_state_refresh_rejects_unexpected_processing_unit_changes(
@@ -2307,6 +2326,100 @@ def test_start_run_rechecks_session_branch_under_lock(
     assert not list((root / ".cmoc" / "gu" / "worktree").glob("*/*"))
 
 
+@pytest.mark.parametrize(
+    "command",
+    [["decision", "apply"], ["session", "join"], ["session", "abandon"]],
+    ids=["start", "join", "abandon"],
+)
+def test_session_operations_recheck_run_cleanup_under_lock(
+    ready_join_session, monkeypatch, command
+):
+    """待機中に別 run が ready 初期化直後に停止したら、後処理を優先する。"""
+    root, branch, path = ready_join_session
+    lock = git_module.git_common_dir(root) / "cmoc-session-fork.lock"
+    flock = fcntl.flock
+    record = None
+
+    def stop_before_lock(fd, operation):
+        # 事前検査の後、実際の排他取得の直前に no-op join の未完了記録を残す。
+        nonlocal record
+        if operation == fcntl.LOCK_EX and lock.exists() and os.path.samefile(fd, lock):
+            assert record is None
+            context = _prepare_run(ready_join_session, kind="realization_refactor")
+            head = context.run_fork_commit
+            record = join_state_module.JoinRecord(
+                context,
+                original_source_head=head,
+                target_head=head,
+                prepared_head=head,
+                target_commit=head,
+                target_tree=merge_module.tree_id(root, head),
+                preparation_started=True,
+                import_started=True,
+                imported=True,
+                hook="none",
+                workload_post_join=True,
+            )
+            record.save()
+            state = SessionState.from_dict(_state(path))
+            state.run = RunPart()
+            write_state(path, state)
+        return flock(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", stop_before_lock)
+    monkeypatch.setattr(runtime_cli, "run_doctor_preprocess", Mock())
+    new_run_target = Mock(side_effect=AssertionError("new run started"))
+    monkeypatch.setattr(lifecycle_module, "new_run_target", new_run_target)
+    result = runner.invoke(app, command, catch_exceptions=False)
+
+    assert result.exit_code == 1, result.output
+    assert record is not None
+    new_run_target.assert_not_called()
+    assert current_branch(root) == branch
+    state = SessionState.from_dict(_state(path))
+    assert state.session.state == "active"
+    assert state.run == RunPart(
+        "error", "realization_refactor", RUN_BRANCH, record.context.run_fork_commit
+    )
+    assert record.context.run_worktree.is_dir()
+    assert join_state_module.load_join_record(root, SESSION_ID) == record
+    report = detail_path(terminal_primary_report(result)).read_text()
+    for text in (result.output, report_section(report, "次の操作")):
+        assert "cmoc run join" in text and "cmoc run abandon" not in text
+
+
+def test_start_run_rechecks_pending_session_join_under_lock(
+    ready_run_session, monkeypatch
+):
+    """session join が準備を記録して停止したら active・ready でも開始しない。"""
+    root, branch, path = ready_run_session
+    original_ready = lifecycle_module.require_ready_session
+    before = path.read_bytes()
+
+    def stop_after_ready_check():
+        ready = original_ready()
+        home = ready[4].session.session_home_branch
+        record = SessionJoinRecord(
+            merge_module.MergeContext(root, SESSION_ID, branch, root, home, root),
+            original_source_head=git_module.head_commit(root),
+            preparation_started=True,
+            pending_action="doctor",
+        )
+        record.save()
+        return ready
+
+    monkeypatch.setattr(
+        lifecycle_module, "require_ready_session", stop_after_ready_check
+    )
+    with pytest.raises(CmocError, match="session join の復旧") as error:
+        start_editing_run("decision_apply")
+
+    assert "cmoc session join" in " ".join(error.value.next_actions)
+    assert pending_session_join(root, root) is not None
+    assert path.read_bytes() == before
+    assert not list((root / ".cmoc" / "gu" / "worktree").glob("*/*"))
+
+
 @pytest.mark.parametrize("interrupted_before_tracking", [False, True])
 def test_refactor_start_error_does_not_recover_competing_run(
     refactor_after_preprocess: tuple[Path, str, Path],
@@ -2483,8 +2596,9 @@ def test_run_join_uses_post_doctor_head_only_for_integration(
     [target] = updates
     [call] = calls
     assert target and target != original
-    assert f"- {{{{target_commit}}}} = {target}" in call["prompt"]
-    assert f"- {{{{source_commit}}}} = {baseline}" in call["prompt"]
+    definitions = assert_prompt_roots(call["prompt"], root, source)
+    assert definitions["{{target_commit}}"] == target
+    assert definitions["{{source_commit}}"] == baseline
     metadata = report_metadata(detail_path(terminal_primary_report(result)).read_text())
     assert metadata["original_run_head"] == original
     assert metadata["join_diff_end"] == {"same_as": "original_run_head"}
@@ -2635,7 +2749,7 @@ def test_resolve_active_run_reuses_placement_queries_but_refreshes_state_and_wor
         assert active.state_before == state.run.state == expected_state
         # 時間閾値を使わず、同じ配置照会の process 起動と呼び出し間の持ち越しを検出する。
         assert queries and max(queries.values()) == 1
-        assert queries[(root, ("worktree", "list", "--porcelain"))] == 1
+        assert queries[(root, ("worktree", "list", "--porcelain", "-z"))] == 1
 
     for anchor in (root, context.run_worktree):
         inspect(anchor, "joinable")
@@ -3585,9 +3699,8 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
         run_branch = _state(state_path)["run"]["branch"]
         worktree = root / ".cmoc/gu/worktree" / Path(*run_branch.split("/")[2:])
         assert parameter.agent_call_cwd == worktree
-        assert f"- {{{{repo-root}}}} = {root}" in parameter.prompt
-        assert f"- {{{{work-root}}}} = {worktree}" in parameter.prompt
-        assert f"- {{{{target-path}}}} = {worktree / target}" in parameter.prompt
+        definitions = assert_prompt_roots(parameter.prompt, root, worktree)
+        assert definitions["{{target-path}}"] == str(worktree / target)
         reviewed.append(target)
         events.append("review")
         unresolved = target == "README.md"
@@ -3656,7 +3769,7 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
     assert "- count: 1" in report_text
     unresolved = report_section(report_text, "Latest unresolved reports")
     assert "人間の判断が必要" in unresolved and "変更不要" not in unresolved
-    assert f"Codex call log: `{call_log}`" in report_text
+    assert f"Codex call log: {inline_code(str(call_log))}" in unresolved
     assert "## Change summary\n\n- none\n" in report_text
     assert "成果物の変更はありません" in report.read_text()
     assert "## Refactor state" not in report_text
@@ -3748,10 +3861,12 @@ def test_start_run_prepares_work_directories_before_publishing_state(
     assert stored_run["kind"] == kind
     # 事前検査と lock 内で branch は再検査し、同じ配置の探索を重ねない。
     assert queries[(root, ("branch", "--show-current"))] == 2
-    root_queries = sum(
-        count for (_cwd, argv), count in queries.items() if "--show-toplevel" in argv
-    )
-    assert root_queries <= 2
+    # 新しい run 自身からの照合は、作成後に初めて可能になる。
+    root_queries = Counter()
+    for (git_cwd, argv), count in queries.items():
+        if "--show-toplevel" in argv:
+            root_queries[git_cwd] += count
+    assert root_queries == {root: 2, context.run_worktree: 1}
 
 
 @pytest.mark.usefixtures("nonpersistent_run_ids")
@@ -3793,6 +3908,43 @@ def test_start_run_directory_conflict_cleans_unpublished_resources(
         assert not run_process_id_path(
             root, session_branch.removeprefix("cmoc/session/")
         ).exists(), kind
+
+
+@pytest.mark.usefixtures("nonpersistent_run_ids")
+@pytest.mark.parametrize("conflict", ["occupied", "detached"])
+def test_start_run_preserves_unverified_target(
+    ready_run_session, monkeypatch, conflict
+):
+    """作成時に帰属を確認できない作業先には書き込まず、初期化や削除も行わない。"""
+    # ID 発行後に同じ配置を先に使われた場合と、作成直後の branch 変更を再現する。
+    root, _, state_path = ready_run_session
+    target = git_module.expected_run_worktree(root, RUN_BRANCH)
+    monkeypatch.setattr(lifecycle_module, "new_id", lambda *_: RUN_ID)
+    original_create = lifecycle_module.create_run_worktree
+    original_git = git_module.run_git
+
+    def occupy_then_create(*args, **kwargs):
+        run_git(root, "worktree", "add", "-b", RUN_BRANCH, str(target), "HEAD")
+        return original_create(*args, **kwargs)
+
+    def detach_after_add(args, *other, **kwargs):
+        result = original_git(args, *other, **kwargs)
+        if args[:2] == ["worktree", "add"]:
+            run_git(target, "switch", "--detach")
+        return result
+
+    if conflict == "occupied":
+        monkeypatch.setattr(lifecycle_module, "create_run_worktree", occupy_then_create)
+    else:
+        monkeypatch.setattr(git_module, "run_git", detach_after_add)
+
+    with pytest.raises(CmocError, match="worktree") as error:
+        start_editing_run("realization_refactor")
+    assert str(target) in error.value.detail
+    assert not (target / "decision").exists()
+    assert (target / ".git").is_file()
+    assert git_module.branch_exists(root, RUN_BRANCH)
+    assert _state(state_path)["run"]["state"] == "ready"
 
 
 @pytest.mark.usefixtures("nonpersistent_run_ids")
@@ -5261,7 +5413,8 @@ def test_refactor_counts_confirmed_units_and_rechecks_both_unresolved_targets(
     def edit(index, call):
         worktree = call["cwd"]
         target = targets[(index - 1) % len(targets)]
-        assert f"- {{{{target-path}}}} = {worktree / target}" in call["prompt"]
+        definitions = assert_prompt_roots(call["prompt"], root, worktree)
+        assert definitions["{{target-path}}"] == str(worktree / target)
         reviewed.append(target)
         if index == 1:
             (worktree / spec_path).write_text("# [SPC-000001] Confirmed\n")
@@ -5344,7 +5497,11 @@ def test_refactor_counts_confirmed_units_and_rechecks_both_unresolved_targets(
     latest = report_section(report, "Latest unresolved reports")
     assert "A は資料不足" not in latest and ".gitignore" not in latest
     assert "README.md" in latest and "B は人間の判断待ち" in latest
-    assert f"Codex call log: `{root}/" in latest
+    # README.md の最終確定は初巡の 2 回目。次巡で取り消した call と区別する。
+    output = Path(codex_arg_value(calls[1]["argv"], "--output-last-message"))
+    call_log = output.with_name(output.name.removesuffix("_output.json") + "_call.json")
+    assert call_log.is_relative_to(root) and call_log.is_file()
+    assert f"Codex call log: {inline_code(str(call_log))}" in latest
     finished = next(event for event in events if event["event"] == "command_finished")
     assert finished["completion_reason"] == "user_interruption"
     assert finished["changed_unit_count"] == finished["unresolved_target_count"] == 0
@@ -5979,7 +6136,16 @@ def test_apply_rejects_cross_role_edits_before_each_commit(
 
 
 @pytest.mark.parametrize(
-    "case", ["duplicate", "dangling", "existing", "conflict", "move", "unchanged_move"]
+    "case",
+    [
+        "duplicate",
+        "dangling",
+        "nesting",
+        "existing",
+        "conflict",
+        "move",
+        "unchanged_move",
+    ],
 )
 def test_join_validates_automatic_merges_and_human_owned_conflicts(
     join_after_preprocess, monkeypatch, case, tmp_path, nonpersistent_codex_ids
@@ -6003,14 +6169,28 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
         (root / "spec/right.md").write_text("# [SPC-000002] Right\n")
         expected = "duplicate [SPC-000002]"
     elif case == "dangling":
-        (worktree / "spec/new.md").write_text("# [SPC-000003] refers [DEC-000001]\n")
+        # 表題・引用・深いリストとその後の参照を、それぞれ原文の行で案内する。
+        (worktree / "spec/new.md").write_text(
+            "# [SPC-000003] refers [DEC-000001]\n> \u3000\n> 参照 [DEC-000001]\n\n"
+            + "- " * 10
+            + "参照 [DEC-000001]\n\n続き [DEC-000001]\n"
+        )
         (root / "decision/a.md").unlink()
         expected = "[SPC-000003] -> missing [DEC-000001]"
+    elif case == "nesting":
+        # 文書全体を検査できなければ、解消を依頼せず両側の成果を保つ。
+        (worktree / "spec/new.md").write_text(
+            "# [SPC-000003] Item\n\n" + "- " * 50 + "参照 [DEC-000001]\n"
+        )
+        (root / "decision/a.md").unlink()
     elif case == "existing":
         (worktree / "spec/old.md").unlink()
         (worktree / "spec/new.md").write_text(
             "# [SPC-000003] New [DEC-000007]\n`[DEC-000008]`\n"
+            "![コード例 `[SPC-000001]`](example.png)\n"
         )
+        # もう一方が例示した項目を削除しても、参照切れの解消依頼は不要。
+        (root / source_path).unlink()
         (root / "decision/extra.md").write_text("# [DEC-000003] unrelated\n")
     elif case == "conflict":
         (root / "decision/a.md").write_text("# [DEC-000001] human edit\n")
@@ -6031,8 +6211,9 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
     def repair(index, call):
         assert index == 1 and Path(call["cwd"]) == worktree
         prompt = call["prompt"]
-        assert f"- {{{{source_commit}}}} = {right}" in prompt
-        assert f"- {{{{target_commit}}}} = {left}" in prompt
+        definitions = assert_prompt_roots(prompt, root, worktree)
+        assert definitions["{{source_commit}}"] == right
+        assert definitions["{{target_commit}}"] == left
         assert "# file access policy (join_conflict_resolution)" in prompt
         if case == "conflict":
             assert "統合結果の検査で見つかった問題" not in prompt
@@ -6062,15 +6243,25 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
     )
     result = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert len(calls) == bool(expected), result.output
+    if case == "dangling":
+        for line in (1, 3, 5, 7):
+            assert f"spec/new.md:{line}: {expected}" in calls[0]["prompt"]
     report = detail_path(terminal_primary_report(result)).read_text()
     if expected:
         assert expected in report and response["report"] in report
-    if case != "dangling":
+    if case == "nesting":
+        blob = run_git(worktree, "rev-parse", f"{left}:spec/new.md").stdout.strip()
+        assert "spec/new.md: Markdown block nesting limit reached at line 3" in report
+        assert f"(blob {blob})" in report
+    if case not in {"dangling", "nesting"}:
         assert result.exit_code == 0, result.output
         assert _state(state_path)["run"]["state"] == "ready"
         if case == "duplicate":
             assert "[SPC-000004]" in (root / "spec/left.md").read_text()
             assert "[SPC-000002]" in (root / "spec/right.md").read_text()
+        elif case == "existing":
+            assert not (root / source_path).exists()
+            assert "`[SPC-000001]`" in (root / "spec/new.md").read_text()
         elif case == "move":
             assert (root / "reference/moved.md").read_text() == original
             assert (root / "spec/related.md").read_text() == "other side\n"

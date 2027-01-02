@@ -3,6 +3,7 @@ import os
 import subprocess
 import tomllib
 from collections.abc import Iterator
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -167,6 +168,13 @@ def stub_codex_overrides(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return override_args
 
 
+def codex_stdout_lines(stdout: bytes) -> Iterator[bytes]:
+    """初回 exec の callback に渡す行を、末尾の LF だけ除いて返す。"""
+    # CR や UTF-8 文字列内の行区切りで JSON を分断しない。
+    for line in BytesIO(stdout):
+        yield line.removesuffix(b"\n")
+
+
 def script_codex_calls(monkeypatch, responses, *, on_call=None, stderr=""):
     """CLI 応答を置換し、出力の bytes、回復・再開とログ保存は実処理する。"""
     import commons.runtime_codex_exec as exec_module
@@ -207,7 +215,7 @@ def script_codex_calls(monkeypatch, responses, *, on_call=None, stderr=""):
         if sink := kwargs.get("stderr"):
             sink.write(call_stderr)
         if callback := kwargs.get("stdout_line_callback"):
-            for line in stdout.splitlines(keepends=True):
+            for line in codex_stdout_lines(stdout):
                 callback(line)
         if output is not None:
             output_path = Path(codex_arg_value(argv, "--output-last-message"))

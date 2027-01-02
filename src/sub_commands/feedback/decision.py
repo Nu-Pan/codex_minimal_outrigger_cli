@@ -10,29 +10,31 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from cmoc_runtime import run_git
 from commons.runtime_feedback_run_state import read_run_artifact
 from commons.runtime_feedback_store import canonical_json_bytes, sha256_bytes
-from commons.runtime_git import enumerate_cmoc_basic_instruction_files
+from commons.runtime_git import (
+    enumerate_cmoc_basic_instruction_files,
+    is_git_worktree_root,
+    worktree_file_names,
+)
 from commons.runtime_paths import refactor_state_path
 
 
 def worktree_inputs(worktree: Path) -> dict[str, str]:
     """本文と依存設定の内容・mode を、機械生成物を除いて固定する。"""
+    # 依存設定などの候補も含め、Git の相対パスをそのまま取得する。
     worktree = worktree.absolute()
     refactor_state = refactor_state_path(worktree).relative_to(worktree)
-    names = run_git(
-        ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], worktree
-    ).stdout.split("\0")
+    names = set(worktree_file_names(worktree))
     # nested repository 内の realization も、共通の owning-repository 分類に従う。
     inventory = enumerate_cmoc_basic_instruction_files(worktree)
-    names.extend(
+    names.update(
         path.relative_to(worktree).as_posix() for files in inventory for path in files
     )
     files = {}
     checked_parents: set[Path] = set()
     git_metadata_repositories: dict[Path, bool] = {}
-    for name in sorted(set(names) - {""}):
+    for name in sorted(names):
         relative = Path(name)
         parts = relative.parts
         if not parts or relative.is_absolute() or ".." in parts:
@@ -86,17 +88,7 @@ def _is_git_metadata_path(
         if owner == worktree:
             return True
         if owner not in repository_cache:
-            result = run_git(
-                ["rev-parse", "--path-format=absolute", "--show-toplevel"],
-                owner,
-                check=False,
-            )
-            reported = result.stdout.strip()
-            repository_cache[owner] = (
-                getattr(result, "returncode", 1) == 0
-                and bool(reported)
-                and Path(reported).resolve() == owner.resolve()
-            )
+            repository_cache[owner] = is_git_worktree_root(owner)
         if repository_cache[owner]:
             return True
     return False

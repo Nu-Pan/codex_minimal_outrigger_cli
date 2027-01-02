@@ -25,7 +25,18 @@ from typing import Any
 
 from jsonschema.exceptions import SchemaError
 from reference.mcp.feedback.remediation import build_remediation_tools
+from reference.other.path_model import AgentCallPathContext
 from reference.other.struct_doc import render_sd_node_as_markdown
+from reference.prompt_builder.complete_prompt import build_complete_prompt
+from reference.prompt_builder.policy.cmoc_basic import build_cmoc_basic_policy
+from reference.prompt_builder.policy.feedback_reporting import build_feedback_criteria
+from reference.prompt_builder.policy.file_access import build_file_access_policy
+from reference.prompt_builder.policy.fundamental import build_fundamental_policy
+from reference.prompt_builder.policy.realization import build_realization_policy
+from reference.prompt_builder.policy.reference import build_reference_policy
+from reference.prompt_builder.policy.routing import build_routing_policy
+from reference.prompt_builder.policy.spec import build_spec_policy
+from reference.request_builder.basic import FileAccessMode
 
 from acp.builder.feedback.normalize_issue import (
     build_feedback_issue_normalization_request,
@@ -527,23 +538,42 @@ def _capture_repository_reference(
 
 def _processing_versions() -> _JsonObject:
     """builder、schema、および deterministic processing rule の content hash を返す。"""
+    # 同一性判定と修正に共通する定義元は一度だけ読み、両方の版に反映する。
+    shared_prompt = _combined_file_hash(
+        [
+            _builder_source_path(AgentCallPathContext),
+            _builder_source_path(FileAccessMode),
+            _builder_source_path(build_complete_prompt),
+            _builder_source_path(render_sd_node_as_markdown),
+            _builder_source_path(build_file_access_policy),
+            _builder_source_path(build_fundamental_policy),
+            _builder_source_path(build_routing_policy),
+            _builder_source_path(build_cmoc_basic_policy),
+        ]
+    )
+
+    # 観測時の判定基準、編集用の規定と修正用 MCP は修正・再確認だけが使う。
     normalize_builder = _builder_source_path(build_feedback_issue_normalization_request)
     verify_builder = _builder_source_path(build_feedback_issue_remediation_request)
-    # 動的 code fence を構築する canonical renderer も checkpoint version に含める。
-    prompt_renderer = _builder_source_path(render_sd_node_as_markdown)
     normalize_schema = normalize_builder.with_suffix(".json")
     verify_schema = verify_builder.with_suffix(".json")
     module_path = Path(__file__)
     state_path = module_path.parents[2] / "commons" / "runtime_feedback_state.py"
     return {
-        "normalization_builder": _builder_version_hash(
-            normalize_builder,
-            (prompt_renderer,),
+        "normalization_builder": _combined_file_hash(
+            [normalize_builder], shared_hash=shared_prompt
         ),
         "normalization_schema": sha256_bytes(normalize_schema.read_bytes()),
-        "remediation_builder": _builder_version_hash(
-            verify_builder,
-            (prompt_renderer, _builder_source_path(build_remediation_tools)),
+        "remediation_builder": _combined_file_hash(
+            [
+                verify_builder,
+                _builder_source_path(build_feedback_criteria),
+                _builder_source_path(build_reference_policy),
+                _builder_source_path(build_spec_policy),
+                _builder_source_path(build_realization_policy),
+                _builder_source_path(build_remediation_tools),
+            ],
+            shared_hash=shared_prompt,
         ),
         "remediation_schema": sha256_bytes(verify_schema.read_bytes()),
         "deterministic_processing": _combined_file_hash(
@@ -569,20 +599,10 @@ def _builder_source_path(builder: Callable[..., object]) -> Path:
     return Path(source)
 
 
-def _builder_version_hash(
-    source: Path,
-    dependency_sources: tuple[Path, ...] = (),
-) -> str:
-    """builder と prompt 構築依存の変更を checkpoint version へ反映する。"""
-    sources = {source, *dependency_sources}
-    if len(sources) == 1:
-        return sha256_bytes(source.read_bytes())
-    return _combined_file_hash(list(sources))
-
-
-def _combined_file_hash(paths: list[Path]) -> str:
+def _combined_file_hash(paths: list[Path], *, shared_hash: str = "") -> str:
     """path と content の canonical 順序から処理実装 version を返す。"""
-    digest = hashlib.sha256()
+    # 共通部分があればその hash に続けて、処理固有のファイルを固定順で加える。
+    digest = hashlib.sha256(shared_hash.encode("ascii"))
     for path in sorted(paths, key=lambda item: str(item)):
         digest.update(str(path).encode("utf-8"))
         digest.update(b"\0")
@@ -963,10 +983,11 @@ def _observation_reference_targets(
         for index, evidence in enumerate(payload["evidence"]):
             if not isinstance(evidence, dict):
                 continue
-            evidence_path = evidence.get("path")
-            if not isinstance(evidence_path, str):
+            # 観測時に参照先を確定した根拠だけを再取得する。申告の任意の path を
+            # 直接使うと、作業先で確認していない main のファイルまで参照先になる。
+            path = fingerprints.get(index)
+            if path is None:
                 continue
-            path = fingerprints.get(index, evidence_path)
             context = observation.get("context")
             if isinstance(context, dict):
                 path = _observed_relative_path(context, path)

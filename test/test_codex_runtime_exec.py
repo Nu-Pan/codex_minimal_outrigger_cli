@@ -8,6 +8,7 @@ from _codex_support import (
     assert_no_permission_overrides,
     codex_override_config,
     codex_parameter,
+    codex_stdout_lines,
     setup_codex_home,
 )
 from _command_support import write_python_executable
@@ -21,6 +22,17 @@ from commons.runtime_errors import CmocError
 from config.cmoc_config import CmocConfig
 
 
+def test_fake_stdout_callback_uses_lf_and_keeps_unterminated_bytes():
+    # 実 process と同じく LF だけを消費し、空行と末尾の未終端行も渡す。
+    line = "a\rあ\u2028b".encode()
+    assert list(codex_stdout_lines(line + b"\r\n\n\xff")) == [
+        line + b"\r",
+        b"",
+        b"\xff",
+    ]
+    assert list(codex_stdout_lines(b"last\n")) == [b"last"]
+
+
 def test_schema_less_output_preserves_text_and_optional_json(tmp_path):
     """省略可能な出力の境界値と本文・JSON の一貫性を CLI 起動なしで検証する。"""
     # 出力 file 以外の前提は共通なので、同じ通常 file の内容だけを差し替える。
@@ -29,6 +41,7 @@ def test_schema_less_output_preserves_text_and_optional_json(tmp_path):
         (b"", "", None),
         (b" \r\n\r", " \n\n", None),
         (b"done\n", "done\n", None),
+        (b'{"value":NaN}', '{"value":NaN}', None),
         (
             '{"text": "日本語\ufffd"}\r\n'.encode("utf-8"),
             '{"text": "日本語\ufffd"}\n',

@@ -499,6 +499,38 @@ def test_inventory_accepts_linked_worktree_git_file(
     assert realization_files == {"README.md"}
 
 
+@pytest.mark.parametrize(
+    "name", ["topic ", "topic\r", "topic\n", os.fsdecode(b"topic-\xff")]
+)
+def test_decision_inventory_preserves_nested_worktree_name(
+    cli_repository: Path, _empty_repository_seed: Path, name: str
+) -> None:
+    """末尾の空白や非 UTF-8 名でも、入れ子の Git 管理情報と決定文書を区別する。"""
+    # 外側だけが無視する決定と、内側が無視する下書きを同じ場所に置く。
+    root = cli_repository
+    (root / ".gitignore").write_text("accepted.md\n")
+    nested = shutil.copytree(_empty_repository_seed, root / "decision" / name)
+    (nested / ".gitignore").write_text("draft.md\n")
+    accepted = nested / "accepted.md"
+    draft = nested / "draft.md"
+    accepted.write_text("# [DEC-900000] 採用案\n")
+    draft.write_text("下書き\n")
+
+    # 全件列挙と差分の分類で同じ所有元を使い、管理情報を realization に含めない。
+    inventory = enumerate_cmoc_basic_instruction_files(root)
+    assert inventory.decision == [accepted]
+    assert set(inventory.realization) == {root / ".gitignore", nested / ".gitignore"}
+    assert classified_file_paths(root, [accepted, draft], {"decision"}) == {accepted}
+
+    # 補正前の保存対象でも、外側の Git が返すディレクトリ名と内側の文書名を保つ。
+    snapshot = dict(runtime_git.capture_worktree_snapshot(root).entries)
+    assert snapshot[nested.relative_to(root).as_posix()].kind == "directory"
+    assert (
+        snapshot[accepted.relative_to(root).as_posix()].content == accepted.read_bytes()
+    )
+    assert draft.relative_to(root).as_posix() not in snapshot
+
+
 def test_inventory_and_classifier_use_owning_repository_ignore_sources(
     tmp_path: Path,
     cli_repository: Path,

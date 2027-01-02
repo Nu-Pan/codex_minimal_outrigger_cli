@@ -3,6 +3,8 @@
 import json
 import os
 import re
+import selectors
+import signal
 import subprocess
 import sys
 import threading
@@ -65,6 +67,34 @@ def _write_notice(message: str) -> None:
     )
 
 
+def _read_lookup_output(process: subprocess.Popen[bytes], deadline: float) -> bytes:
+    # stdout の EOF と起動元の終了はどちらが先でもよい。停止対象の間は回収しない。
+    assert process.stdout is not None
+    output = bytearray()
+    with selectors.PollSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        pidfd = os.pidfd_open(process.pid)
+        try:
+            selector.register(pidfd, selectors.EVENT_READ)
+            while selector.get_map():
+                remaining = deadline - monotonic()
+                if remaining <= 0 or not (ready := selector.select(remaining)):
+                    raise TimeoutError
+                for key, _ in ready:
+                    if key.fd == pidfd:
+                        selector.unregister(pidfd)
+                    elif chunk := os.read(key.fd, 65536):
+                        # 版の照会でも、壊れた応答を無制限に蓄積しない。
+                        output.extend(chunk)
+                        if len(output) > _MAX_RESPONSE:
+                            raise ValueError
+                    else:
+                        selector.unregister(key.fd)
+        finally:
+            os.close(pidfd)
+    return bytes(output)
+
+
 class CodexUpdate:
     """一度の取得結果を、端末の貸し出しと終了処理に同期して表示する。"""
 
@@ -87,6 +117,22 @@ class CodexUpdate:
                 target=self._check, args=(cmoc_process_cwd, deadline), daemon=True
             ).start()
 
+    def _stop_lookup(self) -> None:
+        # lock 内で停止対象を一度だけ取り出し、回収前に専用 group を止める。
+        # 版の照会を引き継いだ子が stdout を保持したまま残る場合もある。
+        process, self._process = self._process, None
+        if process is None:
+            return
+        try:
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            os.killpg(process.pid, signal.SIGKILL)
+        except ChildProcessError:
+            # 未回収の子だと確認できなければ、再利用され得る ID には送らない。
+            return
+        except OSError:
+            with suppress(OSError):
+                process.kill()
+
     def _read(
         self, argv: list[str], root: Path, env: dict[str, str], deadline: float
     ) -> bytes:
@@ -103,22 +149,23 @@ class CodexUpdate:
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         ) as process:
-            with self._lock:
-                if self._closed:
-                    process.kill()
-                    raise TimeoutError
-                self._process = process
-            # DNS 解決や応答の途中で停止しても、取得全体の期限で打ち切る。
+            output = None
             try:
-                output, _ = process.communicate(timeout=deadline - monotonic())
-                if process.returncode:
-                    raise OSError
-                return output
-            finally:
                 with self._lock:
-                    self._process = None
-                if process.returncode is None:
-                    process.kill()
+                    self._process = process
+                    if self._closed:
+                        raise TimeoutError
+                output = _read_lookup_output(process, deadline)
+            finally:
+                # stop() から外してから Popen.__exit__ で回収し、PGID の再利用を防ぐ。
+                with self._lock:
+                    if output is None:
+                        self._stop_lookup()
+                    else:
+                        self._process = None
+        if process.returncode:
+            raise OSError
+        return output
 
     def _check(self, cmoc_process_cwd: Path, deadline: float) -> None:
         # 配布情報の取得専用 process では cmoc の依存を読み込まない。
@@ -174,9 +221,7 @@ class CodexUpdate:
         with self._lock:
             self._closed = True
             self._pending = None
-            if self._process is not None:
-                with suppress(OSError):
-                    self._process.kill()
+            self._stop_lookup()
 
 
 if __name__ == "__main__":

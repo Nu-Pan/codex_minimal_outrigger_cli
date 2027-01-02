@@ -40,6 +40,7 @@ from commons.runtime_primary_report import PrimaryReportSaveError
 from commons.runtime_primary_report_render import execution_record_markdown
 from commons.runtime_report_markdown import (
     ReportSummary,
+    inline_code,
     markdown_sections,
     render_report_document,
 )
@@ -660,14 +661,15 @@ def test_primary_report_keeps_outputs_observations_and_artifact_paths(
     runtime_cli.run_cli_subcommand(body, command_name="doctor", doctor_preprocess=False)
     captured = capsys.readouterr()
     report = detail_path(terminal_primary_report(captured.out)).read_text()
+    visible = report_text(report)
     for output, call_log, content in artifacts:
         assert content in report
-        assert f"出力: ``{output.resolve()}``" in report
+        assert f"出力: {inline_code(str(output.resolve()))}" in report
+        assert f"出力: {output.resolve()}" in visible
         if not supplied_report:
-            expected_call_log = str(call_log.resolve()).replace("`", "'")
-            assert (
-                f"Codex call (unsafe path, succeeded): `{expected_call_log}`" in report
-            )
+            label = "Codex call (unsafe path, succeeded)"
+            assert f"{label}: {inline_code(str(call_log.resolve()))}" in report
+            assert f"{label}: {call_log.resolve()}" in visible
     assert "accepted issue" in report
     assert "different workload" in report
 
@@ -768,7 +770,7 @@ def test_structured_output_display_preserves_json_values_and_hierarchy(
         }
     }
     output.write_text(json.dumps(source, ensure_ascii=True), encoding="utf-8")
-    duplicate_output = tmp_path / "duplicate-keys.json"
+    duplicate_output = tmp_path / "duplicate`keys\n.json"
     duplicate_output.write_text(
         '{"duplicate":"first","duplicate":"second"}', encoding="utf-8"
     )
@@ -787,10 +789,16 @@ def test_structured_output_display_preserves_json_values_and_hierarchy(
                 "schema_path": str(tmp_path / "schema.json"),
                 "status": "succeeded",
             },
+            {"event": "codex_call", "output_path": str(duplicate_output)},
         ),
     )
 
-    assert f"出力: `{output.resolve()}`" in report
+    # 同じ出力への再参照も、表示上の改行や記号で別のパスに変わらない。
+    assert f"出力: {inline_code(str(output.resolve()))}" in report
+    displayed = json.dumps(str(duplicate_output.resolve()), ensure_ascii=False)
+    visible = report_text(report)
+    assert f"出力: {displayed}" in visible
+    assert f"出力は既出: {displayed}" in visible
     assert '"nested": {\n    "text": "日本語\n次の行"' in report
     assert r'"literal": "\\n"' in report
     assert r'"json_text": "{\"x\":1}"' in report

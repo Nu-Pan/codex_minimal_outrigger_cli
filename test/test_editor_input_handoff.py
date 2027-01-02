@@ -6,6 +6,7 @@
 """
 
 import json
+import os
 import socket
 import threading
 from dataclasses import replace
@@ -129,6 +130,7 @@ def test_editor_wait_accepts_only_active_repository_target_and_last_content(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     handoff_source,
+    editor_popen: Mock,
 ) -> None:
     """表示 target だけを待機中に受理し、最後の全面上書きを確定入力にする。"""
     input_path = prompt_editor_input_module.reserve_prompt_editor_input(tmp_path)
@@ -147,14 +149,30 @@ def test_editor_wait_accepts_only_active_repository_target_and_last_content(
         raising=False,
     )
 
-    def fake_run(_argv: list[str]) -> SimpleNamespace:
-        """editor 待機中に別 process 相当の MCP submission を送る。"""
+    expected_guide = build_editor_input_handoff_guide(_SKELETON)
+    expected_result = {"status": "ok", "guide_text": expected_guide}
+
+    def spawn(_argv: list[str]) -> Mock:
+        """登録済みでも起動完了まではガイドだけを取得できる。"""
         target_id = displayed[0].removeprefix("editor input handoff target ID: ")
         assert input_path.read_bytes() == b""
         guide_paths = list(input_path.parent.glob("*.guide.md"))
         assert len(guide_paths) == 1
-        expected_guide = build_editor_input_handoff_guide(_SKELETON)
+        assert guide_paths[0].stat().st_mode & 0o111 == 0
         assert guide_paths[0].read_text() == expected_guide
+        monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
+        assert (
+            handoff_mcp._get_handoff_guide({"target_id": target_id}) == expected_result
+        )
+        early = handoff_mcp._submit(handoff_input(target_id, "before editor wait"))
+        assert early["status"] == "rejected"
+        assert early["code"] == "target_unavailable"
+        assert input_path.read_bytes() == b""
+        return editor_popen.return_value
+
+    def wait() -> int:
+        """editor 待機中に別 process 相当の MCP submission を送る。"""
+        target_id = displayed[0].removeprefix("editor input handoff target ID: ")
         monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path / "other"))
         assert (
             handoff_mcp._get_handoff_guide({"target_id": target_id})["status"]
@@ -164,7 +182,6 @@ def test_editor_wait_accepts_only_active_repository_target_and_last_content(
             handoff_mcp._submit(handoff_input(target_id, "wrong repository"))
         )
         monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
-        expected_result = {"status": "ok", "guide_text": expected_guide}
         assert (
             handoff_mcp._get_handoff_guide({"target_id": target_id}) == expected_result
         )
@@ -177,9 +194,10 @@ def test_editor_wait_accepts_only_active_repository_target_and_last_content(
             handoff_mcp._get_handoff_guide({"target_id": target_id}) == expected_result
         )
         results.append(handoff_mcp._submit(handoff_input(target_id, "final input\n")))
-        return SimpleNamespace(returncode=0)
+        return 0
 
-    monkeypatch.setattr(prompt_editor_input_module.subprocess, "run", fake_run)
+    editor_popen.side_effect = spawn
+    editor_popen.return_value.wait.side_effect = wait
     prompt_editor_input_module.edit_prompt_editor_input(
         tmp_path,
         input_path,
@@ -228,6 +246,7 @@ def test_handoff_revalidates_file_and_repository_on_each_overwrite(
         tmp_path, input_path, "{{original-prompt-here}}"
     )
     try:
+        target.begin_editor_wait()
         request = {
             "protocol": EDITOR_INPUT_HANDOFF_PROTOCOL_VERSION,
             "repository": str((tmp_path / "other").resolve()),
@@ -283,6 +302,153 @@ def test_handoff_rejects_symlinked_input_directory(
 
 
 @pytest.mark.usefixtures("nonpersistent_handoff_ids")
+@pytest.mark.parametrize("stage", ["registration_log", "thread_start"])
+def test_interrupted_registration_removes_route_and_guide(
+    tmp_path, input_path, monkeypatch, stage
+):
+    """target ID の登録直後に中断されても、入力だけを残して割り込みを伝える。"""
+    logger = Mock()
+    monkeypatch.setattr(handoff_module, "current_subcommand_logger", lambda: logger)
+    if stage == "registration_log":
+        logger.event.side_effect = KeyboardInterrupt
+    else:
+        monkeypatch.setattr(
+            threading.Thread, "start", Mock(side_effect=KeyboardInterrupt)
+        )
+
+    with pytest.raises(KeyboardInterrupt):
+        start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+
+    target_id = logger.event.call_args.kwargs["target_id"]
+    assert parse_editor_input_handoff_target_id(tmp_path, target_id) is None
+    assert not input_path.with_suffix(".guide.md").exists()
+    assert input_path.read_bytes() == b""
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+def test_route_cleanup_failure_still_removes_guide(tmp_path, input_path, monkeypatch):
+    """route の削除失敗を伝えつつ、ガイドの削除と directory fd の解放を行う。"""
+    target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+    directory_fd = target._handoff_guide_directory_fd
+    guide = target._guide_file
+    monkeypatch.setattr(
+        handoff_module,
+        "remove_editor_input_handoff_target_route",
+        Mock(side_effect=PermissionError("cannot remove route")),
+    )
+
+    with pytest.raises(PermissionError, match="cannot remove route"):
+        target.close()
+
+    assert not target.handoff_guide_path.exists()
+    assert guide is not None and guide.closed
+    assert directory_fd is not None
+    with pytest.raises(OSError):
+        os.fstat(directory_fd)
+    assert input_path.read_bytes() == b""
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+def test_overwrite_cannot_truncate_the_guide_via_editor_input(
+    tmp_path, input_path, monkeypatch, handoff_source
+):
+    """本文がガイドの別名になったら書き込まず、独立した本文に戻せば受理する。"""
+    # 維持すべきガイドは取得のたびにファイルから検査される。
+    monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
+    target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+    try:
+        target.begin_editor_wait()
+        payload = handoff_input(target.target_id, "private input")
+        input_path.unlink()
+        input_path.hardlink_to(target.handoff_guide_path)
+        rejected = handoff_mcp._submit(payload)
+        assert rejected["status"] == "rejected"
+        assert rejected["code"] == "write_failed"
+        assert handoff_mcp._get_handoff_guide({"target_id": target.target_id}) == {
+            "status": "ok",
+            "guide_text": build_editor_input_handoff_guide(_SKELETON),
+        }
+
+        # target 自体は有効なまま、次の上書きで再検査する。
+        input_path.unlink()
+        input_path.touch()
+        assert handoff_mcp._submit(payload) == {"status": "accepted"}
+        assert input_path.read_text() == handoff_body("private input", handoff_source)
+    finally:
+        target.close()
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+def test_guide_unlink_failure_invalidates_target_and_reports_error(
+    tmp_path, input_path, monkeypatch
+):
+    """削除失敗を正常終了とせず、宛先は無効にして入力を残す。"""
+    # 実ファイルの削除だけを失敗させ、route の削除は通常どおり行う。
+    guide = input_path.with_suffix(".guide.md")
+    unlink = os.unlink
+
+    def fail_guide_unlink(path, **kwargs):
+        if Path(path).name == guide.name:
+            raise PermissionError("cannot remove guide")
+        unlink(path, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", fail_guide_unlink)
+    target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+    input_path.write_bytes(b"saved")
+    with pytest.raises(CmocError, match="ガイド") as error:
+        target.close()
+
+    assert "cannot remove guide" in error.value.detail
+    assert guide.exists()
+    assert input_path.read_bytes() == b"saved"
+    assert parse_editor_input_handoff_target_id(tmp_path, target.target_id) is None
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+@pytest.mark.parametrize("link", ["hardlink", "symlink"])
+def test_guide_cleanup_reports_remaining_alias(tmp_path, input_path, link):
+    """別名で残るガイドや、移動先を指す同名の symlink を消さず失敗する。"""
+    # ガイドへの別名を残し、元の名前だけが削除対象であることを確認する。
+    target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+    guide = target.handoff_guide_path
+    alias = tmp_path / "alias.md"
+    try:
+        original = guide.read_bytes()
+        if link == "hardlink":
+            alias.hardlink_to(guide)
+        else:
+            guide.rename(alias)
+            guide.symlink_to(alias)
+        with pytest.raises(CmocError, match="ガイド"):
+            target.close()
+    finally:
+        target.close()
+
+    assert alias.read_bytes() == original
+    if link == "hardlink":
+        assert not guide.exists()
+    else:
+        assert guide.is_symlink()
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+def test_guide_cleanup_preserves_identical_replacement(tmp_path, input_path):
+    """元のガイドが削除済みなら、同名・同内容の別ファイルも削除しない。"""
+    # 取得時の文面照合と、削除対象の識別を区別する。
+    target = start_editor_input_handoff(tmp_path, input_path, _SKELETON)
+    guide = target.handoff_guide_path
+    try:
+        replacement = guide.read_bytes()
+        guide.unlink()
+        guide.write_bytes(replacement)
+    finally:
+        target.close()
+
+    assert guide.read_bytes() == replacement
+    assert parse_editor_input_handoff_target_id(tmp_path, target.target_id) is None
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
 def test_target_close_does_not_follow_replaced_guide_parent(
     tmp_path: Path,
 ) -> None:
@@ -334,6 +500,7 @@ def test_target_close_drains_an_accepted_submission(
     target = start_editor_input_handoff(
         tmp_path, input_path, "{{original-prompt-here}}"
     )
+    target.begin_editor_wait()
     assert target._server_thread is not None
     join_server = target._server_thread.join
 
@@ -485,6 +652,7 @@ def test_target_deadline_releases_connection_and_accepts_next_submission(
     address, token = route
     monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
     try:
+        target.begin_editor_wait()
         # 期限の維持は reader test に委ね、ここでは実接続の終了と復帰を確かめる。
         # 各段階の復帰を確認してから、同じ active target で次の期限切れを起こす。
         for phase in ("authentication", "request"):

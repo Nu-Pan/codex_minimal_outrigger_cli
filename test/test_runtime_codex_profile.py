@@ -260,11 +260,15 @@ def test_feedback_call_context_values_are_not_written_to_codex_argv(
         assert value not in rendered
 
 
-def test_codex_overrides_enable_editor_input_handoff_only_when_selected() -> None:
-    """選択済み call だけに ガイド取得と上書きの optional MCP を注入する。"""
+def test_codex_overrides_enable_editor_input_handoff_only_when_selected(
+    tmp_path: Path,
+) -> None:
+    """引き渡し用 MCP の起動設定と、作業先に依存しないガイド取得の公開定義を検査する。"""
+    # 有効な call の設定から、公開範囲と送信元情報の受け渡しを照合する。
+    root = Path(__file__).resolve().parents[1]
     parameter = replace(
         codex_parameter(
-            FileAccessMode.SPEC_AND_REALIZATION_WRITE, agent_call_cwd=Path.cwd()
+            FileAccessMode.SPEC_AND_REALIZATION_WRITE, agent_call_cwd=tmp_path
         ),
         enable_editor_input_handoff_mcp=True,
     )
@@ -274,8 +278,12 @@ def test_codex_overrides_enable_editor_input_handoff_only_when_selected() -> Non
     editor_server = parsed["mcp_servers"]["cmoc_editor_input"]
     assert editor_server == {
         "command": sys.executable,
-        "args": ["-m", "commons.runtime_editor_input_handoff_mcp"],
-        "env": {"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+        "args": ["-P", "-m", "commons.runtime_editor_input_handoff_mcp"],
+        "env": {
+            "PYTHONPATH": os.pathsep.join(
+                str(root / source) for source in ("src", "reference/src")
+            )
+        },
         "env_vars": [EDITOR_INPUT_REPOSITORY_ENV, EDITOR_INPUT_SOURCE_ENV],
         "enabled": True,
         "required": False,
@@ -293,6 +301,29 @@ def test_codex_overrides_enable_editor_input_handoff_only_when_selected() -> Non
         parsed["shell_environment_policy"]["filters"][EDITOR_INPUT_REPOSITORY_ENV]
         == "exclude"
     )
+
+    # 作業先に同名のモジュールがあっても、起動元の委任先を使う。
+    # 解析できない行の直後に tools/list を送り、同じ子 process の応答を調べる。
+    (tmp_path / "reference.py").touch()
+    oversized_number = "9" * (sys.int_info.default_max_str_digits + 1)
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    process = subprocess.run(
+        [editor_server["command"], *editor_server["args"]],
+        cwd=tmp_path,
+        env={"HOME": str(tmp_path), **editor_server["env"]},
+        input=f"{oversized_number}\n{json.dumps(request)}\n",
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
+    assert process.returncode == 0, process.stderr
+    error, listed = map(json.loads, process.stdout.splitlines())
+    assert error["error"]["code"] == -32700
+    guide, _overwrite = listed["result"]["tools"]
+    schemas = root / "reference/src/reference/mcp/editor_input_handoff"
+    expected = (schemas / "get_handoff_guide_result.json").read_text(encoding="utf-8")
+    assert guide["name"] == "get_handoff_guide"
+    assert guide["outputSchema"] == json.loads(expected)
 
 
 def test_codex_subprocess_env_does_not_inherit_stale_call_context(

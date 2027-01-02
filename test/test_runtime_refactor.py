@@ -385,6 +385,12 @@ def test_refactor_commit_reuses_verified_head_and_synchronized_state(
         ("last_investigated_at", []),
         ("last_investigated_at", False),
         ("last_investigated_at", "invalid"),
+        ("last_investigated_at", "0000-01-01_00-00-00_000"),
+        ("last_investigated_at", "2026-02-29_00-00-00_000"),
+        ("last_investigated_at", "2026-01-01_24-00-00_000"),
+        ("last_investigated_at", "2026-01-01_00-60-00_000"),
+        ("last_investigated_at", "2026-01-01_00-00-60_000"),
+        ("last_investigated_at", "2026-01-01_00-00-00_1000"),
         ("investigation_required", True),
         ("last_investigation_result", "no_findings"),
         ("last_investigated_sha256", "0" * 64),
@@ -408,6 +414,66 @@ def test_refactor_state_rejects_invalid_entry_without_discarding_information(
         else:
             sync_refactor_state(tmp_path)
     assert path.read_bytes() == before
+
+
+def test_refactor_state_preserves_valid_timestamp_boundaries(tmp_path):
+    # 暦日と時刻の境界を含む日時を、ミリ秒までそのまま保存する。
+    state: RefactorState = {
+        "first": {"last_investigated_at": "0001-01-01_00-00-00_000"},
+        "leap": {"last_investigated_at": "2000-02-29_23-59-59_999"},
+        "last": {"last_investigated_at": "9999-12-31_23-59-59_999"},
+    }
+    write_refactor_state(tmp_path, state)
+    assert load_refactor_state(tmp_path) == state
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"a":{"last_investigated_at":"2026-01-01_00-00-00_000"},'
+        r'"\u0061":{"last_investigated_at":null}}',
+        '{"a":{"last_investigated_at":null,"last_investigated_at":null}}',
+        '{"a":{"last_investigated_at":"2026-04-31_00-00-00_000"}}',
+    ],
+    ids=["duplicate-path", "duplicate-field", "invalid-date"],
+)
+@pytest.mark.parametrize("operation", ["sync", "merge"])
+def test_refactor_state_validates_before_dropping_removed_paths(
+    tmp_path, monkeypatch, content, operation
+):
+    # 同期で消える entry も、作業中・確定済みの両方で検証して上書きを防ぐ。
+    monkeypatch.setattr(refactor_module, "enumerate_refactor_targets", lambda _: [])
+    write_refactor_state(tmp_path, {"a": {"last_investigated_at": None}})
+    path = refactor_module.refactor_state_path(tmp_path)
+    if operation == "sync":
+        path.write_text(content)
+    else:
+        snapshot = f"100644 blob abc\t{path.relative_to(tmp_path).as_posix()}\0"
+        responses = [CommandResult(0, snapshot, ""), CommandResult(0, content, "")]
+        monkeypatch.setattr(refactor_module, "run_git", Mock(side_effect=responses))
+    before = path.read_bytes()
+    with pytest.raises(CmocError, match="refactor state"):
+        if operation == "sync":
+            sync_refactor_state(tmp_path)
+        else:
+            merge_refactor_states(tmp_path, ("committed",))
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["[" * 10_000 + "0" + "]" * 10_000, "9" * 10_000],
+    ids=["nested", "large-integer"],
+)
+def test_refactor_state_handles_json_decoder_limits(
+    tmp_path, recursive_json_decoder, content
+):
+    # 深い入れ子や巨大な整数によるデコード失敗も state 異常として扱う。
+    path = refactor_module.refactor_state_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(content)
+    with pytest.raises(CmocError, match="refactor state"):
+        load_refactor_state(tmp_path)
 
 
 @pytest.mark.parametrize(

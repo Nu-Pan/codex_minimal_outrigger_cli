@@ -4,7 +4,6 @@
 に従っている。
 """
 
-import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,7 +27,7 @@ from .runtime_primary_report_render import (
 from .runtime_primary_report_specs import TerminalClassification, primary_report_spec
 from .runtime_report_markdown import (
     ReportSummary,
-    inline_code,
+    inline_path,
     markdown_sections,
     terminal_outcome,
     yaml_scalar,
@@ -295,8 +294,5 @@ def _render_changed_path(path: str, indent: str = "", label: str = "") -> str:
     Git path には Markdown の code span 境界や行構造を壊す文字を含められる。
     根拠: {{work-root}}/spec/app_spec/sub_command/editing_run.md
     """
-    # 改行を持つ path だけ JSON 文字列で区別し、他の記号はそのまま残す。
-    value = (
-        json.dumps(path, ensure_ascii=False) if "\r" in path or "\n" in path else path
-    )
-    return f"{indent}- {label}{inline_code(value)}"
+    # ラベルやインデントはパスの外側に置く。
+    return f"{indent}- {label}{inline_path(path)}"

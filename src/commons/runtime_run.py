@@ -33,10 +33,10 @@ from .runtime_codex_profile import (
 )
 from .runtime_errors import CmocError
 from .runtime_git import (
-    _has_linked_worktree_metadata,
     expected_run_worktree,
+    matches_linked_worktree,
+    registered_worktrees,
     reuse_git_path_queries,
-    run_git,
 )
 from .runtime_paths import repo_root, untracked_data_dir
 from .runtime_state import session_fork_lock
@@ -90,48 +90,33 @@ def worktrees_for_branches(
     *,
     allow_missing: bool = False,
 ) -> dict[str, Path]:
-    """指定 branch の安全な worktree を一回の Git 一覧照会で解決する。"""
-    # この呼び出し内だけ一覧と配置照会を共有し、次の解決では登録と実体を取り直す。
-    output = run_git(["worktree", "list", "--porcelain"], root).stdout
-    pending = set(branches)
-    worktrees: dict[str, Path] = {}
-    registered_path: Path | None = None
-    for line in output.splitlines():
-        if line.startswith("worktree "):
-            registered_path = Path(line.removeprefix("worktree ")).absolute()
-        elif line.startswith("branch refs/heads/") and registered_path is not None:
-            branch = line.removeprefix("branch refs/heads/")
-            if branch not in pending:
-                continue
-            # 対象 branch の登録先だけを filesystem 上で検証する。
-            try:
-                resolved_path = registered_path.resolve()
-            except OSError, RuntimeError:
-                continue
-            pending.remove(branch)
-            if branch.startswith("cmoc/run/"):
-                # {{work-root}}/spec/branch_model.md
-                expected = expected_run_worktree(root, branch)
-                # run worktree は managed path そのものに限定し、symlink 経由で
-                # run-root 外へ解決される登録を受け入れない。
-                if registered_path != expected or resolved_path != expected:
-                    continue
-            if not registered_path.exists():
-                if not allow_missing:
-                    continue
-            elif not registered_path.is_dir():
-                continue
-            elif branch.startswith("cmoc/run/"):
-                if not _has_linked_worktree_metadata(root, registered_path):
-                    continue
-            elif resolved_path != repo_root(root) and not _has_linked_worktree_metadata(
-                root, registered_path
-            ):
-                # session worktree も、main worktree またはこの repository の
-                # linked worktree であることを確認してから返す。Git の stale な
-                # 登録だけでは、削除・置換された外部 directory を区別できない。
-                continue
-            worktrees[branch] = resolved_path
+    """指定 branch の登録を一括取得し、実体と照合できた作業先を返す。"""
+    # 同じ branch の登録が複数あれば、一覧の順序で一つを選ばない。
+    candidates: dict[str, Path | None] = {}
+    for registered, name in registered_worktrees(root):
+        if name is not None and name in branches:
+            candidates[name] = None if name in candidates else registered
+
+    # 配置照会を共有しながら、選択された各 worktree の登録と実体を検証する。
+    main = repo_root(root)
+    worktrees = {}
+    for branch, path in candidates.items():
+        if path is None:
+            continue
+        is_run = branch.startswith("cmoc/run/")
+        if is_run and path != expected_run_worktree(root, branch):
+            continue
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            if allow_missing and path.resolve() == path:
+                worktrees[branch] = path
+            continue
+        except OSError:
+            continue
+        # main の登録は起点側で照合済み。run は必ず linked でなければならない。
+        if (not is_run and path == main) or matches_linked_worktree(main, path, branch):
+            worktrees[branch] = path
     return worktrees
 
 
@@ -144,8 +129,8 @@ _LIFECYCLE_LOCKS = threading.local()
 
 
 @contextmanager
-def run_lifecycle_lock(root: Path, session_id: str) -> Iterator[None]:
-    """session と run の lifecycle 操作を repository 内で直列化する。"""
+def run_lifecycle_lock(root: Path, session_id: str | None = None) -> Iterator[None]:
+    """session 特定前から取得でき、同じ thread の復旧処理が再入できる排他。"""
     # {{work-root}}/spec/app_spec/sub_command/editing_run.md
     # session fork/join/abandon も同じ state・branch・worktree を操作するため、
     # session_fork_lock と異なる per-run lock を使うと stale な ready state の

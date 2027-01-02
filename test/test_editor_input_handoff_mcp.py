@@ -7,8 +7,9 @@
 
 import json
 import socket
+import sys
 import threading
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from importlib import resources
 from pathlib import Path
 from unittest.mock import Mock
@@ -16,7 +17,11 @@ from unittest.mock import Mock
 import pytest
 from _handoff_support import handoff_body, handoff_input
 from jsonschema.validators import Draft202012Validator
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
+from reference.mcp.editor_input_handoff.body import build_editor_input_handoff_body
 from reference.mcp.editor_input_handoff.guide import build_editor_input_handoff_guide
+from reference.other.doc_ref_model import DocRef
 
 import commons.runtime_editor_input_handoff_mcp as handoff_mcp
 from commons.runtime_editor_input_handoff import start_editor_input_handoff
@@ -117,34 +122,68 @@ def test_handoff_guide_returns_complete_large_receiver_template(
 
 @pytest.mark.usefixtures("nonpersistent_handoff_ids")
 def test_unavailable_guide_never_returns_editor_content(
-    tmp_path, monkeypatch, get_guide_result
+    tmp_path, input_path, monkeypatch, get_guide_result
 ):
     """同じ active target で各取得失敗と復帰を検証し、登録・受信 thread を共用する。"""
+    # 差し替え先と元のガイドを区別できる本文を用意する。
     monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
-    work = tmp_path / ".cmoc/gu/log/editor_input/input.md"
-    work.parent.mkdir(parents=True)
-    work.write_text("private editor content")
-    target = start_editor_input_handoff(tmp_path, work, "{{original-prompt-here}}")
+    body = b"private editor content"
+    input_path.write_bytes(body)
+    target = start_editor_input_handoff(
+        tmp_path, input_path, "{{original-prompt-here}}"
+    )
     try:
-        guide_bytes = target.handoff_guide_path.read_bytes()
-        for damage in ("missing", "invalid_utf8", "symlink"):
-            target.handoff_guide_path.unlink()
-            if damage == "invalid_utf8":
-                target.handoff_guide_path.write_bytes(b"\xff")
-            elif damage == "symlink":
-                target.handoff_guide_path.symlink_to(work)
+        guide_path = target.handoff_guide_path
+        guide_bytes = guide_path.read_bytes()
+        replacements = {
+            "invalid_utf8": b"\xff",
+            "same_size": body.ljust(len(guide_bytes)),
+            "appended": guide_bytes + body,
+            "line_endings": guide_bytes.replace(b"\n", b"\r\n"),
+        }
+        for damage in ("missing", "symlink", "hardlink", *replacements):
+            guide_path.unlink()
+            if damage == "symlink":
+                guide_path.symlink_to(input_path)
+            elif damage == "hardlink":
+                guide_path.hardlink_to(input_path)
+            elif damage in replacements:
+                guide_path.write_bytes(replacements[damage])
             result = get_guide_result({"target_id": target.target_id})
+            assert body.decode() not in json.dumps(result), damage
             assert result["status"] == "error", damage
-            assert "private editor content" not in json.dumps(result), damage
-            assert work.read_text() == "private editor content", damage
+            assert input_path.read_bytes() == body, damage
 
             # 正常取得へ戻し、前の失敗結果の使い回しが次の故障を隠さないようにする。
-            target.handoff_guide_path.unlink(missing_ok=True)
-            target.handoff_guide_path.write_bytes(guide_bytes)
+            guide_path.unlink(missing_ok=True)
+            guide_path.write_bytes(guide_bytes)
             assert get_guide_result({"target_id": target.target_id}) == {
                 "status": "ok",
                 "guide_text": guide_bytes.decode("utf-8"),
             }, damage
+    finally:
+        target.close()
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids")
+def test_handoff_guide_rejects_extra_fields_for_active_target(
+    tmp_path, input_path, monkeypatch, get_guide_result
+):
+    """宛先が有効でも、本文やパスを含む取得要求は受け付けない。"""
+    # 上書きも受け付ける状態で、余分な入力だけを変えて結果を比べる。
+    monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
+    target = start_editor_input_handoff(
+        tmp_path, input_path, "{{original-prompt-here}}"
+    )
+    try:
+        target.begin_editor_wait()
+        arguments = {"target_id": target.target_id}
+        for field in ("content", "file_path"):
+            result = get_guide_result({**arguments, field: "private input"})
+            assert result["status"] == "error", field
+            assert "private input" not in json.dumps(result), field
+            assert input_path.read_bytes() == b"", field
+        assert get_guide_result(arguments)["status"] == "ok"
     finally:
         target.close()
 
@@ -169,6 +208,45 @@ def test_handoff_guide_rejects_invalid_or_unknown_target_without_input_leak(
     result = get_guide_result(arguments)
     assert result["status"] == "error"
     assert "private input" not in json.dumps(result)
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids", "recursive_json_decoder")
+def test_handoff_guide_rejects_unreadable_route(
+    tmp_path, input_path, monkeypatch, get_guide_result
+):
+    """宛先情報の解析が再帰上限に達しても、取得失敗を返す。"""
+    # 取得可能な target の登録情報だけを壊し、存在しない ID での失敗と区別する。
+    monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
+    with closing(start_editor_input_handoff(tmp_path, input_path, "guide")) as target:
+        arguments = {"target_id": target.target_id}
+        assert get_guide_result(arguments)["status"] == "ok"
+        directory = tmp_path / ".cmoc/gu/state/editor_input_handoff"
+        route = directory / f"{target.target_id}.json"
+        depth = sys.getrecursionlimit()
+        route.write_text("[" * depth + "]" * depth, encoding="utf-8")
+        assert get_guide_result(arguments)["status"] == "error"
+
+
+@pytest.mark.usefixtures("recursive_json_decoder")
+@pytest.mark.parametrize("failure", ["integer", "nesting"])
+def test_handoff_guide_rejects_undecodable_target_response(
+    monkeypatch, handoff_transport, get_guide_result, failure
+):
+    """応答を解析できないときは、内容を転記せず取得失敗を返す。"""
+    # schema 検査より前に JSON の整数変換または再帰の上限に達する応答を渡す。
+    target_id, connection = handoff_transport
+    if failure == "integer":
+        value = b"9" * (sys.int_info.default_max_str_digits + 1)
+    else:
+        depth = sys.getrecursionlimit()
+        value = b"[" * depth + b"]" * depth
+    connection.recv.side_effect = [b'{"private input":' + value + b"}\n", b""]
+    monkeypatch.setattr(handoff_mcp, "read_handoff_message", read_handoff_message)
+
+    result = get_guide_result({"target_id": target_id})
+    assert result["status"] == "error"
+    assert "private input" not in json.dumps(result)
+    connection.recv.assert_called()
 
 
 @pytest.mark.parametrize(
@@ -390,6 +468,7 @@ def test_handoff_response_loss_reports_unknown_while_write_completes(
     monkeypatch.setattr(handoff_mcp, "read_handoff_message", lose_response)
     monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
     try:
+        target.begin_editor_wait()
         response = handoff_mcp._response(
             {
                 "jsonrpc": "2.0",
@@ -499,19 +578,81 @@ def test_handoff_mcp_strips_unexpected_target_result_fields(
         {"open_questions": "\t"},
         {"references": None},
         {"references": [{"file_path": "/document.md"}]},
+        # schema を満たしても、後続の ID が DocRef の検査に通らなければ全体を拒否する。
+        {
+            "references": [
+                {"description": "first", "file_path": "/document.md", "id": None},
+                {
+                    "description": "private input",
+                    "file_path": None,
+                    "id": "DEC-00000１",
+                },
+            ]
+        },
+        {
+            "references": [
+                {"description": "first", "file_path": None, "id": "DEC-000001"},
+                {
+                    "description": "second",
+                    "file_path": "/document.md",
+                    "id": None,
+                    "extra": "private input",
+                },
+            ]
+        },
         {"source": {"execution_id": "forged"}},
         {"content": "private input"},
     ],
 )
 def test_invalid_handoff_fields_leave_target_untouched(handoff_transport, change):
     """不正入力は拒否され、受信側へ上書き要求が届かない。"""
+    # 参照の後続要素も含め、不正な項目が一つでもあれば接続前に拒否する。
     target_id, connection = handoff_transport
     result = handoff_mcp._submit(
         {**handoff_input(target_id, "private input"), **change}
     )
+    assert result["status"] == "rejected"
     assert result["code"] == "invalid_input"
     assert "private input" not in json.dumps(result)
+    connection.connect.assert_not_called()
     connection.sendall.assert_not_called()
+
+
+@pytest.mark.usefixtures("handoff_source", "recursive_json_decoder")
+@pytest.mark.parametrize(
+    ("stage", "code"),
+    [("schema", "invalid_input"), ("source", "source_unavailable")],
+)
+def test_handoff_overwrite_rejects_excessive_nesting(
+    monkeypatch, handoff_transport, stage, code
+):
+    """検証中の再帰上限到達をその要求だけの失敗とし、次の上書きを受け付ける。"""
+
+    # JSON の解析に成功しても、型違反を示すために深い配列を repr すると失敗し得る。
+    class DeepArray(list):
+        def __repr__(self):
+            # C スタックの残量に依存せず検証時の失敗を再現する。
+            raise RecursionError("private input")
+
+    target_id, connection = handoff_transport
+    fields = handoff_input(target_id, "private input")
+    with monkeypatch.context() as patch:
+        if stage == "schema":
+            fields["instructions"] = DeepArray()
+        else:
+            depth = sys.getrecursionlimit()
+            patch.setenv(EDITOR_INPUT_SOURCE_ENV, "[" * depth + "]" * depth)
+        result = handoff_mcp._submit(fields)
+
+    # 検証失敗時には接続せず、正常な入力と送信元に戻すと一度だけ送信する。
+    assert result["status"] == "rejected"
+    assert result["code"] == code
+    assert "private input" not in json.dumps(result)
+    connection.connect.assert_not_called()
+    connection.sendall.assert_not_called()
+    retry = handoff_mcp._submit(handoff_input(target_id, "next"))
+    assert retry == {"status": "accepted"}
+    connection.sendall.assert_called_once()
 
 
 @pytest.mark.usefixtures("handoff_source")
@@ -594,13 +735,18 @@ def test_handoff_uses_canonical_body_and_typed_references(
     tmp_path, handoff_transport, handoff_source
 ):
     """ファイル参照と ID 参照を型付きの値へ変換し、正本 builder で本文へ組み込む。"""
-    from reference.mcp.editor_input_handoff.body import build_editor_input_handoff_body
-    from reference.other.doc_ref_model import DocRef
-
-    target_id, connection = handoff_transport
     # 同じファイルへの複数の説明、repository 外の資料、両区分の ID を引き渡す。
+    target_id, connection = handoff_transport
     reference_path = tmp_path / "src/worker.py"
-    external_path = tmp_path.parent / "related-notes.md"
+    external_path = tmp_path.parent / '関連`"資料"\n- [DEC-000001].md'
+    external_description = "  背景資料の `{{work-root}}`  "
+    references = [
+        DocRef("処理本体", reference_path, None),
+        DocRef("Worker.run", reference_path, None),
+        DocRef(external_description, external_path, None),
+        DocRef("ログの決定事項", None, "DEC-000001"),
+        DocRef("ログの仕様", None, "SPC-000002"),
+    ]
     fields = handoff_input(target_id, "本文を保持する <!-- コメント -->\n続き")
     # 推測・提案やエージェントが補った仕様を、人間の決定と分けて渡す。
     fields["background"] = (
@@ -613,36 +759,20 @@ def test_handoff_uses_canonical_body_and_typed_references(
     )
     fields["references"] = [
         {
-            "description": "処理本体",
-            "file_path": str(reference_path),
-            "id": None,
-        },
-        {
-            "description": "Worker.run",
-            "file_path": str(reference_path),
-            "id": None,
-        },
-        {
-            "description": "背景資料",
-            "file_path": str(external_path),
-            "id": None,
-        },
-        {"description": "ログの決定事項", "file_path": None, "id": "DEC-000001"},
-        {"description": "ログの仕様", "file_path": None, "id": "SPC-000002"},
+            "description": ref.description,
+            "file_path": str(ref.file_path) if ref.file_path is not None else None,
+            "id": ref.id,
+        }
+        for ref in references
     ]
+    # 同じ入力を二度送り、いずれも正本 builder による全文と一致することを確かめる。
     expected = build_editor_input_handoff_body(
         **{
             key: value
             for key, value in fields.items()
             if key not in {"target_id", "references"}
         },
-        references=[
-            DocRef("処理本体", reference_path, None),
-            DocRef("Worker.run", reference_path, None),
-            DocRef("背景資料", external_path, None),
-            DocRef("ログの決定事項", None, "DEC-000001"),
-            DocRef("ログの仕様", None, "SPC-000002"),
-        ],
+        references=references,
         source=handoff_source,
     )
     for _ in range(2):
@@ -651,19 +781,38 @@ def test_handoff_uses_canonical_body_and_typed_references(
         sent = b"".join(call.args[0] for call in connection.sendall.call_args_list)
         request = json.loads(sent)
         assert request["payload"] == {"target_id": target_id, "content": expected}
-    background, rest = expected.split("# 決定事項と理由\n")
-    decisions, questions = rest.split("# 未確定事項\n")
+
+    # 送信された本文の自由記述と送信元情報を、それぞれ対応する項目で確認する。
+    body = request["payload"]["content"]
+    background, rest = body.split("# 決定事項と理由\n")
+    decisions, rest = rest.split("# 未確定事項\n")
+    questions, rest = rest.split("# 参照情報\n")
+    reference_list, source = rest.split("# 送信元情報\n")
     assert fields["background"] in background
     assert decisions.strip() == f"```markdown\n{fields['decisions']}\n```"
     assert fields["open_questions"] in questions
-    assert "<!-- コメント -->" in expected
-    assert str(reference_path) in expected
-    assert "Worker.run" in expected
-    assert str(external_path) in expected
-    assert "DEC-000001" in expected
-    assert "SPC-000002" in expected
-    assert handoff_source.codex_call_id in expected
-    assert target_id not in expected
+    assert "<!-- コメント -->" in background
+    assert handoff_source.codex_call_id in source
+    assert target_id not in body
+
+    # 参照先ごとにインラインコードを JSON として復元し、ID とパスの中の文字列を区別する。
+    [listing] = SyntaxTreeNode(MarkdownIt().parse(reference_list)).children
+    assert listing.type == "bullet_list"
+    groups = {}
+    for item in listing.children:
+        location, *descriptions = (
+            json.loads(node.content) if node.type == "code_inline" else node.content
+            for node in item.walk()
+            if node.type in {"code_inline", "text"}
+        )
+        assert location not in groups
+        groups[location] = descriptions
+    assert groups == {
+        str(reference_path): ["Worker.run", "処理本体"],
+        str(external_path): [external_description],
+        "[DEC-000001]": ["ログの決定事項"],
+        "[SPC-000002]": ["ログの仕様"],
+    }
 
 
 @pytest.mark.usefixtures("handoff_source")

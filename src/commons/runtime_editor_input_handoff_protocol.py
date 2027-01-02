@@ -62,7 +62,13 @@ def _handoff_validator(name: str) -> "Draft202012Validator":
 
 def handoff_payload_is_valid(name: str, payload: object) -> bool:
     """content 本文をエラーへ複製せず、正本 schema への適合だけを返す。"""
-    return not any(_handoff_validator(name).iter_errors(payload))
+    # 正本の読み込み・構築の失敗と、入力に対する検査の失敗を区別する。
+    validator = _handoff_validator(name)
+    try:
+        return validator.is_valid(payload)
+    except RecursionError:
+        # 解析できた JSON でも、深い値の検証エラーを組み立てられない場合がある。
+        return False
 
 
 def editor_input_handoff_subprocess_env(
@@ -157,6 +163,7 @@ def parse_editor_input_handoff_target_id(
     target_id: str,
 ) -> tuple[tuple[str, int], bytes] | None:
     """同じ repository の active target から loopback route を得る。"""
+    # 正規の target ID に対応する route だけを読み、解析不能なら無効とする。
     target_id.encode("utf-8")
     if not is_common_id(target_id, "eit"):
         return None
@@ -165,7 +172,7 @@ def parse_editor_input_handoff_target_id(
         if not stat.S_ISREG(path.lstat().st_mode):
             return None
         route = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, UnicodeError, ValueError:
+    except OSError, ValueError, RecursionError:
         return None
     if not isinstance(route, dict) or set(route) != {
         "port",
@@ -292,8 +299,9 @@ def read_handoff_message(
             return None
         if b"\n" in chunk:
             break
+    # 整数変換や再帰の上限を超えた JSON も、この接続の受信失敗にとどめる。
     try:
         value = json.loads(message.split(b"\n", 1)[0])
-    except UnicodeError, json.JSONDecodeError:
+    except ValueError, RecursionError:
         return None
     return value if isinstance(value, dict) else None

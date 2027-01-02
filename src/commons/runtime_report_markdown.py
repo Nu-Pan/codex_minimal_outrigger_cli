@@ -310,6 +310,14 @@ def inline_code(value: str) -> str:
     return f"{delimiter}{padding}{value}{padding}{delimiter}"
 
 
+def inline_path(path: str) -> str:
+    """パスの記号を保ち、改行を含む場合も一行のコードスパンに収める。"""
+    # 改行を含むパスだけ JSON 文字列にし、区切りの長さは表示する値から決める。
+    if "\r" in path or "\n" in path:
+        path = json.dumps(path, ensure_ascii=False)
+    return inline_code(path)
+
+
 def yaml_scalar(value: object) -> str:
     """report の実行情報を YAML の値として安全に表示する。"""
     # JSON の表記を使い、改行を含む値も metadata の構造から分離する。

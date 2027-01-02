@@ -26,6 +26,7 @@ from .runtime_git import (
     create_run_worktree,
     current_branch,
     delete_branch,
+    has_run_registration,
     head_commit,
     remove_worktree,
     require_clean_worktree,
@@ -101,10 +102,27 @@ def require_ready_session() -> tuple[Path, Path, str, Path, SessionState, str]:
     # 同じ起点の両 root を共有し、branch・state・未確定差分は呼び出すたび検査する。
     repository = repo_root()
     session_worktree = work_root()
+    return (
+        repository,
+        session_worktree,
+        *_check_ready_session(repository, session_worktree),
+    )
+
+
+def _check_ready_session(
+    repository: Path, session_worktree: Path, *, expected_branch: str | None = None
+) -> tuple[str, Path, SessionState, str]:
+    # ready 初期化後の停止もあるため、lock 取得後も両 join の復旧記録から調べる。
     from .runtime_session_join import require_no_pending_session_join
 
     require_no_pending_session_join(repository, session_worktree)
     branch = current_branch(session_worktree)
+    if expected_branch is not None and branch != expected_branch:
+        raise CmocError(
+            "editing run の current branch が lock 内で変更されました。",
+            ["対象の session branch を確認してから再実行してください。"],
+            f"expected: {expected_branch}\ncurrent: {branch}",
+        )
     if not branch.startswith("cmoc/session/"):
         raise CmocError(
             "editing run は session branch 上で開始してください。",
@@ -131,14 +149,7 @@ def require_ready_session() -> tuple[Path, Path, str, Path, SessionState, str]:
             ["session state file を確認してください。"],
             str(path),
         )
-    return (
-        repository,
-        session_worktree,
-        session_id,
-        path,
-        state,
-        session_fork_commit,
-    )
+    return session_id, path, state, session_fork_commit
 
 
 def session_run_was_ready() -> bool:
@@ -155,37 +166,14 @@ def start_editing_run(kind: str) -> EditingRunContext:
     """session HEAD から isolated run branch/worktree を作り state を公開する。"""
     # lock 内の再検査までを、run 作成の成否とは別に記録する。
     update_primary_report_fields(run_start_preconditions="not_confirmed")
-    (
-        repository,
-        session_worktree,
-        session_id,
-        path,
-        _state,
-        session_fork_commit,
-    ) = require_ready_session()
+    repository, session_worktree, session_id, *_ = require_ready_session()
     session_branch = f"cmoc/session/{session_id}"
     # lock 取得後だけ配置照会を共有し、待機前の情報や次回の開始へ持ち越さない。
     with run_lifecycle_lock(repository, session_id), reuse_git_path_queries():
-        # {{work-root}}/spec/app_spec/sub_command/editing_run.md
-        # editor 入力中や並行 process の間に状態が変わり得るため lock 内で再検査する。
-        locked_branch = current_branch(session_worktree)
-        if locked_branch != session_branch:
-            # {{work-root}}/spec/app_spec/sub_command/editing_run.md
-            # lock 外で確認した session branch と fork 対象が変わった場合、別
-            # branch の HEAD から run を作成して元の state を更新しない。
-            raise CmocError(
-                "editing run の current branch が lock 内で変更されました。",
-                ["対象の session branch を確認してから再実行してください。"],
-                f"expected: {session_branch}\ncurrent: {locked_branch}",
-            )
-        _, _, state = load_state_for_branch(repository, session_branch)
-        if state.session.state != "active" or state.run.state != "ready":
-            raise CmocError(
-                "別の editing run が先に開始されました。",
-                ["session state を確認し、active run を先に終了してください。"],
-                f"session.state: {state.session.state}\nrun.state: {state.run.state}",
-            )
-        require_clean_worktree(session_worktree)
+        # 待機前と同じ session に限り、再検査した state と分岐元で開始する。
+        _, path, state, session_fork_commit = _check_ready_session(
+            repository, session_worktree, expected_branch=session_branch
+        )
         fork_commit = head_commit(session_worktree)
         update_primary_report_fields(run_start_preconditions="completed")
         run_branch, run_worktree = new_run_target(repository, session_id)
@@ -233,19 +221,17 @@ def start_editing_run(kind: str) -> EditingRunContext:
                     state.run.state = "error"
                     write_state(path, state)
             else:
-                # {{work-root}}/spec/app_spec/subcommand_interruption.md
-                # create_run_worktree または state 公開の途中で中断しても、未公開の
-                # branch/worktree と running state を残さない。run target は lock 下で
-                # 新規確保済みなので、ここで扱う state/resource はこの invocation の
-                # 部分作成物である。
+                # 作成や照合に失敗したとき、同名の既存資源を今回の作成物とみなさない。
+                # 作成直後の中断では、登録済みの対象だけを削除直前に再検査する。
+                if not created and not (
+                    isinstance(exc, KeyboardInterrupt)
+                    and has_run_registration(repository, run_worktree, run_branch)
+                ):
+                    raise
                 if state.run.state == "running" and state.run.branch == run_branch:
                     state.run = RunPart()
                     write_state(path, state)
-                worktree_created = (
-                    created or run_worktree.exists() or run_worktree.is_symlink()
-                )
-                if worktree_created:
-                    remove_worktree(repository, run_worktree)
+                remove_worktree(repository, run_worktree)
                 if branch_exists(repository, run_branch):
                     delete_branch(repository, run_branch, force=True)
             raise
@@ -328,12 +314,17 @@ def active_run_for_branch(
         )
     expected = expected_run_worktree(repository, run_branch)
     run_worktree = worktrees.get(run_branch)
-    if (
-        run_worktree is None
-        and allow_missing_run_worktree
-        and not (expected.exists() or expected.is_symlink())
-    ):
-        run_worktree = expected
+    if run_worktree is None and allow_missing_run_worktree:
+        # 実体の欠落と、別の場所に登録された run を区別する。
+        try:
+            expected.lstat()
+        except FileNotFoundError:
+            if expected.resolve() == expected:
+                has_run_registration(repository, expected, run_branch)
+                run_worktree = expected
+        except OSError:
+            # 存在を確認できなければ、下の不一致として停止する。
+            pass
     if run_worktree is None or run_worktree.resolve() != expected.resolve():
         raise CmocError(
             "active run worktree が管理 path と一致しません。",
