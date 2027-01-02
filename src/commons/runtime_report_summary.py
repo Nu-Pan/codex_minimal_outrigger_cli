@@ -148,7 +148,9 @@ def _case_summaries(command: str, fields: dict[str, object]) -> list[str]:
     return lines
 
 
-def _review_case(item: dict[str, Any], cases: dict[str, dict[str, Any]]) -> str | None:
+def _review_case(
+    item: dict[str, Any], cases: dict[str, dict[str, Any]]
+) -> dict[str, Any] | None:
     # 確認結果の本文・根拠位置・引用のどこに ID があっても同じ案件にまとめる。
     if not cases:
         return None
@@ -183,8 +185,24 @@ def _review_case(item: dict[str, Any], cases: dict[str, dict[str, Any]]) -> str 
             if any(e["quote"] in value for e in evidence for value in values):
                 matches.append(case)
     if len(matches) == 1 and matches[0]["verification"]["status"] == "inconclusive":
-        return str(matches[0]["case_id"])
+        return matches[0]
     return None
+
+
+def _case_note(item: dict[str, Any], case: dict[str, Any]) -> str:
+    # 案件 ID だけでは別の未確認事項や質問も一致する。判定の説明で、
+    # 確定理由の引用も照合できるときだけ、その理由に根拠をまとめる。
+    summary = str(item["summary"])
+    reason = str(case["verification"]["reason"])
+    if item.get("kind") in ("decision", "caution") or "？" in summary or "?" in summary:
+        return summary
+    verdict = summary.partition("。")[0].strip()
+    if verdict.endswith(("判定不能", "inconclusive", "判定不能（inconclusive）")):
+        for evidence in item["evidence"]:
+            quote = evidence["quote"]
+            if quote == reason or (quote in reason and "。" in quote):
+                return reason
+    return summary
 
 
 def _facts(command: str, fields: dict[str, object]) -> list[str]:
@@ -420,6 +438,7 @@ def render_invocation_summary(
     groups: dict[str, list[str]] = {}
     sources: dict[str, list[str]] = {}
     case_notes: dict[str, dict[str, list[str]]] = {}
+    quoted_checks: set[str] = set()
 
     def add(group: str, summary: str, source: str) -> None:
         # 優先順位の高い判断事項から登録する。
@@ -432,17 +451,36 @@ def render_invocation_summary(
 
     def add_review(group: str, item: dict[str, Any]) -> None:
         # 同じ説明に複数の引用があるときも、対応先は一つに固定する。
-        case_id = _review_case(item, cases)
-        for e in item["evidence"]:
-            source = f"{e['location']}「{e['quote']}」"
-            if case_id is None:
-                add(group, item["summary"], source)
-            else:
-                refs = case_notes.setdefault(case_id, {}).setdefault(
-                    item["summary"], []
-                )
+        case = _review_case(item, cases)
+        if case:
+            note = _case_note(item, case)
+            refs = case_notes.setdefault(case["case_id"], {}).setdefault(note, [])
+            for e in item["evidence"]:
+                # 確定理由に含まれる引用は、その原文を利用して位置を対応付ける。
+                location, quote = e["location"], e["quote"]
+                source = f"{location}「{quote}」"
+                if note == case["verification"]["reason"] and quote in note:
+                    start = note.index(quote)
+                    span = (
+                        "全文"
+                        if quote == note
+                        else f"の{start + 1}～{start + len(quote)}文字目"
+                    )
+                    source = f"{location}（上記の理由{span}）"
                 if source not in refs:
                     refs.append(source)
+            return
+
+        # 成果の根拠に検証結果を引用する場合もある。詳細記録の箇条書き
+        # から複数行を引用した場合は、検査ごとの行に分けて照合する。
+        for e in item["evidence"]:
+            source = f"{e['location']}「{e['quote']}」"
+            add(group, item["summary"], source)
+            if command == "feedback report" and detail and "検証範囲" in e["location"]:
+                quoted_checks.update(
+                    " ".join(line.split()).removeprefix("- ")
+                    for line in e["quote"].splitlines()
+                )
 
     findings = accepted.get("findings", [])
     for kind, group in (
@@ -467,9 +505,14 @@ def render_invocation_summary(
         for item in accepted.get(field, []):
             add_review(label, item)
     _, checks = apply_progress(fields.get("apply_stages"))
-    for check in (*verification, *checks, *recorded_checks(fields)):
+    recorded = (*verification, *checks, *recorded_checks(fields))
+    for check in recorded:
+        # 結果まで含む一行が既に根拠として読めるときだけ、個別の再掲を省く。
+        key = " ".join(safe_text(check).split())
+        if key in quoted_checks or inline_code(key) in quoted_checks:
+            continue
         add("検証範囲", check, "検証範囲")
-    if not groups.get("検証範囲"):
+    if not recorded and not groups.get("検証範囲"):
         add("検証範囲", "本命作業の検証範囲を特定できません。", "検証範囲")
 
     # 確認未完了でも、公開が成立した generation の判定不能案件をすべて掲載する。
