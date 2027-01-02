@@ -164,11 +164,8 @@ def feedback_run(tmp_path, monkeypatch, feedback_remediation_request_stub):
 
     monkeypatch.setattr(
         decision,
-        "run_git",
-        lambda *_args, **_kwargs: SimpleNamespace(
-            stdout="\0".join(sorted(path.name for path in input_paths())) + "\0",
-            returncode=0,
-        ),
+        "worktree_file_names",
+        lambda _root: sorted(path.name for path in input_paths()),
     )
     monkeypatch.setattr(
         remediation,

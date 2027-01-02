@@ -143,13 +143,7 @@ def capture_worktree_snapshot(
         return WorktreeSnapshot(root, tuple(sorted(entries.items())), tuple(paths))
     for repository in _snapshot_repositories(root):
         repository_root = repository.relative_to(root)
-        fields = run_git(
-            ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-            repository,
-        ).stdout.split("\0")
-        for field in fields:
-            if not field:
-                continue
+        for field in worktree_file_names(repository):
             repository_relative = Path(field)
             if repository_relative.is_absolute() or ".." in repository_relative.parts:
                 raise CmocError(
@@ -320,32 +314,51 @@ def literal_pathspec(path: str) -> str:
     return f":(literal){path}"
 
 
-def run_git(args: list[str], git_cwd: Path, check: bool = True) -> CommandResult:
-    """git subprocess の失敗を cmoc の利用者向けエラーへそろえる境界。"""
+def run_git(
+    args: list[str], git_cwd: Path, check: bool = True, *, path_output: bool = False
+) -> CommandResult:
+    """Git を実行し、check が有効なら失敗を利用者向けのエラーに変換する。
+
+    path_output は Git がパスを引用せず出力する場合に指定し、改行も名前の一部として保つ。
+    """
     # {{work-root}}/spec/dev_rule/coding_rule.md
     # Git の実行場所は subprocess API の cwd とは異なる内部役割名で扱う。
     queries = _GIT_PATH_QUERIES.get()
     key = None
-    if queries is not None and tuple(args) in _GIT_PATH_QUERY_ARGS:
+    if not path_output and queries is not None and tuple(args) in _GIT_PATH_QUERY_ARGS:
         key = (git_cwd.resolve(), tuple(args), tuple(sorted(os.environ.items())))
         if key in queries:
             return queries[key]
+    # バイト列で受け取ったパスはファイルシステムの符号化で復元する。
     result = subprocess.run(
         ["git", *args],
         cwd=git_cwd,
-        text=True,
+        text=not path_output,
         capture_output=True,
     )
-    command_result = CommandResult(result.returncode, result.stdout, result.stderr)
+    command_result = CommandResult(
+        result.returncode, os.fsdecode(result.stdout), os.fsdecode(result.stderr)
+    )
     if queries is not None and key is not None and result.returncode == 0:
         queries[key] = command_result
     if check and result.returncode != 0:
         raise CmocError(
             "git コマンドが失敗しました。",
             ["git の状態を確認してから、同じ cmoc コマンドを再実行してください。"],
-            f"command: git {' '.join(args)}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+            f"command: git {' '.join(args)}\nstdout:\n{command_result.stdout}\nstderr:\n{command_result.stderr}",
         )
     return command_result
+
+
+def worktree_file_names(root: Path) -> list[str]:
+    """Git が返す追跡済みと無視されていない未追跡の相対パスを保つ。"""
+    # 入れ子のリポジトリ自体のディレクトリ名も含む。各呼び出し元で実体を確認する。
+    result = run_git(
+        ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        root,
+        path_output=True,
+    )
+    return [name for name in result.stdout.split("\0") if name]
 
 
 def current_branch(root: Path) -> str:
@@ -1057,7 +1070,7 @@ def _verified_nested_git_worktree(
         return None
     git_path, git_mode = git_entry
     _require_inventory_entry_kind(git_path, git_mode)
-    if not _is_git_worktree_root(directory):
+    if not is_git_worktree_root(directory):
         return None
     return directory, git_path
 
@@ -1084,17 +1097,19 @@ def _require_inventory_entry_kind(path: Path, mode: int) -> None:
     raise _file_inventory_error(path, "directory または regular file ではありません。")
 
 
-def _is_git_worktree_root(directory: Path) -> bool:
-    """directory 直下の `.git` が実際の working tree metadata か確認する。"""
+def is_git_worktree_root(directory: Path) -> bool:
+    """入れ子の .git があるディレクトリが作業ツリーのルートかどうかを Git に確認する。"""
+    # パスの末尾にある空白や改行を保ち、Git が付加した LF だけを除く。
     result = run_git(
         ["rev-parse", "--path-format=absolute", "--show-toplevel"],
         directory,
         check=False,
+        path_output=True,
     )
-    if result.returncode != 0:
+    if result.returncode != 0 or not result.stdout.endswith("\n"):
         return False
-    reported = result.stdout.strip()
-    return bool(reported) and Path(reported).resolve() == directory.resolve()
+    reported = Path(result.stdout[:-1])
+    return reported.is_absolute() and reported.resolve() == directory.resolve()
 
 
 def _repository_context_for_path(
@@ -1152,7 +1167,7 @@ def _repository_context_for_path(
             ) from exc
         _require_inventory_entry_kind(metadata_path, mode)
         if directory not in worktree_checks:
-            worktree_checks[directory] = _is_git_worktree_root(directory)
+            worktree_checks[directory] = is_git_worktree_root(directory)
         if worktree_checks[directory]:
             if (
                 absolute_candidate == metadata_path
