@@ -6010,7 +6010,10 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
         (worktree / "spec/old.md").unlink()
         (worktree / "spec/new.md").write_text(
             "# [SPC-000003] New [DEC-000007]\n`[DEC-000008]`\n"
+            "![コード例 `[SPC-000001]`](example.png)\n"
         )
+        # もう一方が例示した項目を削除しても、参照切れの解消依頼は不要。
+        (root / source_path).unlink()
         (root / "decision/extra.md").write_text("# [DEC-000003] unrelated\n")
     elif case == "conflict":
         (root / "decision/a.md").write_text("# [DEC-000001] human edit\n")
@@ -6071,6 +6074,9 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
         if case == "duplicate":
             assert "[SPC-000004]" in (root / "spec/left.md").read_text()
             assert "[SPC-000002]" in (root / "spec/right.md").read_text()
+        elif case == "existing":
+            assert not (root / source_path).exists()
+            assert "`[SPC-000001]`" in (root / "spec/new.md").read_text()
         elif case == "move":
             assert (root / "reference/moved.md").read_text() == original
             assert (root / "spec/related.md").read_text() == "other side\n"

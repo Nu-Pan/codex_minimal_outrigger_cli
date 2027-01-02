@@ -88,6 +88,28 @@ def test_validation_checks_exact_ids_across_documents(cli_repository):
     assert any("[DEC-９０００００]" in p["message"] for p in problems)
 
 
+def test_validation_excludes_code_in_image_descriptions(cli_repository):
+    """表題と本文の画像内でも、コード例を除き実際の参照の原文と行を保つ。"""
+    # 同じ ID をコードの内外に置き、画像全体の除外や出現順による取り違えを検出する。
+    doc = cli_repository / "decision/images.md"
+    doc.parent.mkdir()
+    doc.write_text(
+        "# [DEC-000001] ![例 `[DEC-000002]` と参照 [DEC-000002]](a.png)\n"
+        "本文 [![外 ![内 `` [DEC-000004]\n"
+        "`例` `` と参照 [DEC-000004]](b.png) `[DEC-000005]`](c.png)](link)\n"
+        "例 [DEC-`[DEC-000006]`] と参照 [DEC-９]\n"
+        "片方の括弧だけがコード内にある例 `[DEC-000007`] と [DEC-000008`]`\n"
+    )
+
+    # 複数行のコードの後でも診断行をずらさず、コードの前後をつないだ参照を作らない。
+    result = validate_decisions(cli_repository)["result"]
+    assert result["status"] == "ok"
+    expected = {1: "[DEC-000002]", 3: "[DEC-000004]", 4: "[DEC-９]"}
+    assert sorted(p["line"] for p in result["problems"]) == sorted(expected)
+    for problem in result["problems"]:
+        assert expected[problem["line"]] in problem["message"]
+
+
 def test_validation_only_accepts_the_last_success_for_exact_saved_tree(
     cli_repository, tmp_path
 ):

@@ -7,7 +7,9 @@ from typing import Literal
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline.backticks import backtick
+from markdown_it.rules_inline.image import image
 from markdown_it.rules_inline.state_inline import StateInline
+from markdown_it.token import Token
 
 type Location = tuple[str, int]
 type Reference = tuple[str, str]
@@ -31,6 +33,25 @@ def _mark_code(state: StateInline, silent: bool) -> bool:
     return matched
 
 
+def _mark_image(state: StateInline, silent: bool) -> bool:
+    # 画像の代替テキストは「![」の直後を起点に別の StateInline で解析される。
+    label_start = state.pos + len("![")
+    matched = image(state, silent)
+    if matched and not silent:
+        state.tokens[-1].meta["label_start"] = label_start
+    return matched
+
+
+def _mark_code_positions(children: list[Token], mask: bytearray, base: int = 0) -> None:
+    # 入れ子の画像でも、コードの範囲を最上位の inline token の位置に戻す。
+    for child in children:
+        if child.type == "code_inline":
+            start, end = child.meta["span"]
+            mask[base + start : base + end] = b"\x01" * (end - start)
+        elif child.type == "image" and child.children:
+            _mark_code_positions(child.children, mask, base + child.meta["label_start"])
+
+
 @dataclass
 class DocumentIds:
     """定義位置と、参照元項目・参照先の組ごとの位置を区別して集める。"""
@@ -48,6 +69,7 @@ class DocumentIds:
         # table・取り消し線も対象にし、リンク化など表示用の変換は行わない。
         parser = MarkdownIt("commonmark").enable(["table", "strikethrough"])
         parser.inline.ruler.at("backticks", _mark_code)
+        parser.inline.ruler.at("image", _mark_image)
         tokens = parser.parse(text)
         prefix = "DEC" if role == "decision" else "SPC"
         heading = False
@@ -60,13 +82,6 @@ class DocumentIds:
                 continue
             body = token.content
             # inline code を読み飛ばして後続の ID を先頭に繰り上げない。
-            if token.children and "`" in body:
-                masked = list(body)
-                for child in token.children:
-                    if child.type == "code_inline":
-                        start, end = child.meta["span"]
-                        masked[start:end] = re.sub(r"[^\n]", " ", body[start:end])
-                body = "".join(masked)
             offset = 0
             if index and tokens[index - 1].type == "heading_open":
                 heading = True
@@ -82,7 +97,17 @@ class DocumentIds:
                             (path, line), f"Missing or invalid {prefix} heading ID."
                         )
                     )
+            # コードを空白に置換すると、その前後の括弧から原文にない参照が生じる。
+            # 原文で照合し、参照の括弧がコード中にある候補を除く。
+            in_code = None
+            if token.children and "`" in body:
+                in_code = bytearray(len(body))
+                _mark_code_positions(token.children, in_code)
             for ref in _REFERENCE.finditer(body, offset):
+                if in_code is not None and (
+                    in_code[ref.start()] or in_code[ref.end() - 1]
+                ):
+                    continue
                 self.references[source, ref[0]].append(
                     (path, line + body.count("\n", 0, ref.start()))
                 )
