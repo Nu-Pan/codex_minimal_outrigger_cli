@@ -207,7 +207,7 @@ def doctor() -> None:
 
 @app.command()
 def tui() -> None:
-    """Codex TUI を cmoc の依頼文と設定で起動する CLI 入口。"""
+    """通常の手段では解決しにくい問題の調査・修正を、決定・資料・仕様・実装を横断して依頼する。"""
     from sub_commands.tui import cmoc_tui_impl
 
     cmoc_tui_impl()

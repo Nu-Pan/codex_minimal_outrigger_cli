@@ -292,11 +292,15 @@ def _refactor_case(target):
     [
         pytest.param(
             lambda root: build_tui_request(_QUOTE),
-            FileAccessMode.SPEC_AND_REALIZATION_WRITE,
+            FileAccessMode.TUI_WRITE,
             _WRITE,
             _EDIT_BOTH,
             "realization",
-            ("オリジナルプロンプト",),
+            (
+                "要求の確認と区分をまたぐ修正",
+                "決定の識別と検証",
+                "オリジナルプロンプト",
+            ),
             None,
             id="tui",
         ),
@@ -569,6 +573,8 @@ def test_initial_prompt_and_output_at_fake_cli(
     context = AgentCallPathContext(call["cwd"])
     _, access = build_file_access_policy(mode, context)
     assert render_sd_node_as_markdown(access).rstrip() in fundamental
+    if mode == FileAccessMode.SPEC_AND_REALIZATION_WRITE:
+        assert "decision, reference は書き込み禁止" in fundamental
     _, basic = build_fundamental_policy()
     assert render_sd_node_as_markdown(basic).rstrip() in fundamental
     _, handoff_policy = build_editor_input_handoff_policy()

@@ -18,10 +18,17 @@ from config.cmoc_config import CmocConfig
 
 from .runtime_cli import defer_update_notice, mark_current_tui_process_started
 from .runtime_codex_exec import TUI_REQUEST_BUILDERS, run_codex_exec
-from .runtime_codex_logging import format_codex_call_error
+from .runtime_codex_logging import (
+    TUI_MCP_FIELDS,
+    TUI_RECORD_VERSION,
+    format_codex_call_error,
+    tui_mcp_settings,
+)
 from .runtime_codex_profile import (
+    McpConfigurationError,
     codex_subprocess_env,
     inspect_codex_call,
+    matches_tui_mcp_args,
     prepare_codex_override_args,
     reserve_validation_record,
     resolve_codex_home,
@@ -49,11 +56,13 @@ from .runtime_windows_toast import (
     notify_terminal_result,
 )
 
+_NEW_TUI_ACTION = "cmoc tui を新規に起動し、エディタに依頼を入力してください。"
+_KIND_AND_MODE = ("agent_call_kind", "file_access_mode")
+_ACCESS_FIELDS = (*_KIND_AND_MODE, *TUI_MCP_FIELDS)
 _WORKLOAD_FIELDS = (
     "tui_record_version",
     "subcommand",
-    "agent_call_kind",
-    "file_access_mode",
+    *_ACCESS_FIELDS,
     "cwd",
     "work_root",
     "repo_root",
@@ -119,12 +128,13 @@ def _context(
     # 起動準備と同じ root を記録し、ログのためだけの Git 探索を繰り返さない。
     logger = current_subcommand_logger()
     return {
-        "tui_record_version": 3,
+        "tui_record_version": TUI_RECORD_VERSION,
         "execution_id": logger.execution_id if logger else None,
         "subcommand": logger.command if logger else None,
         "tui_kind": _kind(parameter),
         "agent_call_kind": parameter.agent_call_kind,
         "file_access_mode": parameter.file_access_mode.value,
+        **tui_mcp_settings(parameter),
         "cwd": str(paths.agent_call_cwd.resolve()),
         "work_root": str(paths.work_root),
         "repo_root": str(paths.repo_root),
@@ -133,13 +143,16 @@ def _context(
     }
 
 
-def _initial_evidence(result: CodexExecResult) -> dict[str, Any]:
+def _initial_evidence(
+    result: CodexExecResult, record: dict[str, Any], parameter: AgentCallParameter
+) -> dict[str, Any]:
     """終了済み初回の成功と、会話・保存記録の対応を照合する。"""
     # exec の終了結果と、保存済みの終端情報を両方確認してから移行する。
     call = _parse_log_record(result.call_log_path.read_text(encoding="utf-8"))
     session_id = _initial_session_id(result.stdout_log_path, result.returncode)
     if not result.output_path.is_file():
         raise ValueError("initial output was not saved")
+    _check_call_permissions(parameter, call, record, result.call_log_path.parent)
     return {
         "initial_status": "succeeded",
         "initial_process_state": "exited",
@@ -156,16 +169,54 @@ def _initial_evidence(result: CodexExecResult) -> dict[str, Any]:
     }
 
 
+def _access_error(record: dict[str, Any], condition: str) -> CmocError:
+    # 旧権限で始めた会話を新しい権限に切り替えず、新規入力は人間に委ねる。
+    actions = ["対象の実行 ID と診断ログを確認してください。"]
+    if record["tui_kind"] == "tui":
+        actions.append(_NEW_TUI_ACTION)
+    detail = f"execution_id: {record['execution_id']}\nfailed condition: {condition}"
+    if record["execution_id"] and isinstance(record.get("repo_root"), str):
+        source = logs_dir(Path(record["repo_root"])) / f"{record['execution_id']}.jsonl"
+        detail += f"\nsource_log: {source}"
+    return CmocError(
+        "TUI の再開条件を満たしません。呼び出し種別、編集範囲または MCP の利用条件が一致せず、元の権限を保持できません。",
+        actions,
+        detail,
+    )
+
+
+def _check_call_permissions(
+    parameter: AgentCallParameter,
+    call: dict[str, Any],
+    record: dict[str, Any],
+    directory: Path,
+) -> None:
+    # 同一 mode でも、提供する tool や検証先が異なる会話には移行しない。
+    _check_record_fields(call, record, _ACCESS_FIELDS)
+    if not matches_tui_mcp_args(
+        parameter, call.get("argv"), directory, call["agent_call_id"]
+    ):
+        raise _access_error(
+            record, f"inconsistent MCP settings: {call['codex_call_id']}"
+        )
+
+
 def _matches_resume(parameter: AgentCallParameter, record: dict[str, Any]) -> bool:
-    """再開用 builder の戻り値が元の呼び出しの制約と会話 ID を保つか確認する。"""
+    """再開用 builder が元の権限を保つことを確認し、作業先と会話 ID を照合する。"""
+    # 旧 assist の MCP は保存された call の引数で照合する。
+    _check_record_fields(
+        {
+            "agent_call_kind": parameter.agent_call_kind,
+            "file_access_mode": parameter.file_access_mode.value,
+            **tui_mcp_settings(parameter),
+        },
+        record,
+        _KIND_AND_MODE if record["tui_record_version"] == 3 else _ACCESS_FIELDS,
+    )
     return (
-        parameter.agent_call_kind,
-        parameter.file_access_mode.value,
         str(parameter.agent_call_cwd),
         parameter.tui_resume_session_id,
     ) == (
-        record["agent_call_kind"],
-        record["file_access_mode"],
         record["cwd"],
         record.get("initial_session_id", record["fixed_session_id"]),
     )
@@ -437,8 +488,10 @@ def _resume(
             record=record,
             lease=lease,
         )
-    except BaseException:
+    except BaseException as exc:
         _event("tui_failed", record)
+        if isinstance(exc, McpConfigurationError) and record["tui_kind"] == "tui":
+            exc.next_actions.append(_NEW_TUI_ACTION)
         raise
     _event("tui_finished", record)
     return result
@@ -484,7 +537,7 @@ def run_codex_tui(
             )
             check_recovery_interruption()
             try:
-                record.update(_initial_evidence(result))
+                record.update(_initial_evidence(result, record, parameter))
                 if record["execution_id"] is None:
                     record["execution_id"] = record["initial_execution_id"]
             except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -527,7 +580,18 @@ def _check_record_fields(
 ) -> None:
     # JSON の false や 0.0 を整数の終了コード 0 と取り違えない。
     for key in fields:
-        if type(row[key]) is not type(record[key]) or row[key] != record[key]:
+        if key in TUI_MCP_FIELDS and record["tui_record_version"] == 3:
+            if key in row or key in record:
+                raise _access_error(record, f"unexpected legacy TUI {key}")
+            continue
+        if (
+            key not in row
+            or key not in record
+            or type(row[key]) is not type(record[key])
+            or row[key] != record[key]
+        ):
+            if key in _ACCESS_FIELDS:
+                raise _access_error(record, f"missing or inconsistent TUI {key}")
             raise ValueError(f"inconsistent TUI {key}")
 
 
@@ -584,11 +648,10 @@ def _validate_initial_process_records(
             if row["cancel_requested"] is not False:
                 raise ValueError("initial process cancellation is inconsistent")
             _check_record_fields(row, record, _WORKLOAD_FIELDS)
-        elif (
-            row["agent_call_kind"] != record["agent_call_kind"]
-            or row["resume_session_id"] is not None
-        ):
-            raise ValueError("initial call workload is inconsistent")
+        else:
+            _check_record_fields(row, record, ("agent_call_kind",))
+            if row["resume_session_id"] is not None:
+                raise ValueError("initial call workload is inconsistent")
         for key in (
             "execution_id",
             "agent_call_id",
@@ -605,7 +668,7 @@ def _validate_initial_process_records(
 
 def _validate_tui_process_records(
     rows: list[dict[str, Any]], record: dict[str, Any], root: Path
-) -> None:
+) -> dict[str, Any] | None:
     """生成と終了の対応を検査し、会話の内部状態を再開条件にしない。"""
     # 対話準備の時点では process は未起動で、終了コードも未確定。
     transition, *processes = rows
@@ -655,7 +718,7 @@ def _validate_tui_process_records(
     if not processes:
         if state != "not_started" or record["tui_returncode"] is not None:
             raise ValueError("TUI process exit is unconfirmed")
-        return
+        return None
     names = [row["event"] for row in processes]
     expected = ["tui_process_prepared", "tui_process_finished"]
     if state == "exited":
@@ -713,12 +776,13 @@ def _validate_tui_process_records(
         or argv[argv.index("--cd") + 1] != record["cwd"]
     ):
         raise ValueError("TUI argv differs from the saved session ID or cwd")
+    return call
 
 
 def _validate_resume_history(
     rows: list[dict[str, Any]], execution_id: str, root: Path
-) -> dict[str, Any]:
-    """一つの実行の開始から終了までを順に検査し、対話の最終記録を返す。"""
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """一つの実行を順に検査し、対話の最終記録と準備済みなら call 記録を返す。"""
     # 最外側の開始と終了はそれぞれ一度だけ記録される。
     events = [row["event"] for row in rows]
     if (
@@ -760,10 +824,9 @@ def _validate_resume_history(
         raise ValueError("TUI transition or final record is unconfirmed")
     transition = transitions[0]
     record = lifecycle[-1]
-    if (
-        type(record.get("tui_record_version")) is not int
-        or record["tui_record_version"] != 3
-    ):
+    if type(record.get("tui_record_version")) is not int or record[
+        "tui_record_version"
+    ] not in (3, TUI_RECORD_VERSION):
         raise ValueError("unsupported or inconsistent startup record")
     kind = record.get("tui_kind")
     if not isinstance(kind, str) or kind not in TUI_REQUEST_BUILDERS:
@@ -791,9 +854,12 @@ def _validate_resume_history(
         row["execution_id"] != execution_id or row["command"] != command for row in rows
     ):
         raise ValueError("invocation identifiers or subcommand are inconsistent")
+    # 旧 tui は編集範囲と検証 MCP の両方が変わっている。
+    if record["tui_record_version"] == 3 and kind == "tui":
+        raise _access_error(record, "legacy tui file access mode and MCP settings")
     _validate_initial_process_records(lifecycle[:transition], record)
-    _validate_tui_process_records(lifecycle[transition:-1], record, root)
-    return record
+    call = _validate_tui_process_records(lifecycle[transition:-1], record, root)
+    return record, call
 
 
 def _validated_resume_record(
@@ -806,7 +872,7 @@ def _validated_resume_record(
         if not is_common_id(execution_id, "exec"):
             raise ValueError("invalid execution ID")
         rows = _read_resume_log(source)
-        record = _validate_resume_history(rows, execution_id, root)
+        record, dialog = _validate_resume_history(rows, execution_id, root)
         kind = record["tui_kind"]
         builder = TUI_REQUEST_BUILDERS[kind]
 
@@ -834,18 +900,18 @@ def _validated_resume_record(
                 record["resumed_from_execution_id"] is None and not path.is_file()
             ):
                 raise ValueError(f"initial {field} is missing or inconsistent")
+        calls = [dialog] if dialog is not None else []
         if record["resumed_from_execution_id"] is None:
             if initial_exec != execution_id:
                 raise ValueError("initial exec belongs to a different invocation")
             initial = _parse_log_record(
                 Path(record["initial_call_log_path"]).read_text(encoding="utf-8")
             )
+            calls.append(initial)
             for field, initial_field in [
                 ("execution_id", "initial_execution_id"),
                 ("agent_call_id", "initial_agent_call_id"),
                 ("codex_call_id", "initial_codex_call_id"),
-                ("agent_call_kind", "agent_call_kind"),
-                ("file_access_mode", "file_access_mode"),
                 ("cwd", "cwd"),
                 ("codex_home", "codex_home"),
                 ("prompt_log_path", "initial_prompt_log_path"),
@@ -865,7 +931,7 @@ def _validated_resume_record(
             or str(paths.work_root) != record["work_root"]
             or str(paths.repo_root) != record["repo_root"]
             or paths.repo_root != root.resolve()
-            or (kind == "decision_assist" and paths.agent_call_cwd != paths.repo_root)
+            or paths.agent_call_cwd != paths.repo_root
         ):
             raise ValueError("saved cwd, worktree or repository does not match")
         if (
@@ -878,6 +944,13 @@ def _validated_resume_record(
         )
         if not _matches_resume(parameter, record):
             raise ValueError("workload constraints do not match")
+        # この実行の起動引数だけで提供条件・検証先を確認し、以前のログをたどらない。
+        if not calls and record["tui_record_version"] == 3:
+            raise _access_error(record, "missing MCP settings")
+        for call in calls:
+            _check_call_permissions(
+                parameter, call, record, codex_log_dir(root) / execution_id
+            )
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise CmocError(
             "指定された実行は TUI の再開条件を満たしません。",

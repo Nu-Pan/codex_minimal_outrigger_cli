@@ -2,7 +2,23 @@
 
 from pathlib import Path
 
+from basic.acp import AgentCallParameter
+
 from .runtime_errors import CmocError
+
+TUI_RECORD_VERSION = 4
+TUI_MCP_FIELDS = (
+    "enable_editor_input_handoff_mcp",
+    "enable_decision_validation_mcp",
+    "enable_feedback_reporting",
+    "enable_feedback_remediation_mcp",
+)
+
+
+def tui_mcp_settings(parameter: AgentCallParameter) -> dict[str, bool]:
+    """初回 exec と対話の記録に、builder が選んだ MCP の提供条件を残す。"""
+    # 接続情報やプロセスごとの検証記録先は引き継がない。
+    return {key: getattr(parameter, key) for key in TUI_MCP_FIELDS}
 
 
 def write_codex_prompt_log(path: Path, prompt: str) -> None:

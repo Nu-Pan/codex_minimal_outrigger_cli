@@ -21,8 +21,10 @@ from basic.path_model import AgentCallPathContext
 from config.cmoc_config import CmocConfig
 
 from .runtime_codex_logging import (
+    TUI_RECORD_VERSION,
     codex_process_start_failed,
     format_codex_call_error,
+    tui_mcp_settings,
     write_codex_prompt_log,
 )
 from .runtime_codex_profile import (
@@ -501,7 +503,8 @@ def run_codex_exec(
         cancellation = current_recovery_cancellation()
         logger.event(
             "tui_initial_exec",
-            tui_record_version=3,
+            tui_record_version=TUI_RECORD_VERSION,
+            **tui_mcp_settings(parameter),
             execution_id=execution_id,
             subcommand=logger.command,
             **initial_log_paths,
@@ -646,6 +649,7 @@ def run_codex_exec(
                     "agent_call_id": run_agent_call_id or active_agent_call_id,
                     "codex_call_id": run_codex_call_id or active_codex_call_id,
                     **(run_call_data or base_call_data),
+                    **(tui_mcp_settings(parameter) if tui_initial else {}),
                     "schema_path": str(run_schema_path) if run_schema_path else None,
                     "prompt_log_path": str(run_prompt_path),
                     "stdout_log_path": str(run_stdout_path),
