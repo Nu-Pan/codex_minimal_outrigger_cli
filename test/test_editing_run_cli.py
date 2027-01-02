@@ -6074,7 +6074,16 @@ def test_apply_rejects_cross_role_edits_before_each_commit(
 
 
 @pytest.mark.parametrize(
-    "case", ["duplicate", "dangling", "existing", "conflict", "move", "unchanged_move"]
+    "case",
+    [
+        "duplicate",
+        "dangling",
+        "nesting",
+        "existing",
+        "conflict",
+        "move",
+        "unchanged_move",
+    ],
 )
 def test_join_validates_automatic_merges_and_human_owned_conflicts(
     join_after_preprocess, monkeypatch, case, tmp_path, nonpersistent_codex_ids
@@ -6098,12 +6107,20 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
         (root / "spec/right.md").write_text("# [SPC-000002] Right\n")
         expected = "duplicate [SPC-000002]"
     elif case == "dangling":
-        # 同じ決定への表題と引用中の参照を、それぞれ原文の行で案内する。
+        # 表題・引用・深いリストとその後の参照を、それぞれ原文の行で案内する。
         (worktree / "spec/new.md").write_text(
-            "# [SPC-000003] refers [DEC-000001]\n> \u3000\n> 参照 [DEC-000001]\n"
+            "# [SPC-000003] refers [DEC-000001]\n> \u3000\n> 参照 [DEC-000001]\n\n"
+            + "- " * 10
+            + "参照 [DEC-000001]\n\n続き [DEC-000001]\n"
         )
         (root / "decision/a.md").unlink()
         expected = "[SPC-000003] -> missing [DEC-000001]"
+    elif case == "nesting":
+        # 文書全体を検査できなければ、解消を依頼せず両側の成果を保つ。
+        (worktree / "spec/new.md").write_text(
+            "# [SPC-000003] Item\n\n" + "- " * 50 + "参照 [DEC-000001]\n"
+        )
+        (root / "decision/a.md").unlink()
     elif case == "existing":
         (worktree / "spec/old.md").unlink()
         (worktree / "spec/new.md").write_text(
@@ -6164,12 +6181,16 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
     result = runner.invoke(app, ["run", "join"], catch_exceptions=False)
     assert len(calls) == bool(expected), result.output
     if case == "dangling":
-        for line in (1, 3):
+        for line in (1, 3, 5, 7):
             assert f"spec/new.md:{line}: {expected}" in calls[0]["prompt"]
     report = detail_path(terminal_primary_report(result)).read_text()
     if expected:
         assert expected in report and response["report"] in report
-    if case != "dangling":
+    if case == "nesting":
+        blob = run_git(worktree, "rev-parse", f"{left}:spec/new.md").stdout.strip()
+        assert "spec/new.md: Markdown block nesting limit reached at line 3" in report
+        assert f"(blob {blob})" in report
+    if case not in {"dangling", "nesting"}:
         assert result.exit_code == 0, result.output
         assert _state(state_path)["run"]["state"] == "ready"
         if case == "duplicate":

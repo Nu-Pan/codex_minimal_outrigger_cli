@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from markdown_it import MarkdownIt
-from markdown_it.parser_block import RuleFuncBlockType
+from markdown_it.parser_block import ParserBlock, RuleFuncBlockType
 from markdown_it.rules_block import StateBlock, lheading, paragraph
 from markdown_it.rules_inline.backticks import backtick
 from markdown_it.rules_inline.image import image
@@ -19,6 +19,30 @@ type Problem = dict[str, str | int]
 
 _ID = re.compile(r"\[(DEC|SPC)-[0-9]{6}\]")
 _REFERENCE = re.compile(r"\[(?:DEC|SPC)-[^\[\]\r\n]*\]")
+_BLOCK_NESTING_LIMIT = 100
+
+
+class _DocumentBlocks(ParserBlock):
+    """入れ子の上限で本文が読み飛ばされる前に検査を止める。"""
+
+    def tokenize(self, state: StateBlock, startLine: int, endLine: int) -> None:
+        # markdown-it は上限に達すると、リストの後の見出しも含め末尾まで飛ばす。
+        # 空行やインデントが戻った行は、この階層で読むべき本文ではない。
+        if state.level >= _BLOCK_NESTING_LIMIT:
+            line = state.skipEmptyLines(startLine)
+            if line < endLine and state.sCount[line] >= state.blkIndent:
+                raise ValueError(
+                    f"Markdown block nesting limit reached at line {line + 1}"
+                )
+
+        # リスト一段で二階層を使うため、ブロックだけ default preset と同じ深さまで許す。
+        # インライン解析には commonmark の再帰制限を残す。
+        previous = state.md.options.maxNesting
+        state.md.options.maxNesting = _BLOCK_NESTING_LIMIT
+        try:
+            super().tokenize(state, startLine, endLine)
+        finally:
+            state.md.options.maxNesting = previous
 
 
 def _with_content_line(rule: RuleFuncBlockType) -> RuleFuncBlockType:
@@ -90,7 +114,9 @@ class DocumentIds:
     def add(self, path: str, text: str, role: Literal["decision", "spec"]) -> None:
         """GFM の見出しと本文を読み、コード中の ID と表題中の参照を区別する。"""
         # table・取り消し線も対象にし、リンク化など表示用の変換は行わない。
-        parser = MarkdownIt("commonmark").enable(["table", "strikethrough"])
+        parser = MarkdownIt("commonmark")
+        parser.block = _DocumentBlocks()
+        parser.enable(["table", "strikethrough"])
         parser.block.ruler.at("paragraph", _with_content_line(paragraph))
         parser.block.ruler.at("lheading", _with_content_line(lheading))
         parser.inline.ruler.at("backticks", _mark_code)

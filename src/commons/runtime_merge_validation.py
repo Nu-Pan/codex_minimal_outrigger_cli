@@ -142,11 +142,19 @@ def check_merged_documents(
     for tree in trees:
         ids = DocumentIds()
         for name, (_, oid) in tree.items():
-            ids.add(
-                name,
-                documents[oid],
-                "decision" if name.startswith("decision/") else "spec",
-            )
+            # 検査自体の失敗は統合で生じた参照切れと分け、解析できなかった版を示す。
+            try:
+                ids.add(
+                    name,
+                    documents[oid],
+                    "decision" if name.startswith("decision/") else "spec",
+                )
+            except ValueError as exc:
+                raise CmocError(
+                    "統合対象の文書を検査できません。",
+                    [],
+                    f"{name}: {exc} (blob {oid})",
+                ) from exc
         inventories.append(ids)
     before = inventories[:2]
     merged = inventories[-1]

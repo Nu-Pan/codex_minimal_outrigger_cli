@@ -144,6 +144,67 @@ def test_validation_locates_ids_after_whitespace_only_lines(cli_repository):
         assert any(p["line"] == line and item in p["message"] for p in problems)
 
 
+def test_validation_checks_nested_blocks_and_following_sections(cli_repository):
+    """深い引用・リスト内の参照と、その後の見出しや本文も検査する。"""
+    # リストは一段で list と list_item の二階層になり、引用より早く上限に達する。
+    doc = cli_repository / "decision/nested.md"
+    doc.parent.mkdir()
+    doc.write_text(
+        "# [DEC-000001] 先頭\n\n"
+        + "> " * 20
+        + "参照 [DEC-000002] と例 `[DEC-000003]`\n\n"
+        + "- " * 10
+        + "参照 [DEC-000004] と例 `[DEC-000005]`\n\n"
+        "# [DEC-000001] 重複\n"
+        "参照 [DEC-000006]\n"
+    )
+
+    # 途中のコードを誤検出せず、後続の重複は両方の定義位置を示す。
+    result = validate_decisions(cli_repository)["result"]
+    assert result["status"] == "ok"
+    expected = {
+        1: "[DEC-000001]",
+        3: "[DEC-000002]",
+        5: "[DEC-000004]",
+        7: "[DEC-000001]",
+        8: "[DEC-000006]",
+    }
+    assert sorted(p["line"] for p in result["problems"]) == sorted(expected)
+    for problem in result["problems"]:
+        assert expected[problem["line"]] in problem["message"]
+
+
+def test_validation_rejects_incomplete_block_parsing(cli_repository):
+    """入れ子が深すぎて本文が欠落するときは、部分的な検証結果を破棄する。"""
+    # 空の引用が上限に達しても、後続の参照と上限直前の定義を照合する。
+    doc = cli_repository / "decision/deep.md"
+    doc.parent.mkdir()
+    heading = "# [DEC-000001] 先頭\n\n"
+    doc.write_text(
+        heading
+        + "> " * 100
+        + "\n\n"
+        + "参照 [DEC-000002]\n\n"
+        + "> " * 99
+        + "# [DEC-000002] 例 `[DEC-000003]`\n"
+    )
+    assert validate_decisions(cli_repository)["result"] == {
+        "status": "ok",
+        "problems": [],
+    }
+
+    # 先に見つけた違反も返さず、検査を完了できなかった場所と理由を示す。
+    doc.write_text(heading + "参照 [DEC-000003]\n\n" + "> " * 100 + "本文\n")
+    report = validate_decisions(cli_repository)
+    assert "files" not in report
+    result = report["result"]
+    Draft202012Validator(VALIDATION_TOOL_OUTPUT_SCHEMA).validate(result)
+    assert result["status"] == "error"
+    assert "decision/deep.md" in result["message"]
+    assert "line 5" in result["message"]
+    assert "nesting" in result["message"]
+
+
 def test_validation_only_accepts_the_last_success_for_exact_saved_tree(
     cli_repository, tmp_path
 ):
