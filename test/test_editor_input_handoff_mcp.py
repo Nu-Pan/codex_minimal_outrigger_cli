@@ -574,19 +574,70 @@ def test_handoff_mcp_strips_unexpected_target_result_fields(
         {"open_questions": "\t"},
         {"references": None},
         {"references": [{"file_path": "/document.md"}]},
+        {
+            "references": [
+                {"description": "first", "file_path": None, "id": "DEC-000001"},
+                {
+                    "description": "second",
+                    "file_path": "/document.md",
+                    "id": None,
+                    "extra": "private input",
+                },
+            ]
+        },
         {"source": {"execution_id": "forged"}},
         {"content": "private input"},
     ],
 )
 def test_invalid_handoff_fields_leave_target_untouched(handoff_transport, change):
     """不正入力は拒否され、受信側へ上書き要求が届かない。"""
+    # 参照の後続要素も含め、正本 schema で許可されない項目を見逃さない。
     target_id, connection = handoff_transport
     result = handoff_mcp._submit(
         {**handoff_input(target_id, "private input"), **change}
     )
+    assert result["status"] == "rejected"
     assert result["code"] == "invalid_input"
     assert "private input" not in json.dumps(result)
+    connection.connect.assert_not_called()
     connection.sendall.assert_not_called()
+
+
+@pytest.mark.usefixtures("handoff_source", "recursive_json_decoder")
+@pytest.mark.parametrize(
+    ("stage", "code"),
+    [("schema", "invalid_input"), ("source", "source_unavailable")],
+)
+def test_handoff_overwrite_rejects_excessive_nesting(
+    monkeypatch, handoff_transport, stage, code
+):
+    """検証中の再帰上限到達をその要求だけの失敗とし、次の上書きを受け付ける。"""
+
+    # JSON の解析に成功しても、型違反を示すために深い配列を repr すると失敗し得る。
+    class DeepArray(list):
+        def __repr__(self):
+            # C スタックの残量に依存せず検証時の失敗を再現する。
+            raise RecursionError("private input")
+
+    target_id, connection = handoff_transport
+    fields = handoff_input(target_id, "private input")
+    with monkeypatch.context() as patch:
+        if stage == "schema":
+            fields["instructions"] = DeepArray()
+        else:
+            depth = sys.getrecursionlimit()
+            patch.setenv(EDITOR_INPUT_SOURCE_ENV, "[" * depth + "]" * depth)
+        result = handoff_mcp._submit(fields)
+
+    # 検証失敗時には接続せず、正常な入力と送信元に戻すと一度だけ送信する。
+    assert result["status"] == "rejected"
+    assert result["code"] == code
+    assert "private input" not in json.dumps(result)
+    connection.connect.assert_not_called()
+    connection.sendall.assert_not_called()
+    retry = handoff_mcp._submit(handoff_input(target_id, "next"))
+    assert retry == {"status": "accepted"}
+    connection.sendall.assert_called_once()
 
 
 @pytest.mark.usefixtures("handoff_source")

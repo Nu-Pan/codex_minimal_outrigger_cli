@@ -62,7 +62,13 @@ def _handoff_validator(name: str) -> "Draft202012Validator":
 
 def handoff_payload_is_valid(name: str, payload: object) -> bool:
     """content 本文をエラーへ複製せず、正本 schema への適合だけを返す。"""
-    return not any(_handoff_validator(name).iter_errors(payload))
+    # 正本の読み込み・構築の失敗と、入力に対する検査の失敗を区別する。
+    validator = _handoff_validator(name)
+    try:
+        return validator.is_valid(payload)
+    except RecursionError:
+        # 解析できた JSON でも、深い値の検証エラーを組み立てられない場合がある。
+        return False
 
 
 def editor_input_handoff_subprocess_env(

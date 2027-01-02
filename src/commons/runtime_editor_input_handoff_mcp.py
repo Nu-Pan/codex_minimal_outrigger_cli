@@ -164,7 +164,7 @@ def _call_target(payload: object, *, tool_name: str) -> dict[str, object]:
         # 送信元は tool input や受信先から推測せず、起動時の context だけを使う。
         try:
             source = editor_input_handoff_source_from_env()
-        except ValueError, TypeError:
+        except ValueError, TypeError, RecursionError:
             return _rejected(
                 "source_unavailable",
                 "editor input handoff source is unavailable",
