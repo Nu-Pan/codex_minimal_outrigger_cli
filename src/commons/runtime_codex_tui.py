@@ -40,6 +40,7 @@ from .runtime_editor_input_handoff_protocol import editor_input_handoff_subproce
 from .runtime_errors import CmocError, TuiStartupCancelled
 from .runtime_feedback import begin_feedback_call
 from .runtime_ids import is_common_id, new_id
+from .runtime_json_schema import reject_non_json_constant
 from .runtime_logging import current_execution_id, current_subcommand_logger
 from .runtime_paths import codex_log_dir, logs_dir, timestamp, work_root
 from .runtime_results import CodexExecResult, CommandResult
@@ -73,9 +74,27 @@ def _kind(parameter: AgentCallParameter) -> str:
     )
 
 
-def _initial_session_id(stdout: str, returncode: int) -> str:
+def _parse_log_record(text: str) -> dict[str, Any]:
+    # サブコマンドと個々の call の記録には JSON オブジェクトを要求する。
+    try:
+        record = json.loads(text, parse_constant=reject_non_json_constant)
+    except RecursionError as exc:
+        raise ValueError("log record is too deeply nested") from exc
+    if not isinstance(record, dict):
+        raise ValueError("expected a JSON object in the log")
+    return record
+
+
+def _read_resume_log(source: Path) -> list[dict[str, Any]]:
+    # ID の確保前と確保後で同じ JSON Lines の境界を使い、文字列内の区切りを保つ。
+    with source.open(encoding="utf-8", newline="\n") as stream:
+        return [_parse_log_record(line) for line in stream]
+
+
+def _initial_session_id(stdout_path: Path, returncode: int) -> str:
     """初回の成功と、一意に特定できる会話 UUID を同じ記録で確認する。"""
-    # 同じ ID の再通知も含め、公開 resume でも非対話 call と同じ判定を使う。
+    # 初回 exec と同じ原文で検査し、JSON の空白である CR を LF に変換しない。
+    stdout = stdout_path.read_text(encoding="utf-8", newline="")
     inspection = inspect_codex_call(stdout, returncode)
     if inspection.outcome != "succeeded":
         raise ValueError("initial exec did not succeed")
@@ -117,9 +136,8 @@ def _context(
 def _initial_evidence(result: CodexExecResult) -> dict[str, Any]:
     """終了済み初回の成功と、会話・保存記録の対応を照合する。"""
     # exec の終了結果と、保存済みの終端情報を両方確認してから移行する。
-    call = json.loads(result.call_log_path.read_text(encoding="utf-8"))
-    stdout = result.stdout_log_path.read_text(encoding="utf-8")
-    session_id = _initial_session_id(stdout, result.returncode)
+    call = _parse_log_record(result.call_log_path.read_text(encoding="utf-8"))
+    session_id = _initial_session_id(result.stdout_log_path, result.returncode)
     if not result.output_path.is_file():
         raise ValueError("initial output was not saved")
     return {
@@ -630,7 +648,7 @@ def _validate_tui_process_records(
     )
     if prepared["call_log_path"] != str(path.resolve()):
         raise ValueError("TUI call log path is inconsistent")
-    call = json.loads(path.read_text(encoding="utf-8"))
+    call = _parse_log_record(path.read_text(encoding="utf-8"))
     for key in (
         *fields,
         "agent_call_id",
@@ -666,10 +684,8 @@ def _validated_resume_record(
     try:
         if not is_common_id(execution_id, "exec"):
             raise ValueError("invalid execution ID")
-        rows = [
-            json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()
-        ]
-        if not rows or any(not isinstance(row, dict) for row in rows):
+        rows = _read_resume_log(source)
+        if not rows:
             raise ValueError("invalid subcommand log")
         finished = [row for row in rows if row.get("event") == "command_finished"]
         startups = [row for row in rows if row.get("event") == "tui_startup"]
@@ -689,6 +705,8 @@ def _validated_resume_record(
         ):
             raise ValueError("unsupported or inconsistent startup record")
         kind = record.get("tui_kind")
+        if not isinstance(kind, str):
+            raise ValueError("missing or invalid TUI kind")
         builder = TUI_REQUEST_BUILDERS[kind]
         command = record.get("subcommand")
         expected_command = (
@@ -738,7 +756,7 @@ def _validated_resume_record(
         if record["resumed_from_execution_id"] is None:
             if initial_exec != execution_id:
                 raise ValueError("initial exec belongs to a different invocation")
-            initial = json.loads(
+            initial = _parse_log_record(
                 Path(record["initial_call_log_path"]).read_text(encoding="utf-8")
             )
             for field, initial_field in [
@@ -756,8 +774,8 @@ def _validated_resume_record(
             ]:
                 if initial[field] != record[initial_field]:
                     raise ValueError(f"initial {field} is inconsistent")
-            stdout = Path(record["initial_stdout_log_path"]).read_text(encoding="utf-8")
-            if _initial_session_id(stdout, 0) != record["initial_session_id"]:
+            stdout_path = Path(record["initial_stdout_log_path"])
+            if _initial_session_id(stdout_path, 0) != record["initial_session_id"]:
                 raise ValueError("initial terminal information or UUID is inconsistent")
         paths = AgentCallPathContext(Path(record["cwd"]))
         if (
@@ -795,14 +813,8 @@ def resume_codex_tui(execution_id: str, root: Path) -> CommandResult:
     try:
         if not is_common_id(execution_id, "exec"):
             raise ValueError("invalid execution ID")
-        rows = [
-            json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()
-        ]
-        startups = [
-            row
-            for row in rows
-            if isinstance(row, dict) and row.get("event") == "tui_startup"
-        ]
+        rows = _read_resume_log(source)
+        startups = [row for row in rows if row.get("event") == "tui_startup"]
         candidate = startups[-1]
         session_id = candidate["fixed_session_id"]
         if str(UUID(session_id)) != session_id:

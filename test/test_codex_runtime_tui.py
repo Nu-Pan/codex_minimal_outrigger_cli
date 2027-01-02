@@ -21,6 +21,7 @@ from _codex_support import (
     call_decision_validation,
     codex_arg_value,
     codex_override_config,
+    codex_stdout_lines,
     setup_codex_home,
     stub_codex_overrides,
 )
@@ -200,10 +201,11 @@ def fake_initial(
             stream = stdout.replace(
                 SESSION_ID, str(uuid5(NAMESPACE_URL, source["codex_call_id"]))
             )
-        kwargs["stdout"].write(stream.encode(errors="surrogateescape"))
+        raw = stream.encode(errors="surrogateescape")
+        kwargs["stdout"].write(raw)
         kwargs["stdout"].flush()
-        for line in stream.splitlines():
-            kwargs["stdout_line_callback"](line.encode(errors="surrogateescape"))
+        for line in codex_stdout_lines(raw):
+            kwargs["stdout_line_callback"](line)
         kwargs["stderr"].write(b"diagnostic only")
         if output is not None:
             Path(codex_arg_value(argv, "--output-last-message")).write_text(output)
@@ -395,6 +397,26 @@ def test_initial_success_requires_saved_output_and_unique_uuid(
         )
     assert len(calls) == 1
     transition.assert_not_called()
+
+
+def test_initial_free_text_can_exceed_json_integer_limit(
+    directory, monkeypatch, initial_request
+):
+    # 自由記述が Python の既定の整数変換上限を超える数字列でも、同じ対話を開く。
+    stub_codex_overrides(monkeypatch)
+    answer = "7" * 5000
+    calls = fake_initial(monkeypatch, output=answer)
+    dialogs = fake_tui(monkeypatch)
+    with call_log(directory, initial_command(initial_request)) as logger:
+        result = tui_module.run_codex_tui(
+            initial_request, root=directory, config=CmocConfig()
+        )
+    assert result.returncode == 0
+    assert len(calls) == len(dialogs) == 1
+    assert dialogs[0]["argv"][-2:] == ["resume", SESSION_ID]
+    [initial] = logger.codex_call_records()
+    assert initial["status"] == "succeeded"
+    assert Path(initial["output_path"]).read_text() == answer
 
 
 @pytest.mark.parametrize(
@@ -782,14 +804,14 @@ def test_public_resume_uses_current_settings_and_self_contained_logs(
         return current
 
     resumed = resume(source.stem)
-    read = Path.read_text
+    open_path = Path.open
 
     def no_chain(path, *args, **kwargs):
         assert path != source, "resume must not walk earlier subcommand logs"
-        return read(path, *args, **kwargs)
+        return open_path(path, *args, **kwargs)
 
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "read_text", no_chain)
+        patch.setattr(Path, "open", no_chain)
         resume(resumed.stem)
     assert source.read_text() == source_text
     # 初回成功の根拠は今回のログに引き継がれ、再開元の保存物を再読しない。
@@ -823,6 +845,7 @@ def test_public_resume_rejects_ineligible_source(directory, monkeypatch, tmp_pat
         "cancelled",
         "unknown_exit",
         "unknown_session",
+        "missing_kind",
         "inconsistent_kind",
         "initial_access_mode",
         "missing_output",
@@ -845,6 +868,8 @@ def test_public_resume_rejects_ineligible_source(directory, monkeypatch, tmp_pat
                 record["tui_process_state"] = "unknown"
             elif condition == "unknown_session":
                 record["fixed_session_id"] = None
+            elif condition == "missing_kind":
+                del record["tui_kind"]
             elif condition == "inconsistent_kind":
                 record["tui_kind"] = "decision_assist"
             elif condition == "initial_access_mode":
@@ -886,6 +911,54 @@ def test_public_resume_rejects_ineligible_source(directory, monkeypatch, tmp_pat
                 tui_module.resume_codex_tui(source.stem, directory)
         assert len(calls) == 1, condition
         assert tui_calls == [], condition
+
+
+def test_public_resume_checks_json_and_line_boundaries(directory, monkeypatch):
+    # 初回成功後に対話の起動が失敗した再開可能な記録を一度だけ用意する。
+    stub_codex_overrides(monkeypatch)
+    write_config(directory / ".cmoc/gt/config.json", CmocConfig())
+    calls, source = failed_initial_success(directory, monkeypatch)
+    dialogs = fake_tui(monkeypatch)
+    _, record = tui_module._validated_resume_record(source.stem, directory)
+    with source.open("rb") as stream:
+        prepared = next(
+            row
+            for row in map(json.loads, stream)
+            if row["event"] == "tui_process_prepared"
+        )
+    stdout = Path(record["initial_stdout_log_path"])
+    initial = Path(record["initial_call_log_path"])
+    dialog = Path(prepared["call_log_path"])
+
+    # 保存物を一つずつ壊す。JSON 仕様外の定数や、単独の CR で連結したイベントを拒む。
+    for path in (source, stdout, initial, dialog):
+        original = path.read_bytes()
+        damaged = [original.replace(b"{", b'{"value":NaN,', 1)]
+        if path in (source, stdout):
+            damaged.append(original.replace(b"\n", b"\r", 1))
+        for content in damaged:
+            path.write_bytes(content)
+            with pytest.raises(CmocError, match="再開条件を満たしません"):
+                tui_module.resume_codex_tui(source.stem, directory)
+            assert len(calls) == 1 and not dialogs
+        path.write_bytes(original)
+
+    # 有効な JSON 文字列内の Unicode 行区切りはイベントの一部として扱う。
+    source.write_bytes(
+        source.read_bytes().replace(b"{", '{"note":"a\u2028b",'.encode(), 1)
+    )
+    with call_log(directory, "resume"):
+        assert tui_module.resume_codex_tui(source.stem, directory).returncode == 0
+    assert len(calls) == len(dialogs) == 1
+    assert dialogs[0]["argv"][-2:] == ["resume", SESSION_ID]
+
+
+def test_resume_log_rejects_non_object_and_excessive_nesting(recursive_json_decoder):
+    # 再開条件を確認できない記録は、一律に検査エラーとして扱う。
+    with pytest.raises(ValueError, match="expected a JSON object"):
+        tui_module._parse_log_record("[]")
+    with pytest.raises(ValueError, match="too deeply nested"):
+        tui_module._parse_log_record('{"value":' + "[" * 10_000 + "]" * 10_000 + "}")
 
 
 def test_assist_rejects_old_read_only_conversations_and_mismatched_permissions(
@@ -1365,7 +1438,12 @@ def test_session_lease_covers_initial_transition_and_public_validation(
             with pytest.raises(CmocError, match="使用中"):
                 contender.acquire(SESSION_ID)
 
-    fake_initial(monkeypatch, on_call=contested)
+    # JSON の空白の CR と文字列内の Unicode 行区切りで UUID 通知を分断しない。
+    stdout = (
+        f'{{"type":"thread.started",\r"thread_id":"{SESSION_ID}","note":"a\u2028b"}}\r\n'
+        '{"type":"turn.completed"}'
+    )
+    fake_initial(monkeypatch, stdout=stdout, on_call=contested)
     fake_tui(monkeypatch, on_call=contested)
     runtime_cli.run_cli_subcommand(
         lambda: tui_module.run_codex_tui(initial_request, root=directory).returncode,
