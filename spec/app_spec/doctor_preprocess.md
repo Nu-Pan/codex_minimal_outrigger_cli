@@ -20,6 +20,8 @@ cmoc の Python 実行環境と必須依存、Git、および Codex CLI が利�
 
 Codex CLI に渡す環境については、`$CODEX_HOME` の決定 [SPC-000009]、起動前の検査 [SPC-000010] に従う。
 
+通常起動と明示的な `cmoc doctor` のどちらでも、実行環境に委ねる sandbox [SPC-000013] は検証・保証・修復の対象に含めない。設定内容、未設定、無効であることだけを理由に警告したり、CLI 自体が利用不能と判定したりしない [DEC-000144]。
+
 Codex CLI の更新確認 [SPC-000653] は、ここで行う利用可否の検証から分ける。新版の有無や確認・通知の成否は doctor preprocess の合否に含めない。
 
 cmoc 本体と doctor を起動するための Python 環境・起動用依存は事前導入の範囲とする。doctor は OS、Git、Codex CLI、または model provider の導入・修復を担わず、自動修復しない必須依存の不足も診断してエラーとする。

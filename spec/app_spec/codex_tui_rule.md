@@ -51,7 +51,7 @@ TUI process は対話型の Codex を起動し、端末の入出力を使用す�
 
 ### [SPC-000079] process ごとの資源準備
 
-共用するモデル設定値と、process ごとに準備する資源を区別する。起動管理側は、初回 exec、自動移行先の TUI、後日の公開 resume で、各 process 用の argv override、MCP の接続・capability・診断 context、および通知設定を準備する。終了済み process のものは再使用せず、初回失敗・取消・TUI 起動失敗でも作成済み資源を回収する。
+共用するモデル設定値と、process ごとに準備する資源を区別する。起動管理側は、初回 exec、自動移行先の TUI、後日の公開 resume で、各 process 用の argv override、MCP の接続・capability・診断 context、および通知設定を準備する。sandbox と承認設定 [SPC-000013] には、初回 exec では非対話、両方の TUI では対話の規則を適用する。終了済み process の資源は再使用せず、初回失敗・取消・TUI 起動失敗でも作成済み資源を回収する。
 
 - 両 workload で feedback の報告と収集 [SPC-000032] と依頼の引き渡し用 MCP [SPC-000033] を準備する。assist では同じ作業先の形式検証 MCP [SPC-000411] も毎回新しく接続する。
 - 通知の準備・終了処理は、通知の発火と Codex CLI の設定 [SPC-000530]、Windows 通知の送信処理 [SPC-000533] に従う。
@@ -85,7 +85,8 @@ TUI の call 記録には、Codex CLI の呼び出し記録 [SPC-000035] が定�
 - 保存本文の stdin 入力、初回 call の最終成功を識別する終端情報、process 終了と会話保存の成立時点、および取得した UUID による対話 resume がつながること。初回回答が TUI に表示され、prompt 再送や追加 turn の自動開始なしに会話を続けられること。
 - TUI process の生成・終了と終了コードを確認でき、初回 exec から TUI への移行中と公開 resume の検査から起動までを含め、固定した session ID の同時使用を防げること。
 - 明示した会話を初期 prompt の再送なしで対話再開でき、存在しない会話を新規会話や最新会話で代替しないこと。
-- 保存された cwd と `$CODEX_HOME` の使用場所、起動時の model provider・Model・Reasoning Effort・provider-local 設定・sandbox・承認設定の override が対話 resume に適用され、元の workload の規定を保てること。
+- 対話 resume で保存された cwd と `$CODEX_HOME` の使用場所を使い、起動時の model provider・Model・Reasoning Effort・provider-local 設定の上書きを適用し、元の workload の規定を保てること。
+- 初回 exec で承認要求が生じたときの扱いと、CLI が会話再開時に適用する設定を確認する。非対話での例外 [SPC-000013] を使う場合も、保存された会話を通じてその上書きが自動移行先や後日の対話に残らないこと。
 - 自動移行と公開 resume で Codex CLI 自身が更新を案内する条件を確認し、cmoc の更新確認 [SPC-000653] と併用しても案内の重複や更新の選択待ちを避けられること。
 - 再開した process がその作業に提供する MCP（assist の形式検証を含む）の新しい設定と context を使用し、初回 exec を含む終了済み process の接続へ戻らないこと。失敗・取消時も含め、接続・capability・子 process を回収できること。
 

@@ -5,11 +5,13 @@
 この文書は、構築済みの cmoc 開発環境における test と品質検査の選択・起動場所・実行・完了判定・報告を定める。VS Code のテストタブ用の pytest 連携設定と操作手順も本書で扱う。関連する要件は、次の正本に従う。
 
 - realization test が満たすべき意味上の要件は、cmoc テスト実装規約 [SPC-000631] を正本とする。
-- Codex CLI の sandbox・承認設定と command 単位 sandbox escalation の共通契約は、Codex CLI 引数による設定の上書き [SPC-000011]、Codex CLI sandbox [SPC-000013]、コマンド単位の sandbox 外実行 [SPC-000014] を正本とする。
+- Codex CLI の呼び出しには、引数による設定の上書き [SPC-000011]、sandbox と承認設定 [SPC-000013]、コマンド単位の sandbox 外実行 [SPC-000014] を適用する。
 - 型注釈と docstring の意味上の品質要件は、型ヒント [SPC-000590] と docstring [SPC-000592] が所有する。
 - Python 環境の新規構築、依存関係の追加、および pip 操作は、cmoc 開発環境 [SPC-000599] を正本とする。
 
-この手順の実行中に環境を新規構築したり、依存関係を追加したり、pip を実行したりしてはいけない。また、この手順を根拠に、agent call の file access mode、作業範囲、または既定 sandbox の書き込み先を広げてはいけない。追加検証の command の起動場所に限り、Real Codex CLI を使う追加検証の起動 [SPC-000626] で定める例外を適用する。
+この手順の実行中に環境を新規構築したり、依存関係を追加したり、pip を実行したりしてはいけない。この手順を根拠に、agent call の file access mode、作業範囲、または sandbox の書き込み先を広げてはいけない。
+
+通常検証のコマンドは、開発作業を行う agent の sandbox が有効ならその中で、最初から無効なら sandbox 外実行の申請をせずに通常どおり実行する。Real Codex CLI を使う追加検証の起動 [SPC-000626] だけは親 sandbox の有無に応じた専用の手順に従う。
 
 ## [SPC-000612] 通常検証と追加検証を選択する
 
@@ -194,7 +196,7 @@ VS Code の機能については、Microsoft の [Python testing](https://code.v
 
 ## [SPC-000624] 変更中の検査を実行する
 
-変更中は、通常検証の focused test を repository 所定の sandbox 内で実行する。
+変更中は、通常検証の起動条件 [SPC-000611] に従って focused test を実行する。
 
 ```bash
 PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
@@ -224,7 +226,7 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 
 - 過去の実行結果、focused test、または一部 command の成功だけで完了扱いにしてはいけない。
 - 追加検証を指示されている場合は、その検証も最後の変更後に、Real Codex CLI を使う追加検証の起動 [SPC-000626] に従って fresh に実行する。
-- Ruff check、Ruff format check、mypy、および通常検証の全 pytest command は repository 所定の sandbox 内で実行する。
+- Ruff check、Ruff format check、mypy、および通常検証の全 pytest command に、通常検証の起動条件 [SPC-000611] を適用する。
 
 `cmoc refactor` で変更を確定する時点は、確定前の調査と検証 [SPC-000442] に従う。反復する workload であることを理由に、本節の完了ゲートを複数の変更単位や一巡の終了まで先送りしない。停止要求で検査を打ち切った場合は、その結果を未完了とし、停止・rollback のためにゲートを追加実行しない。
 
@@ -232,19 +234,20 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 
 本書で親 sandbox は開発作業を行う agent の shell command を囲む境界、子 sandbox は被テスト cmoc が起動する Codex の shell command を囲む境界を指す。
 
-通常検証と追加検証の選択 [SPC-000612] に従って選択された追加検証では、テスト runner を起動する command を親 sandbox 外で実行することを必要条件とする。これは、固定 socket path の保護と内側の Codex による directory 検査が衝突する、入れ子の sandbox 構成を避けるための条件である。
+通常検証と追加検証の選択 [SPC-000612] に従い、明示された追加検証だけを起動するコマンドを用意する。cwd と Python interpreter はリポジトリと Python 環境の選択 [SPC-000613] に従う。Python の実行設定には、Python 開発モードと ResourceWarning の検査 [SPC-000617] を適用する。
 
-1. 選択した追加検証だけを起動する command を用意する。cwd と Python interpreter はリポジトリと Python 環境の選択 [SPC-000613] に従う。Python の実行設定には、Python 開発モードと ResourceWarning の検査 [SPC-000617] を適用する。
-2. 対象 command と入れ子を避ける理由を限定して、コマンド単位の sandbox 外実行 [SPC-000014] に従う escalation を要求する。承認された command を親 sandbox 外で実行する。
-3. 承認が得られない場合は追加検証を未実行とし、検証完了の判定 [SPC-000629]、検証結果の報告 [SPC-000630] に従う。
+テストランナーの起動条件 [DEC-000056] は次のとおりとする。
 
-被テスト cmoc の隔離は、テストの基本規則 [SPC-000635] に従う。子 Codex には、Codex CLI 引数による設定の上書き [SPC-000011]、Codex CLI sandbox [SPC-000013] が定める通常の呼び出し規約を適用する。
+- **親 sandbox が有効な場合**　固定 socket path の保護と内側の Codex による directory 検査が衝突する入れ子を避けるため、コマンド単位の sandbox 外実行 [SPC-000014] を申請する。承認を得て、そのコマンドでテストランナーを親 sandbox の外で起動する。承認が得られなければ追加検証は未実行とし、検証完了の判定 [SPC-000629] と検証結果の報告 [SPC-000630] に従う。
+- **親 sandbox がない場合**　sandbox 外実行の申請をせず、同じコマンドで通常どおり起動する。
 
-承認が得られない場合も含め、この回避手順を `TMPDIR` の変更、予約 socket directory などの保護ディレクトリの権限変更、子 sandbox の無効化、または CLI の旧 sandbox への切り替えで代替してはいけない。
+被テスト cmoc の隔離はテストの基本規則 [SPC-000635] に従い、検証に必要な子 sandbox はテスト環境で用意する。被テスト cmoc は子の Codex CLI にも、引数による設定の上書き [SPC-000011] と sandbox・承認設定 [SPC-000013] の通常の呼び出し規約を適用する。
+
+承認が得られない場合も含め、親 sandbox の外での起動を `TMPDIR` の変更、予約 socket directory などの保護ディレクトリの権限変更、子 sandbox の無効化、または CLI の旧 sandbox への切り替えで代替してはいけない。
 
 ### [SPC-000627] 未実測事項
 
-親 sandbox 外での起動条件 [DEC-000056] を満たした環境で子 Codex の shell が正常に動くかは、2026-10-07 時点では未実測だった。明示された追加検証では子 shell の実行結果まで確認し、Codex CLI 自体の終了コード 0 だけで正常動作と判定してはいけない。仕様変更だけを、issue 解消や性能改善の実証として扱わない。
+有効な親 sandbox の外でテストランナーを起動した場合 [DEC-000056] に子 Codex の shell が正常に動くかは、2026-10-07 時点では未実測だった。明示された追加検証では子 shell の実行結果まで確認し、Codex CLI 自体の終了コード 0 だけで正常動作と判定してはいけない。仕様変更だけを、issue 解消や性能改善の実証として扱わない。
 
 ## [SPC-000628] 実経路統合テストを実行する
 
@@ -279,7 +282,7 @@ PYTHONDEVMODE=1 PYTHONWARNINGS="error::ResourceWarning" \
 - Ruff check、Ruff format check、および mypy の結果
 - 通常検証の focused test と full test の結果
 - Real Codex CLI を使う test に対する明示指示の有無と、指示された追加検証の範囲
-- 追加検証の実行有無と結果、親 sandbox 外での command 実行の承認状況、および実際の起動場所。実経路統合テストでは focused test と full pytest の結果を区別する
+- 追加検証の実行有無と結果。指示があった場合は、親 sandbox の有無、sandbox 外実行の申請の要否と承認状況、実行した場合の起動場所を示す。実経路統合テストでは focused test と full pytest の結果を区別する
 - test 数、skip 数、および skip reason
 - model provider、quota、timeout など、出力から確認できた実行上の原因
 - 通常検証と追加検証それぞれが fresh に完了したか、および作業の完了判定。未完了ならその範囲と理由。環境の不足があれば、何が足りず、どの検証に影響したか
