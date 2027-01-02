@@ -26,6 +26,7 @@ from _cli_support import detail_path, runner, terminal_primary_report
 from _codex_support import (
     assert_no_permission_overrides,
     call_decision_validation,
+    codex_arg_value,
     script_codex_calls,
     setup_codex_home,
 )
@@ -46,6 +47,7 @@ from _report_support import (
 from _request_builder_support import (
     assert_join_call,
     assert_output_schema,
+    assert_prompt_roots,
     configure_join,
 )
 from reference.request_builder.common.primary_report_review import (
@@ -87,7 +89,7 @@ from commons.runtime_primary_report import (
     start_primary_report_context,
 )
 from commons.runtime_refactor import load_refactor_state, write_refactor_state
-from commons.runtime_report_markdown import ReportSummary
+from commons.runtime_report_markdown import ReportSummary, inline_code
 from commons.runtime_results import TerminalResult
 from commons.runtime_run import run_process_id_path
 from commons.runtime_run_lifecycle import (
@@ -1666,7 +1668,7 @@ def test_refactor_fork_keeps_original_investigation_target_after_rename(
         assert f"- `{source}`" in unresolved and f"要確認 {source}" in unresolved
         assert f"- `{destination}`" not in unresolved
     assert 'completion_reason: "user_interruption"' in report
-    assert f"Codex call log: `{previous_call_log}`" in report
+    assert f"Codex call log: {inline_code(str(previous_call_log))}" in unresolved
 
 
 def test_refactor_state_refresh_rejects_unexpected_processing_unit_changes(
@@ -2594,8 +2596,9 @@ def test_run_join_uses_post_doctor_head_only_for_integration(
     [target] = updates
     [call] = calls
     assert target and target != original
-    assert f"- {{{{target_commit}}}} = {target}" in call["prompt"]
-    assert f"- {{{{source_commit}}}} = {baseline}" in call["prompt"]
+    definitions = assert_prompt_roots(call["prompt"], root, source)
+    assert definitions["{{target_commit}}"] == target
+    assert definitions["{{source_commit}}"] == baseline
     metadata = report_metadata(detail_path(terminal_primary_report(result)).read_text())
     assert metadata["original_run_head"] == original
     assert metadata["join_diff_end"] == {"same_as": "original_run_head"}
@@ -3696,9 +3699,8 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
         run_branch = _state(state_path)["run"]["branch"]
         worktree = root / ".cmoc/gu/worktree" / Path(*run_branch.split("/")[2:])
         assert parameter.agent_call_cwd == worktree
-        assert f"- {{{{repo-root}}}} = {root}" in parameter.prompt
-        assert f"- {{{{work-root}}}} = {worktree}" in parameter.prompt
-        assert f"- {{{{target-path}}}} = {worktree / target}" in parameter.prompt
+        definitions = assert_prompt_roots(parameter.prompt, root, worktree)
+        assert definitions["{{target-path}}"] == str(worktree / target)
         reviewed.append(target)
         events.append("review")
         unresolved = target == "README.md"
@@ -3767,7 +3769,7 @@ def test_refactor_fork_commits_mixed_results_until_user_interruption(
     assert "- count: 1" in report_text
     unresolved = report_section(report_text, "Latest unresolved reports")
     assert "人間の判断が必要" in unresolved and "変更不要" not in unresolved
-    assert f"Codex call log: `{call_log}`" in report_text
+    assert f"Codex call log: {inline_code(str(call_log))}" in unresolved
     assert "## Change summary\n\n- none\n" in report_text
     assert "成果物の変更はありません" in report.read_text()
     assert "## Refactor state" not in report_text
@@ -5411,7 +5413,8 @@ def test_refactor_counts_confirmed_units_and_rechecks_both_unresolved_targets(
     def edit(index, call):
         worktree = call["cwd"]
         target = targets[(index - 1) % len(targets)]
-        assert f"- {{{{target-path}}}} = {worktree / target}" in call["prompt"]
+        definitions = assert_prompt_roots(call["prompt"], root, worktree)
+        assert definitions["{{target-path}}"] == str(worktree / target)
         reviewed.append(target)
         if index == 1:
             (worktree / spec_path).write_text("# [SPC-000001] Confirmed\n")
@@ -5494,7 +5497,11 @@ def test_refactor_counts_confirmed_units_and_rechecks_both_unresolved_targets(
     latest = report_section(report, "Latest unresolved reports")
     assert "A は資料不足" not in latest and ".gitignore" not in latest
     assert "README.md" in latest and "B は人間の判断待ち" in latest
-    assert f"Codex call log: `{root}/" in latest
+    # README.md の最終確定は初巡の 2 回目。次巡で取り消した call と区別する。
+    output = Path(codex_arg_value(calls[1]["argv"], "--output-last-message"))
+    call_log = output.with_name(output.name.removesuffix("_output.json") + "_call.json")
+    assert call_log.is_relative_to(root) and call_log.is_file()
+    assert f"Codex call log: {inline_code(str(call_log))}" in latest
     finished = next(event for event in events if event["event"] == "command_finished")
     assert finished["completion_reason"] == "user_interruption"
     assert finished["changed_unit_count"] == finished["unresolved_target_count"] == 0
@@ -6204,8 +6211,9 @@ def test_join_validates_automatic_merges_and_human_owned_conflicts(
     def repair(index, call):
         assert index == 1 and Path(call["cwd"]) == worktree
         prompt = call["prompt"]
-        assert f"- {{{{source_commit}}}} = {right}" in prompt
-        assert f"- {{{{target_commit}}}} = {left}" in prompt
+        definitions = assert_prompt_roots(prompt, root, worktree)
+        assert definitions["{{source_commit}}"] == right
+        assert definitions["{{target_commit}}"] == left
         assert "# file access policy (join_conflict_resolution)" in prompt
         if case == "conflict":
             assert "統合結果の検査で見つかった問題" not in prompt

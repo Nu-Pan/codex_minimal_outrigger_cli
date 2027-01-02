@@ -42,6 +42,7 @@ from _codex_support import codex_override_config, script_codex_calls, setup_code
 from _git_support import SESSION_ID, current_branch, make_repo, run_git
 from _report_support import assert_report_layout, report_metadata, report_section
 from _request_builder_support import (
+    assert_prompt_roots,
     objective_sections,
     reference_schema_path,
     successful_answer,
@@ -1131,10 +1132,12 @@ def test_feedback_normalization_preserves_json_and_excludes_search_hint(
     assert "deduplication_hint" not in prompt
     assert "候補検索だけに使う文字列" not in prompt
 
-    # JSON 境界と入力保存の検査にも同じ構築結果を使い、prompt の再描画を省く。
+    # 同じ prompt から、比較用の JSON だけを末尾のパス定義と分けて検査する。
+    assert_prompt_roots(prompt, run.parent, run)
+    inputs, _ = prompt.rsplit("\n# place holder definition\n", 1)
     blocks = [
         json.loads(t.content)
-        for t in MarkdownIt().parse(prompt)
+        for t in MarkdownIt().parse(inputs)
         if t.type == "fence" and t.info == "json"
     ]
     assert blocks == [expected_observation, [candidate]]

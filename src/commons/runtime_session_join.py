@@ -43,6 +43,7 @@ class SessionJoinRecord(MergeRecord):
 
     def report_fields(self) -> dict[str, object]:
         """rollback 後も、その試行の call と機械検査の結果・基準を報告する。"""
+        # 解消記録の Git 相対パスを保ち、表示用の両一覧は同じ作業先のフルパスにする。
         attempt = (
             self.attempts[-1] if self.target_head is None and self.attempts else {}
         )
@@ -73,7 +74,10 @@ class SessionJoinRecord(MergeRecord):
             if resolution.get("initial_conflicts") or resolution.get("calls")
             else None,
             "conflict_agent_report": resolution.get("agent_report"),
-            "conflict_incidental_paths": resolution.get("incidental_paths", []),
+            "conflict_incidental_paths": [
+                str(self.context.source_worktree / path)
+                for path in resolution.get("incidental_paths", [])
+            ],
             "conflict_call_log": resolution.get("call_log"),
             "session_preparation": "rolled_back"
             if attempt

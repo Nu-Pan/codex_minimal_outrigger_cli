@@ -20,6 +20,7 @@ from .runtime_report_markdown import (
     ReportSummary,
     fenced_text,
     inline_code,
+    inline_path,
     markdown_sections,
     render_report_document,
     terminal_outcome,
@@ -353,7 +354,7 @@ def execution_record_markdown(
                 "",
                 f"- agent call ID: {call.get('agent_call_id') or '未取得'}",
                 f"- 実行状態: {status} / 終了コード: {call.get('returncode')}",
-                f"- 呼び出しログ: {inline_code(str(call.get('call_log_path') or '未取得'))}",
+                f"- 呼び出しログ: {inline_path(safe_text(call.get('call_log_path') or '未取得'))}",
             ]
         )
         prompt = call.get("prompt_log_path")
@@ -372,7 +373,7 @@ def execution_record_markdown(
             lines.extend(["最終回答なし（未受理）", ""])
             continue
         if value in seen:
-            lines.extend([f"出力は既出: {inline_code(value)}", ""])
+            lines.extend([f"出力は既出: {_path_code_span(Path(value))}", ""])
             continue
         seen.add(value)
         path = Path(value)
@@ -528,7 +529,7 @@ def _code_fence(value: str) -> str:
 def _path_code_span(path: Path) -> str:
     """元の出力 path の backtick も保持して参照として示す。"""
     # report 内の他の一行表示と同じ区切りを使う。
-    return inline_code(safe_text(path.resolve(strict=False)))
+    return inline_path(safe_text(path.resolve(strict=False)))
 
 
 def feedback_statuses(logger: SubcommandLogger) -> dict[str, object]:
@@ -831,12 +832,13 @@ def _session_join_body(
     fields: dict[str, object],
 ) -> list[str]:
     """session join 固有の実行要約を、確定済み情報だけから描画する。"""
+    # 競合と付随編集は統合時のパスを使う。削除・移動後の状態から再解決しない。
     merge_status = _operation_status(fields.get("merge_status"), classification)
     conflict_paths = fields.get("conflict_paths")
     if isinstance(conflict_paths, list):
-        conflict_lines = [f"- `{_inline_text(path)}`" for path in conflict_paths] or [
-            "- なし"
-        ]
+        conflict_lines = [
+            f"- {inline_path(safe_text(path))}" for path in conflict_paths
+        ] or ["- なし"]
     else:
         conflict_lines = [
             (
@@ -869,7 +871,7 @@ def _session_join_body(
         agent_lines = ["- 未実行または出力なし"]
     incidental = fields.get("conflict_incidental_paths")
     incidental_lines = (
-        [f"- `{_inline_text(path)}`" for path in incidental]
+        [f"- {inline_path(safe_text(path))}" for path in incidental]
         if isinstance(incidental, list) and incidental
         else ["- なし"]
     )
@@ -1181,7 +1183,8 @@ def _feedback_cleanup_status(
 
 def _log_lines(logger: SubcommandLogger) -> list[str]:
     """診断用 subcommand log と実行済み Codex call log を列挙する。"""
-    lines = [f"- 診断用サブコマンドログ: `{_inline_text(logger.path)}`"]
+    # 実行記録と同じ表記で、ログの実パスを示す。
+    lines = [f"- 診断用サブコマンドログ: {_path_code_span(logger.path)}"]
     for event in logger.codex_call_records():
         call_path = event.get("call_log_path")
         if not isinstance(call_path, str):
@@ -1189,7 +1192,7 @@ def _log_lines(logger: SubcommandLogger) -> list[str]:
         purpose = _inline_text(event.get("purpose", "Codex call"))
         status = _inline_text(event.get("status", "unknown"))
         lines.append(
-            f"- Codex call ({purpose}, {status}): `{_inline_text(Path(call_path))}`"
+            f"- Codex call ({purpose}, {status}): {_path_code_span(Path(call_path))}"
         )
     return lines
 

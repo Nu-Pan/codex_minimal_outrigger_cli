@@ -12,7 +12,11 @@ from pathlib import Path
 import pytest
 import reference.other.path_model as path_model_module
 from _codex_support import assert_no_permission_overrides
-from _request_builder_support import objective_sections, reference_schema_path
+from _request_builder_support import (
+    assert_prompt_roots,
+    objective_sections,
+    reference_schema_path,
+)
 from reference.request_builder.basic import AgentCallParameter, FileAccessMode
 from reference.request_builder.run.join.conflict_resolution import (
     build_run_join_conflict_resolution_request,
@@ -79,15 +83,14 @@ def test_join_conflict_resolution_passes_inputs_and_shared_launch_parameters(
         "common", "conflict_resolution.json"
     )
     assert parameter.agent_call_cwd == merge_worktree.resolve()
-    assert (
-        f"- {{{{repo-root}}}} = {merge_worktree.parent.resolve()}" in parameter.prompt
-    )
-    assert f"- {{{{work-root}}}} = {merge_worktree.resolve()}" in parameter.prompt
     # commit は依頼から参照し、実際の値は末尾の定義にまとめる。
-    fixed, definitions = parameter.prompt.split("# place holder definition\n")
+    fixed, _ = parameter.prompt.split("# place holder definition\n")
     assert SOURCE not in fixed and TARGET not in fixed
-    assert f"- {{{{source_commit}}}} = {SOURCE}" in definitions
-    assert f"- {{{{target_commit}}}} = {TARGET}" in definitions
+    definitions = assert_prompt_roots(
+        parameter.prompt, merge_worktree.parent.resolve(), merge_worktree.resolve()
+    )
+    assert definitions["{{source_commit}}"] == SOURCE
+    assert definitions["{{target_commit}}"] == TARGET
     objective = objective_sections(parameter.prompt)
     assert "`{{source_commit}}` を `{{target_commit}}` に統合" in objective["context"]
     assert "競合や不整合を作業ツリー上で解消" in objective["task"]

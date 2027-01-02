@@ -34,6 +34,42 @@ def split_prompt_fences(prompt: str) -> tuple[str, dict[str, list[str]]]:
     return "".join(lines), fences
 
 
+def _unique_definitions(pairs: list[tuple[str, str]]) -> dict[str, str]:
+    # JSON も辞書にする前の組を受け取り、同値の重複も検出する。
+    definitions = dict(pairs)
+    assert len(definitions) == len(pairs), f"duplicate placeholder: {pairs}"
+    assert all(isinstance(value, str) for value in definitions.values())
+    return definitions
+
+
+def assert_prompt_roots(
+    prompt: str, repo_root: Path, work_root: Path
+) -> dict[str, str]:
+    """末尾の両 root を照合し、作業固有の値も含む定義をトークンごとに返す。"""
+    # 依頼本文の同名見出しや別の JSON 入力を定義と取り違えない。
+    _, heading, section = prompt.rpartition("\n# place holder definition\n")
+    assert heading
+    if section.lstrip("\n").startswith("- "):
+        pairs = []
+        for line in section.strip("\n").split("\n"):
+            assert line.startswith("- ")
+            token, value = line[2:].split(" = ", 1)
+            pairs.append((token, value))
+        definitions = _unique_definitions(pairs)
+    else:
+        # パス中のバッククォートに応じてフェンスの長さが変わる。
+        instruction, fences = split_prompt_fences(section)
+        assert instruction.strip() == "値の中にあるプレースホルダは再置換しないこと。"
+        assert set(fences) == {"json"}
+        [payload] = fences["json"]
+        definitions = json.loads(payload, object_pairs_hook=_unique_definitions)
+
+    # root が同じ場合も両方の定義が必要。
+    assert definitions["{{repo-root}}"] == str(repo_root)
+    assert definitions["{{work-root}}"] == str(work_root)
+    return definitions
+
+
 def objective_sections(prompt: str) -> dict[str, str]:
     """実行時入力に含まれる見出しを拾わず、冒頭の依頼を項目ごとに返す。"""
     # 必須項目の後には、指定された任意項目だけが順に続く [SPC-000027]。
@@ -162,9 +198,9 @@ def assert_join_call(call, root, source, target):
     """競合解消の各回で、統合元・統合先と共有設定を Fake の入力で確かめる。"""
     # 作業先は各 join で独立に確認し、そこへ両 commit を正しい向きで渡す。
     prompt = call["prompt"]
-    assert f"- {{{{work-root}}}} = {call['cwd']}" in prompt
-    assert f"- {{{{source_commit}}}} = {source}" in prompt
-    assert f"- {{{{target_commit}}}} = {target}" in prompt
+    definitions = assert_prompt_roots(prompt, root, call["cwd"])
+    assert definitions["{{source_commit}}"] == source
+    assert definitions["{{target_commit}}"] == target
     assert "# file access policy (join_conflict_resolution)" in prompt
     assert (
         "index を更新せず、作業結果を未コミットで残す"

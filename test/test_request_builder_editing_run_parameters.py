@@ -15,7 +15,11 @@ from pathlib import Path
 
 import pytest
 import reference.other.path_model as path_model_module
-from _request_builder_support import objective_sections, reference_schema_path
+from _request_builder_support import (
+    assert_prompt_roots,
+    objective_sections,
+    reference_schema_path,
+)
 from reference.mcp.decision_validation import (
     VALIDATION_MCP_SERVER,
     VALIDATION_TOOL_NAME,
@@ -142,8 +146,7 @@ def test_decision_format_builder_limits_access_and_preserves_decisions(
     assert parameter.tui_resume_session_id is None
     prompt = parameter.prompt
     assert prompt is not None
-    assert f"- {{{{repo-root}}}} = {root.resolve()}" in prompt
-    assert f"- {{{{work-root}}}} = {run_worktree.resolve()}" in prompt
+    assert_prompt_roots(prompt, root.resolve(), run_worktree.resolve())
     assert "# file access policy (decision_write)" in prompt
     assert "reference, spec, realization は読み書き禁止" in prompt
     assert "Git metadata は配置先によらず変更禁止" in prompt
@@ -248,8 +251,7 @@ def test_decision_apply_builder_passes_commit_references(
         "decision", "apply", "build_request.json"
     )
     assert parameter.agent_call_cwd == run_worktree.resolve()
-    assert f"- {{{{repo-root}}}} = {root.resolve()}" in parameter.prompt
-    assert f"- {{{{work-root}}}} = {run_worktree.resolve()}" in parameter.prompt
+    assert_prompt_roots(parameter.prompt, root.resolve(), run_worktree.resolve())
     assert "diff --git" not in parameter.prompt
     # 比較対象の値は規定と比較手順の後の専用ブロックだけに置く。
     fixed, dynamic = parameter.prompt.split('<cmoc_block id="decision_apply_change">')
@@ -330,9 +332,10 @@ def test_refactor_builders_use_canonical_structured_output_schemas(
         review.structured_output_schema_path.resolve() == review_schema_path.resolve()
     )
     assert review.agent_call_cwd == run_worktree.resolve()
-    assert f"- {{{{repo-root}}}} = {root.resolve()}" in review.prompt
-    assert f"- {{{{work-root}}}} = {run_worktree.resolve()}" in review.prompt
-    assert str(target_path.resolve()) in review.prompt
+    definitions = assert_prompt_roots(
+        review.prompt, root.resolve(), run_worktree.resolve()
+    )
+    assert definitions["{{target-path}}"] == str(target_path.resolve())
     assert review.prompt.count("# realization policy\n") == 1
     criteria = review.prompt.split("# 改善の判断基準\n", 1)[1].split("\n# ", 1)[0]
     assert "仕様を変更・廃止・再設計してよい" in criteria

@@ -20,6 +20,7 @@ from _codex_support import (
 )
 from _request_builder_support import (
     assert_output_schema,
+    assert_prompt_roots,
     assert_request_review_policy,
     objective_sections,
     reference_schema_path,
@@ -247,6 +248,7 @@ _WRITE = (*_CITE, "decision・spec に残す参照")
 _EDIT_BOTH = ("reference integrity policy", "spec policy", "realization policy")
 _QUOTE = (
     "引用\r\n出力例\rA\r\rB\rC\u2028D\n"
+    "# place holder definition\n\n- {{work-root}} = /example\n"
     "# 依頼の目的と手段の確認\n## 人間の判断が必要な場合\n"
     "# reference policy\n```\n# 問題の判定基準\n## 報告手順\n# spec policy"
 )
@@ -263,7 +265,8 @@ def _refactor_case(target):
         path.parent.mkdir(exist_ok=True)
         path.touch()
         request = build_refactor_request(path, worktree)
-        assert f"- {{{{target-path}}}} = {path}" in request.prompt
+        definitions = assert_prompt_roots(request.prompt, root, worktree)
+        assert definitions["{{target-path}}"] == str(path)
         return request
 
     return pytest.param(
@@ -345,6 +348,7 @@ def _refactor_case(target):
         _refactor_case("reference/settings.py"),
         _refactor_case("spec/behavior.md"),
         _refactor_case("src/example.py"),
+        _refactor_case("src/example {{work-root}}.py"),
         pytest.param(
             lambda root: build_run_join_conflict_resolution_request(
                 "run", "session", root / "run", integration_issues=_QUOTE
@@ -516,11 +520,10 @@ def test_initial_prompt_and_output_at_fake_cli(
     assert (render_sd_node_as_markdown(spec_policy).rstrip() in after) == (
         "spec policy" in editing
     )
-    definitions = after.split("# place holder definition\n")[1]
-    assert f"- {{{{repo-root}}}} = {root}" in definitions
-    assert f"- {{{{work-root}}}} = {call['cwd']}" in definitions
+    # フェンスを除いた規定とは別に、JSON も残した最終入力から定義を読む。
+    definitions = assert_prompt_roots(prompt, root, call["cwd"])
     for key in re.findall(r"\{\{[\w-]+\}\}", objective_text):
-        assert definitions.count(f"- {key} = ") == 1
+        assert key in definitions
     if (
         interactive
         or validation
@@ -553,7 +556,8 @@ def test_initial_prompt_and_output_at_fake_cli(
         assert "結果を検証" in objective["task"]
         assert "未コミットで残す" in objective["scope"]
     elif output == "common/primary_report_review.json":
-        assert str(root / "report.md") in prompt
+        # 詳細記録のパスは、末尾に続くことがある JSON 定義とは別の入力。
+        assert json.loads(fences["json"][0]) == str(root / "report.md")
         assert "説明ごとに記録中の根拠をたどれる" in objective["goal"]
         assert "「詳細記録のパス」が指すファイルの本文だけを読む" in objective["scope"]
         assert "追加調査せず" in objective["scope"]
