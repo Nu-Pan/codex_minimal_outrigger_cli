@@ -436,25 +436,32 @@ def _store_observation(
 
 def mask_feedback_text(value: str) -> str:
     """report cut に保存する text へ raw observation と同じ secret masking を適用する。"""
-    # {{work-root}}/spec/app_spec/feedback_state.md
-    # 参照元の抜粋などで鍵の範囲を確定できない場合は本文を出さない。
-    result = mask_secrets(value)
-    return result[0] if result is not None else "[REDACTED:private_key]"
+    # 参照元の抜粋などで境界を確定できない場合も、伏せた結果だけを使う。
+    return mask_secrets(value)[0]
 
 
-def _mask_payload(value: Any) -> tuple[Any, int]:
+def masked_feedback_json(value: object, *, indent: int | None = None) -> str:
+    """報告用に各文字列を伏せてから JSON 化し、区切りやエスケープを保つ。"""
+    # 受理済みの記録は拒否できないため、境界不明の項目は全体を伏せて表示する。
+    masked, _ = _mask_payload(value, for_display=True)
+    return json.dumps(masked, ensure_ascii=False, indent=indent)
+
+
+def _mask_payload(value: Any, *, for_display: bool = False) -> tuple[Any, int]:
     """JSON object の key と value 内の文字列を再帰的に secret masking する。"""
     # 申告は一部でも安全に置換できない場合、保存前に全体を拒否する。
     if isinstance(value, str):
-        result = mask_secrets(value)
-        if result is None:
+        masked, count = mask_secrets(value)
+        if count is None:
+            if for_display:
+                return masked, 1
             raise FeedbackRejected("suspected_secret", "unsafe secret boundary")
-        return result
+        return masked, count
     if isinstance(value, list):
         masked_items: list[Any] = []
         total = 0
         for item in value:
-            masked, count = _mask_payload(item)
+            masked, count = _mask_payload(item, for_display=for_display)
             masked_items.append(masked)
             total += count
         return masked_items, total
@@ -462,13 +469,15 @@ def _mask_payload(value: Any) -> tuple[Any, int]:
         masked_object: dict[str, Any] = {}
         total = 0
         for key, item in value.items():
-            masked_key, key_count = _mask_payload(key)
+            masked_key, key_count = _mask_payload(key, for_display=for_display)
             if masked_key in masked_object:
+                if for_display:
+                    return "[REDACTED:secret]", 1
                 raise FeedbackRejected(
                     "suspected_secret",
                     "payload keys collide after secret redaction",
                 )
-            masked, count = _mask_payload(item)
+            masked, count = _mask_payload(item, for_display=for_display)
             masked_object[masked_key] = masked
             total += key_count + count
         return masked_object, total

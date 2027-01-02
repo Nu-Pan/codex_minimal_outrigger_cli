@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 
 from .runtime_errors import safe_text
 from .runtime_feedback_render import render_current_cases
-from .runtime_feedback_store import mask_feedback_text
+from .runtime_feedback_store import mask_feedback_text, masked_feedback_json
 from .runtime_logging import SubcommandLogger, current_subcommand_logger
 from .runtime_primary_report_specs import PrimaryReportSpec, TerminalClassification
 from .runtime_report_markdown import (
@@ -437,9 +437,7 @@ def execution_record_markdown(
         if event.get("event") == "feedback_observation_accepted"
     ]
     for observation in observations:
-        content = mask_feedback_text(
-            json.dumps(observation["payload"], ensure_ascii=False, indent=2)
-        )
+        content = masked_feedback_json(observation["payload"], indent=2)
         fence = _code_fence(content)
         lines.extend(
             [str(observation["observation_id"]), "", fence + "json", content, fence, ""]
@@ -692,13 +690,7 @@ def _submission_lines(logger: SubcommandLogger) -> list[str]:
                 if event.get("submitted_result") is not None:
                     lines.append(
                         fenced_text(
-                            mask_feedback_text(
-                                json.dumps(
-                                    event["submitted_result"],
-                                    ensure_ascii=False,
-                                    indent=2,
-                                )
-                            ),
+                            masked_feedback_json(event["submitted_result"], indent=2),
                             "json",
                         )
                     )
@@ -706,22 +698,16 @@ def _submission_lines(logger: SubcommandLogger) -> list[str]:
                 lines.append(f"- 確定した判定と検査 {inline_code(event['issue_id'])}")
                 lines.append(
                     fenced_text(
-                        mask_feedback_text(
-                            json.dumps(
-                                {
-                                    "result": event["result"],
-                                    "audit": event.get("audit"),
-                                },
-                                ensure_ascii=False,
-                                indent=2,
-                            )
+                        masked_feedback_json(
+                            {"result": event["result"], "audit": event.get("audit")},
+                            indent=2,
                         ),
                         "json",
                     )
                 )
             case "feedback_issue_failed":
                 failure = event["result"]
-                detail = mask_feedback_text(json.dumps(failure, ensure_ascii=False))
+                detail = masked_feedback_json(failure)
                 lines.append(f"- 報告された作業失敗 {inline_code(detail)}")
             case "feedback_issue_processing_failed":
                 reason = mask_feedback_text(str(event["error"]))

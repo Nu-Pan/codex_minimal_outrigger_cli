@@ -481,6 +481,16 @@ def test_reporter_exposes_only_canonical_submission_tool(
     assert len(sent) == 1
 
 
+def _published_observation(report, observation_id):
+    # 実行記録から該当する申告の JSON を取り出し、構文と内容を同時に確認する。
+    [publication] = [
+        node.content
+        for node in MarkdownIt().parse(report.split(observation_id, 1)[1])
+        if node.type == "fence" and node.info == "json"
+    ]
+    return json.loads(publication)
+
+
 @pytest.mark.parametrize(
     "outcome", ["accepted", "suspected_secret", "collector_unavailable"]
 )
@@ -580,12 +590,7 @@ def test_feedback_credentials_and_evidence_across_reporter(
         assert read_json_object(path)["payload"] == expected
         assert capability not in path.read_text()
         assert secret not in path.read_text() + report
-        [publication] = [
-            node.content
-            for node in MarkdownIt().parse(report.split(path.stem, 1)[1])
-            if node.type == "fence" and node.info == "json"
-        ]
-        assert json.loads(publication) == expected
+        assert _published_observation(report, path.stem) == expected
     else:
         assert reply["status"] == "rejected" and reply["code"] == outcome
         assert observations == []
@@ -3250,13 +3255,101 @@ def test_agent_payload_utf8_size_limit_after_redaction(
     assert canonical_json_bytes(payload) == original
 
 
-def test_agent_rejects_incomplete_key_outside_evidence(
+def test_agent_preserves_evidence_around_credentials_in_storage_and_report(
     feedback_directory, stored_feedback_context
 ):
-    """根拠が残っても、別の項目で秘密鍵の範囲が不明なら申告を保存しない。"""
-    # schema を満たす申告で、鍵の終端だけを欠落させる。
+    """引用符のエスケープ、ヘッダーの改行、JSON の区切りで根拠を失わない。"""
+    # 引用符の直前にあるバックスラッシュの奇数・偶数を区別する。
+    text = (
+        r'password="dummy\"hidden tail" failed (403) '
+        r"client_secret='dummy\'more\\'"
+        "\r\n"
+        "Authorization:\r\nHTTP/1.1 401 Unauthorized"
+    )
+    payload = _payload(kind="error", path=None, text=text)
+    payload["impact"] = "missing value for api_key="
+    result, path = store_agent_observation(
+        feedback_directory, stored_feedback_context, payload
+    )
+    expected = _payload(
+        kind="error",
+        path=None,
+        text=(
+            "[REDACTED:credential] failed (403) [REDACTED:credential]\r\n"
+            "[REDACTED:authorization]\r\nHTTP/1.1 401 Unauthorized"
+        ),
+    )
+    expected["impact"] = payload["impact"]
+    assert result["redaction_count"] == 3
+    saved = read_json_object(path)["payload"]
+    assert saved == expected
+
+    # JSON へ変換したときに加わる引用符は値の一部ではない。
+    event = {
+        "event": "feedback_observation_accepted",
+        "observation_id": result["observation_id"],
+        "payload": saved,
+    }
+    report = execution_record_markdown(None, saved_events=(event,))
+    assert _published_observation(report, path.stem) == expected
+
+
+def test_agent_masks_separate_keys_and_folded_authorization(feedback_directory):
+    """複数の鍵と折り返したヘッダーの間にある根拠だけを残す。"""
+    # 異なるラベルを含む正常な対は、それぞれ独立に置換する。
+    text = (
+        "-----BEGIN RSA PRIVATE KEY-----\ndummy\n-----END RSA PRIVATE KEY-----\n"
+        "Authorization: Basic\r\n\tdummy-token\r\nHTTP/1.1 403 Forbidden\n"
+        "-----BEGIN PRIVATE KEY-----\ndummy\n-----END PRIVATE KEY-----"
+    )
+    masked, _, count = validate_agent_payload(
+        _payload(kind="error", path=None, text=text), feedback_directory
+    )
+    assert count == 3
+    assert masked["evidence"][0]["text"] == (
+        "[REDACTED:private_key]\n[REDACTED:authorization]\r\n"
+        "HTTP/1.1 403 Forbidden\n[REDACTED:private_key]"
+    )
+
+
+def test_feedback_json_masks_unsafe_fields_without_losing_other_details():
+    """報告の表示では境界不明の値や置換後にキーが衝突する部分だけを伏せる。"""
+    # JSON の整形前に検査し、他の項目の改行と引用符をそのまま表示する。
+    details = {
+        "evidence": [
+            'password="dummy hidden tail',
+            {"api_key=dummy1": "one", "api_key=dummy2": "two"},
+            'Authorization: Bearer dummy\nerror "403"',
+        ],
+    }
+    assert json.loads(feedback_store_module.masked_feedback_json(details)) == {
+        "evidence": [
+            "[REDACTED:credential]",
+            "[REDACTED:secret]",
+            '[REDACTED:authorization]\nerror "403"',
+        ]
+    }
+
+
+@pytest.mark.parametrize(
+    "impact",
+    [
+        "Authorization: -----BEGIN PRIVATE KEY-----\ndummy-material",
+        "-----BEGIN RSA PRIVATE KEY-----\n-----BEGIN PRIVATE KEY-----\n"
+        "-----END RSA PRIVATE KEY-----\ndummy-material",
+        'api_key="dummy hidden tail',
+        r"password = 'dummy\' hidden tail",
+        'access-token="dummy\nhidden tail"',
+        r"password='dummy'\''hidden tail'",
+    ],
+)
+def test_agent_rejects_unsafe_secret_outside_evidence(
+    feedback_directory, stored_feedback_context, impact
+):
+    """根拠が残っても、別の項目で秘密情報の範囲が不明なら申告を保存しない。"""
+    # schema を満たす申告で、境界を判定できない値を一つ混ぜる。
     payload = _payload()
-    payload["impact"] = "Authorization: -----BEGIN PRIVATE KEY-----\ndummy-material"
+    payload["impact"] = impact
     with pytest.raises(FeedbackRejected) as error:
         store_agent_observation(feedback_directory, stored_feedback_context, payload)
     assert error.value.code == "suspected_secret"
@@ -3267,10 +3360,12 @@ def test_agent_rejects_incomplete_key_outside_evidence(
     "text",
     [
         "Authorization:x",
+        "Authorization:\r\nBasic dummy-token",
         "[REDACTED:authorization]",
         " ",
         "Bearer dummy-value",
         "api_key=dummy",
+        r'password="dummy\"hidden tail"',
     ],
 )
 def test_agent_payload_requires_meaningful_evidence(
