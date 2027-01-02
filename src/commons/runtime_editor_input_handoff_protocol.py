@@ -157,6 +157,7 @@ def parse_editor_input_handoff_target_id(
     target_id: str,
 ) -> tuple[tuple[str, int], bytes] | None:
     """同じ repository の active target から loopback route を得る。"""
+    # 正規の target ID に対応する route だけを読み、解析不能なら無効とする。
     target_id.encode("utf-8")
     if not is_common_id(target_id, "eit"):
         return None
@@ -165,7 +166,7 @@ def parse_editor_input_handoff_target_id(
         if not stat.S_ISREG(path.lstat().st_mode):
             return None
         route = json.loads(path.read_text(encoding="utf-8"))
-    except OSError, UnicodeError, ValueError:
+    except OSError, ValueError, RecursionError:
         return None
     if not isinstance(route, dict) or set(route) != {
         "port",
@@ -292,8 +293,9 @@ def read_handoff_message(
             return None
         if b"\n" in chunk:
             break
+    # 整数変換や再帰の上限を超えた JSON も、この接続の受信失敗にとどめる。
     try:
         value = json.loads(message.split(b"\n", 1)[0])
-    except UnicodeError, json.JSONDecodeError:
+    except ValueError, RecursionError:
         return None
     return value if isinstance(value, dict) else None

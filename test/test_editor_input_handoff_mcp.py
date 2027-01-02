@@ -7,8 +7,9 @@
 
 import json
 import socket
+import sys
 import threading
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from importlib import resources
 from pathlib import Path
 from unittest.mock import Mock
@@ -203,6 +204,45 @@ def test_handoff_guide_rejects_invalid_or_unknown_target_without_input_leak(
     result = get_guide_result(arguments)
     assert result["status"] == "error"
     assert "private input" not in json.dumps(result)
+
+
+@pytest.mark.usefixtures("nonpersistent_handoff_ids", "recursive_json_decoder")
+def test_handoff_guide_rejects_unreadable_route(
+    tmp_path, input_path, monkeypatch, get_guide_result
+):
+    """宛先情報の解析が再帰上限に達しても、取得失敗を返す。"""
+    # 取得可能な target の登録情報だけを壊し、存在しない ID での失敗と区別する。
+    monkeypatch.setenv(EDITOR_INPUT_REPOSITORY_ENV, str(tmp_path))
+    with closing(start_editor_input_handoff(tmp_path, input_path, "guide")) as target:
+        arguments = {"target_id": target.target_id}
+        assert get_guide_result(arguments)["status"] == "ok"
+        directory = tmp_path / ".cmoc/gu/state/editor_input_handoff"
+        route = directory / f"{target.target_id}.json"
+        depth = sys.getrecursionlimit()
+        route.write_text("[" * depth + "]" * depth, encoding="utf-8")
+        assert get_guide_result(arguments)["status"] == "error"
+
+
+@pytest.mark.usefixtures("recursive_json_decoder")
+@pytest.mark.parametrize("failure", ["integer", "nesting"])
+def test_handoff_guide_rejects_undecodable_target_response(
+    monkeypatch, handoff_transport, get_guide_result, failure
+):
+    """応答を解析できないときは、内容を転記せず取得失敗を返す。"""
+    # schema 検査より前に JSON の整数変換または再帰の上限に達する応答を渡す。
+    target_id, connection = handoff_transport
+    if failure == "integer":
+        value = b"9" * (sys.int_info.default_max_str_digits + 1)
+    else:
+        depth = sys.getrecursionlimit()
+        value = b"[" * depth + b"]" * depth
+    connection.recv.side_effect = [b'{"private input":' + value + b"}\n", b""]
+    monkeypatch.setattr(handoff_mcp, "read_handoff_message", read_handoff_message)
+
+    result = get_guide_result({"target_id": target_id})
+    assert result["status"] == "error"
+    assert "private input" not in json.dumps(result)
+    connection.recv.assert_called()
 
 
 @pytest.mark.parametrize(
