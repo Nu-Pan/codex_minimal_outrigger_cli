@@ -2,9 +2,12 @@
 
 import json
 import os
+import select
+import signal
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from unittest.mock import Mock
@@ -152,7 +155,9 @@ def test_parallel_calls_share_one_check(
     assert capsys.readouterr().err.count("Codex CLI 1.9.0") == 1
 
 
-@pytest.mark.parametrize("response", ["valid", "unavailable", "invalid", "hang"])
+@pytest.mark.parametrize(
+    "response", ["valid", "unavailable", "invalid", "hang", "at_limit", "oversize"]
+)
 def test_isolated_lookup_and_terminal_writer(
     cli_terminal_directory,
     tmp_path,
@@ -163,12 +168,14 @@ def test_isolated_lookup_and_terminal_writer(
 ):
     # 実 thread と子 process を通し、配布元への接続だけをローカル応答に置換する。
     setup_codex_home(tmp_path, monkeypatch)
+    # 末尾の改行も含めて上限ちょうどと 1 byte 超過を試す。
+    width = {"at_limit": updates._MAX_RESPONSE - 1, "oversize": updates._MAX_RESPONSE}
     write_python_executable(
         tmp_path / "codex",
         [
             "import sys",
             "assert sys.argv[-1] == '--version' and not sys.stdin.read()",
-            "print('codex-cli 1.9.0')",
+            f"print('codex-cli 1.9.0'.ljust({width.get(response, 0)}))",
             "print('private diagnostic', file=sys.stderr)",
         ],
     )
@@ -224,10 +231,74 @@ runpy.run_path({updates.__file__!r}, run_name="__main__")
             assert finished.wait(5)
 
     cli.run_cli_subcommand(body, doctor_preprocess=False)
-    assert finished.wait(1) and ready.exists()
+    assert finished.wait(1)
+    assert ready.exists() == (response != "oversize")
     out, err = capfd.readouterr()
     assert "private diagnostic" not in out + err and "Codex CLI" not in out
-    assert err.count("Codex CLI 1.9.0 → 1.10.0") == int(response == "valid")
+    assert err.count("Codex CLI 1.9.0 → 1.10.0") == int(
+        response in ("valid", "at_limit")
+    )
+
+
+@pytest.mark.parametrize("scenario", ["stop", "leader_exited", "stdout_closed"])
+def test_unresponsive_version_lookup_stops_process_group(
+    tmp_path, monkeypatch, scenario
+):
+    # 起動元と出力を引き継ぐ子が残る場合に加え、終了と EOF の片方だけも再現する。
+    setup_codex_home(tmp_path, monkeypatch)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    write_python_executable(
+        tmp_path / "codex",
+        [
+            "import os, pathlib, sys, time",
+            "assert sys.argv[-1] == '--version'",
+            f"if {scenario == 'stdout_closed'}:",
+            "    os.close(1)",
+            "elif os.fork():",
+            f"    if {scenario == 'stop'}: os.wait()",
+            "    os._exit(0)",
+            "pathlib.Path('pid').write_text(str(os.getpid()))",
+            "os.rename('pid', 'ready')",
+            "time.sleep(30)",
+        ],
+    )
+    ready = tmp_path / "ready"
+    update = updates.CodexUpdate()
+    deadline = time.monotonic() + (5 if scenario == "stop" else 0.5)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(update._check, tmp_path, deadline)
+        while not ready.exists() and not worker.done() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert ready.exists()
+        child = os.pidfd_open(int(ready.read_text()))
+        try:
+            # 親だけの停止では、stdout を保持した子が生き残る。
+            if scenario == "stop":
+                update.stop()
+            assert select.select([child], [], [], 2)[0]
+            worker.result(timeout=1)
+        finally:
+            try:
+                signal.pidfd_send_signal(child, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            finally:
+                os.close(child)
+
+
+def test_stop_skips_lookup_when_leader_is_no_longer_our_child(monkeypatch):
+    # PID が既に再利用可能な場合、group にも個別の PID にも送らない。
+    update = updates.CodexUpdate()
+    process = Mock()
+    update._process = process
+    monkeypatch.setattr(os, "waitid", Mock(side_effect=ChildProcessError))
+    kill_group = Mock()
+    monkeypatch.setattr(os, "killpg", kill_group)
+
+    update.stop()
+
+    kill_group.assert_not_called()
+    process.kill.assert_not_called()
 
 
 def test_stalled_stderr_writer_times_out(monkeypatch):
