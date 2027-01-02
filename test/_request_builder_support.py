@@ -1,5 +1,6 @@
 import json
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 
 from _codex_support import codex_arg_value, codex_override_config
@@ -15,15 +16,22 @@ from commons.runtime_config import write_config
 from config.cmoc_config import CodexCallConfig, CodexModelProviderConfig
 
 
-def prompt_outside_fences(prompt: str) -> str:
-    """依頼本文や引用中の見出し・タグを共通規定と取り違えないようにする。"""
-    # 入力にはバッククォートも含まれるので、外側のフェンスの範囲を使う。
-    lines = prompt.split("\n")
-    for token in MarkdownIt().parse(prompt):
+def split_prompt_fences(prompt: str) -> tuple[str, dict[str, list[str]]]:
+    """規定の検査用に、フェンス外の文面と、言語ごとに出現順でまとめた原文を返す。"""
+    # Markdown と同じ LF・CRLF・CR だけで行を数え、入力の改行は変換しない。
+    with StringIO(prompt, newline="") as source:
+        lines = source.readlines()
+
+    # token.content では改行が LF に変わるため、位置だけを使って原文を切り出す。
+    fences: dict[str, list[str]] = {}
+    for token in MarkdownIt().disable("inline").parse(prompt):
         if token.type == "fence":
             start, end = token.map
-            lines[start:end] = [""] * (end - start)
-    return "\n".join(lines)
+            assert lines[end - 1].rstrip("\r\n") == token.markup
+            body = "".join(lines[start + 1 : end - 1])
+            fences.setdefault(token.info, []).append(body)
+            lines[start:end] = ["\n"] * (end - start)
+    return "".join(lines), fences
 
 
 def objective_sections(prompt: str) -> dict[str, str]:

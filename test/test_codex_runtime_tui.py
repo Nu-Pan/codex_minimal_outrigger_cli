@@ -32,7 +32,7 @@ from _request_builder_support import (
     assert_assist_investigation,
     assert_request_review_policy,
     objective_sections,
-    prompt_outside_fences,
+    split_prompt_fences,
 )
 from reference.mcp.editor_input_handoff.body import build_editor_input_handoff_body
 from reference.mcp.editor_input_handoff.guide import build_editor_input_handoff_guide
@@ -1637,7 +1637,10 @@ def test_tui_process_waits_with_inherited_output_and_records_exit(
             "自分の変更案です。相談だけです。引用「自分です。」は編集しないでください。\n# spec policy",
             "unused",
         ),
-        ("決定が分かりにくい。", "violations"),
+        (
+            "決定が分かりにくい。\r\n````text\r# spec policy\r\r    例\n````\n",
+            "violations",
+        ),
         ("編集の要否も方法も任せるので、必要なら決定を直してください。", "error"),
     ],
 )
@@ -1677,16 +1680,17 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
             assert guide["status"] == "ok"
             assert guide["guide_text"] == build_editor_input_handoff_guide(skeleton)
             values = handoff_input(target.target_id, instruction)
-            for name in (
+            fields = (
                 "goal",
                 "instructions",
                 "background",
                 "decisions",
                 "open_questions",
-            ):
+            )
+            for name in fields:
                 values[name] += f" 自分の{name}です。引用「自分で確認してください。」"
             assert handoff_mcp._submit(values)["status"] == "accepted"
-            instruction = path.read_text().strip()
+            instruction = path.read_text(encoding="utf-8", newline="").strip()
             values.pop("target_id")
             assert (
                 instruction
@@ -1694,9 +1698,9 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
                     **values, source=handoff_source
                 ).strip()
             )
-            for name, value in values.items():
-                if name != "references":
-                    assert f"```markdown\n{value}\n```" in instruction
+            # 項目内にフェンスや同名の見出しがあっても、各項目の原文と順序を保つ。
+            _, fences = split_prompt_fences(instruction)
+            assert fences["markdown"] == [values[name] + "\n" for name in fields]
 
     monkeypatch.setattr(tui_input, "edit_prompt_editor_input", edit)
     records = []
@@ -1733,9 +1737,9 @@ def test_assist_prompt_and_validation_do_not_gate_transition_or_resume(
     assert all(call["argv"][-2:] == ["resume", SESSION_ID] for call in dialogs)
     [call] = initial
     assert call["prompt"] == build_decision_assist_request(instruction).prompt
-    assert f"markdown\n{instruction}\n" in call["prompt"]
     # 依頼本文の表現や引用した見出しは、送り手が用意した規定と分けて調べる。
-    prompt = prompt_outside_fences(call["prompt"])
+    prompt, fences = split_prompt_fences(call["prompt"])
+    assert fences["markdown"] == [instruction + "\n"]
     assert "# file access policy (decision_assist)" in prompt
     assert "# reference integrity policy" in prompt
     assert "# spec policy" not in prompt and "# realization policy" not in prompt

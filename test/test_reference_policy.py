@@ -22,8 +22,8 @@ from _request_builder_support import (
     assert_output_schema,
     assert_request_review_policy,
     objective_sections,
-    prompt_outside_fences,
     reference_schema_path,
+    split_prompt_fences,
     successful_answer,
 )
 from reference.mcp.feedback.remediation import REMEDIATION_MCP_SERVER, RemediationTool
@@ -246,7 +246,8 @@ _CITE = (*_READ, "reference policy")
 _WRITE = (*_CITE, "decision・spec に残す参照")
 _EDIT_BOTH = ("reference integrity policy", "spec policy", "realization policy")
 _QUOTE = (
-    "引用\n# 依頼の目的と手段の確認\n## 人間の判断が必要な場合\n"
+    "引用\r\n出力例\rA\r\rB\rC\u2028D\n"
+    "# 依頼の目的と手段の確認\n## 人間の判断が必要な場合\n"
     "# reference policy\n```\n# 問題の判定基準\n## 報告手順\n# spec policy"
 )
 _APPLY = ("Git での比較と読み取りの制限", "追従対象 git commit")
@@ -465,7 +466,7 @@ def test_initial_prompt_and_output_at_fake_cli(
     assert_no_permission_overrides(call["argv"], call["env"])
 
     # 依頼や検査結果の同名の見出しは、規定の数や順序に影響させない。
-    instructions = prompt_outside_fences(prompt)
+    instructions, fences = split_prompt_fences(prompt)
     objective = objective_sections(instructions)
     # 依頼から参照する入力や作業先が、最終 prompt 内で解決できることを確かめる。
     assert objective["scope"]
@@ -494,7 +495,9 @@ def test_initial_prompt_and_output_at_fake_cli(
     assert servers["cmoc_feedback"]["enabled"] == reporting
     assert servers[REMEDIATION_MCP_SERVER]["enabled"] == (feedback == "recheck")
     if interactive or "統合結果の検査で見つかった問題" in sections:
-        assert _QUOTE in prompt and _QUOTE not in instructions
+        language = "markdown" if interactive else "text"
+        assert fences[language] == [_QUOTE + "\n"]
+        assert _QUOTE not in instructions
 
     # 基礎規定の内外で、順序、未選択の混入、固定部と入力の前後を検査する。
     expected = []
